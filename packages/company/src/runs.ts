@@ -69,6 +69,12 @@ export function queueRun(l: Ledger, request: RunInput) {
   const epoch = root?.epoch ?? null;
   if (last) {
     requireThat(!["queued", "running", "waiting_approval", "draining"].includes(String(last.state)), "Target occupied");
+    if (last.mission_epoch === epoch && last.target_rev === targetRev && last.state === "succeeded" && request.kind === "task") {
+      const cp = run(l, str(last, "id")).checkpoint;
+      if (cp?.kind === "owner_decision") requireThat(cp.decisionId && find(l, `SELECT 1 FROM events WHERE kind='task.decision_resolved'
+        AND entity_id=? AND json_extract(payload_json,'$.decisionId')=? AND json_extract(payload_json,'$.outcome')='proceed'`,
+        targetId, cp.decisionId), "等待老板拍板");
+    }
     if (last.mission_epoch === epoch && last.target_rev === targetRev)
       requireThat(!isRunCircuitOpen(l, str(last, "id")), "Retry fuse open", "circuit_open");
   }

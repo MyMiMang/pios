@@ -1,3 +1,4 @@
+import { listHeadDecisions, respondHeadDecision } from "./head-decisions.ts";
 import { PROACTIVE_ACK_PREFIX } from "../../contracts/src/index.ts";
 import {
   cancelProactiveItem, claimProactiveItem, countProactiveSpeaksSince, createProactiveItem, deliverProactiveMessage,
@@ -48,7 +49,7 @@ import { cancelQueuedBrainRun, cancelQueuedChatRun, dispatchRun, failRun, finish
 import { cancelSubtask, reassignTask, retryTask, switchRoleModelAndRetry } from "./supervision.ts";
 import { addDependency, assignDepartment, dispatchTeam, openMission, staffAndAssign } from "./tasks.ts";
 import {
-  getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionPatrolActivity, getMissionTree, listArtifacts, listSegmentMessages,
+  getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionPatrolActivity, getMissionTree, listArtifacts, listSegmentMessages, watermark,
 } from "./views.ts";
 
 type RunControlAcceptance = RunControlResult & { messageId: NonNullable<RunControlResult["messageId"]>; requestHash: string };
@@ -347,6 +348,7 @@ export function services(base: Ledger) {
     missionSupplementsForRun: query(missionSupplementsForRun),
     getCompany: query(company), getDepartment: query(department), getMission: query(mission), getTask: query(task),
     getRole: query(role), getRoleVersion: query(version), getMessage: query(message), getRun: query(run),
+    decisionCursor: query(watermark), listHeadDecisions: query(listHeadDecisions), respondHeadDecision: command(respondHeadDecision),
     getConsoleSnapshot: query(getConsoleSnapshot), getDepartmentViews: query(getDepartmentViews),
     getMissionTree: query(getMissionTree), getEventsAfter: query(getEventsAfter), getMissionPatrolActivity: query(getMissionPatrolActivity),
     listSegmentMessages: query(listSegmentMessages),

@@ -58,7 +58,7 @@ export function createMissionPatrol(store: CompanyStore, scheduleRoot: (id: Miss
     const latest = new Map<TaskId, Run>();
     for (const r of tree.runs) if (r.target.kind === "task" && r.missionEpoch === root.epoch) latest.set(r.target.taskId, r);
     const failedParents = new Set(tree.tasks.filter(t => t.depth === 2 && t.state === "failed").map(t => t.parentTaskId));
-    const candidates = tree.tasks.filter(t => t.depth === 1 && ["queued", "failed", "returned"].includes(t.state)).map(head => {
+    const candidates = tree.tasks.filter(t => t.depth === 1 && !tree.pendingHeadDecisions?.some(d => d.taskId === t.id) && ["queued", "failed", "returned"].includes(t.state)).map(head => {
       const run = latest.get(head.id), current = run?.targetRev === head.rev ? run : undefined;
       const spent = !!current && (activity.exhaustedRunIds.has(current.id) ||
         (current.state === "failed" && store.isRunCircuitOpen(current.id)));

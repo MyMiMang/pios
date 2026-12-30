@@ -1,3 +1,4 @@
+import { decisionDraft } from "./head-decisions.ts";
 import { needsModelReply } from "./inbox.ts";
 import {
   MAX_MODEL_CALLS, type ArtifactId, type InboxMessage, type InTurnMessageReceipt, type MessageId, type MessageResult, type Mission, type MissionInput,
@@ -29,6 +30,7 @@ export type Disposition = Readonly<
   | { type: "open"; project: MissionInput }
   | { type: "complete" | "complete_direct"; result: ArtifactId }
   | { type: "yield" }
+  | { type: "await_decision"; decisionId: string; artifactId: ArtifactId; checkpoint: Readonly<Record<string, string>> }
   | { type: "handoff"; artifactId?: ArtifactId; checkpoint: Readonly<Record<string, string>> }
   | { type: "finish"; result?: ArtifactId }
 >;
@@ -159,6 +161,21 @@ export function settleModelRun(l: Ledger, runId: RunId,
       if (task) change(l, "UPDATE tasks SET state='queued' WHERE id=? AND rev=? AND state='running'", task.id, task.rev);
       succeed(l, r);
       emit(l, "run", runId, r.attempt, "run.delegated", "已交办，等下级回报", root.id);
+      break;
+    }
+    case "await_decision": {
+      requireThat(root && task?.depth === 1 && owner.kind === "head" && r.target.kind === "task", "Head task required");
+      requireThat(!find(l, `SELECT 1 FROM tasks WHERE parent_task_id=? AND state NOT IN ('passed','cancelled')`, task.id) &&
+        !find(l, `SELECT 1 FROM runs WHERE mission_id=? AND pending_unknown_effects_json!='[]'`, root.id), "先收口子任务并核实未知副作用");
+      const { decisionId, artifactId } = decision;
+      const draft = decisionDraft(l, artifactId, r.id, task.id, decisionId);
+      const checkpoint = record({ ...decision.checkpoint, kind: "owner_decision", decisionId, artifactId,
+        summary: draft.summary, nextStep: draft.nextStep });
+      change(l, "UPDATE runs SET checkpoint_json=? WHERE id=? AND state='running'", json(checkpoint), r.id);
+      change(l, "UPDATE tasks SET state='queued' WHERE id=? AND rev=? AND state='running'", task.id, task.rev);
+      succeed(l, r);
+      emit(l, "task", task.id, task.rev, "task.decision_requested", "组长等待老板拍板", root.id,
+        { epoch: root.epoch, runId: r.id, decisionId, artifactId });
       break;
     }
     case "handoff": {

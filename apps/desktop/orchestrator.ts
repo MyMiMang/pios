@@ -116,6 +116,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     wake();
     released(missionId); progress(missionId);
   }
+  function afterCancellation(id: MissionId) {
+    selfHeal.cancelForMission(id); cleanupTerminalWorktrees(id); released(id); progress(id);
+  }
   function pauseMission(id: MissionId, epoch: number) { const result = store.pauseMission(id, epoch); applyPaused(id, result.draining); return result; }
   function scheduleRoot(id: MissionId) {
     if (closing || store.getMission(id).controlState !== "active") return;
@@ -355,7 +358,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
             ...(!chat && !oneShot ? { beforeAccept: state => selfHeal.beforeAccept(r, gateway, !continuation && supplements?.through != null, state), maxClosureNudges: 2 } : {}),
             invoke: (ctx, name, args) => retry.invoke(name, args, () => supervisor.duringTool(r, live.controller.signal,
               () => traceToolInvoke(handoff, r, role.title, frameSegment, name,
-                name === "pi.brain.supplement" ? { mode: args.mode === "redirect" ? "redirect" : "append" } : (name === "task.handoff" || RUNTIME_OPS_NAMES.has(name)) ? {} : args,
+                name === "pi.brain.supplement" ? { mode: args.mode === "redirect" ? "redirect" : "append" } : (name === "task.handoff" || name === "task.request_decision" || RUNTIME_OPS_NAMES.has(name)) ? {} : args,
                 () => auditedProjectTool(store, r, name, () => {
                   managedReminder ||= name === "pi.reminder.manage" && args.action !== "list" && args.action !== "deliveries" && args.action !== "policy_get";
                   return gateway.invoke(ctx, name, args);
@@ -571,8 +574,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   void whenIdle().then(() => deferMemory(() => closing, () => distillExperienceFromEvidence(store, invalidate))).catch(() => {});
   return Object.freeze({
     runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission,
-    cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); selfHeal.cancelForMission(id);
-      if (root.controlState === "cancelled") cleanupTerminalWorktrees(id); released(id); progress(id); return root; },
+    headDecisionChanged: events.headDecisionChanged, afterCancellation,
+    cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); afterCancellation(id); return root; },
     recentToolTraces: events.recentToolTraces, publishProgress: progress, scheduleMission: scheduleRoot, onMissionOpened, applyPaused,
     onMissionResumed, onHeadResumed, respondApproval, whenIdle, close, sweepWatchdog, registerSessionControl, activeRun, abortRun,
     steerRun: runControl.steerRun, followUpRun: runControl.followUpRun,

@@ -9,7 +9,7 @@ import { createIcons } from "./desktop-icons.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const desktopRuntime = join(root, "apps/desktop/src-tauri/runtime");
 const files = [
-  ...["sidecar", "host", "remote-network", "remote-gateway", "remote-commands", "peer-tools", "owner-socket", "hindsight", "commands", "coordination-commands", "coordination-tools", "learning", "evolution-reflect", "orchestrator", "run-control", "dispatch", "supervisor", "stream", "tool-trace",
+  ...["sidecar", "host", "head-decisions", "remote-network", "remote-gateway", "remote-commands", "peer-tools", "owner-socket", "hindsight", "commands", "coordination-commands", "coordination-tools", "learning", "evolution-reflect", "orchestrator", "run-control", "dispatch", "supervisor", "stream", "tool-trace",
     "subscription", "gateway", "tool-dispatch", "tool-definitions", "context-handoff", "brief", "brief-policies", "prompt-layout", "standing-guard", "chat-approvals", "chat-tools", "chat-tools-format", "context-memory", "mcp-bridge-tools", "executive-tools", "host-app-tools", "diff",
     "routines", "proactive-nlp", "proactive-engine", "proactive-tools", "voice", "voice-win32-tts", "local-asr", "local-tts", "local-kws", "voice-config", "voice-cloud-providers", "voice-mode", "voice-mode-ndjson", "voice-mode-routing", "voice-mode-runner", "voice-mode-orchestrator", "host-action-executor", "ext-channels", "ext-channel-voice-policy", "ext-channel-weixin", "ext-channel-feishu-proto", "ext-channel-feishu-ws", "ext-channel-telegram", "ext-channel-loops", "ext-channel-inbound", "worker-worktree", "mission-workspaces", "repo-queue", "mission-patrol", "mission-delivery-facts", "mission-completion-receipt", "desktop-prefs", "assistant-mail", "assistant-vault", "vault-tools", "app-restart", "async-work",
     "async-followup", "brain-supplement", "auto-memory", "auto-distill", "memory-tools", "self-heal", "head-tools", "runtime-ops-tools", "stage-cards", "stage-sandbox", "org-manage-tools", "self-manage-tools", "archived-department-purge", "host-witness-bridge", "host-native-backend", "host-app-aliases", "host-risk-policy", "host-screen-history"]
@@ -26,13 +26,13 @@ const files = [
   ...["index", "skills", "skills-zip", "skills-bundle", "session-store", "workspace-config", "pi-tools", "pi-terminal", "pi-patch", "pi-tools-guard", "mcp-hub",
     "prompts", "stream-bridge", "compaction-bridge", "dialog-prefix", "session-runner"]
     .map(x => "packages/pi-adapter/src/" + x + ".ts"),
-  ...["schema-v15.ts", "schema-v9.ts", "chat-routes.ts", "chat-directory.ts", "route-standing.ts", "diagnoses.ts", "owner-supervision.ts",
+  ...["head-decisions.ts", "schema-v15.ts", "schema-v9.ts", "chat-routes.ts", "chat-directory.ts", "route-standing.ts", "diagnoses.ts", "owner-supervision.ts",
     "schema-v14.ts", "proactive.ts", "schema-v13.ts", "department-purge.ts", "schema-v12.ts", "superseded.ts", "schema-v11.ts", "department-memory.ts", "schema-v8.ts", "incidents.ts", "supervision.ts", "schema-v7.ts", "permissions.ts", "schema-v6.ts", "schema-v5.ts",
     "memory.ts", "memory-merge.ts", "memory-query.ts", "evidence.ts", "evolution-records.ts", "evolution.ts", "version-heads.ts",
     "learning-ledger.ts", "learning-sources.ts", "trials.ts", "index.ts", "migrations.ts", "schema-v4.ts", "tools.ts", "revisions.ts", "schema-v2.ts", "ledger.ts", "validate.ts", "records.ts", "access.ts",
     "inbox.ts", "completion-receipt.ts", "organization.ts", "tasks.ts", "reviews.ts", "runs.ts", "control.ts", "approvals.ts",
     "artifacts.ts", "views.ts", "services.ts", "outputs.ts", "head-control.ts"].map(x => "packages/company/src/" + x),
-  ...["index.ts", "ipc.ts", "remote.ts", "product.ts", "product.json", "organization.ts", "work.ts", "learning.ts", "commands.ts", "views.ts",
+  ...["index.ts", "ipc.ts", "head-decisions.ts", "remote.ts", "product.ts", "product.json", "organization.ts", "work.ts", "learning.ts", "commands.ts", "views.ts",
     "runtime.ts", "context-budget.ts", "desktop.ts", "permissions.ts", "incidents.ts", "pi-features.ts", "phase3.ts", "voice-control-mode.ts", "proactive.ts", "vault.ts", "coordination.ts",
     "attachments.ts", "tools.ts", "tools-admin.ts", "host-execution.ts", "stage-cards.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
   ...["desktop-viewer.html", "desktop-viewer.js", "desktop-rfb.js"].map(x => "packages/platform/assets/" + x),

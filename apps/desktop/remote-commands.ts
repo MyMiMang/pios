@@ -2,6 +2,8 @@ import { CompanyError } from "../../packages/company/src/index.ts";
 import type { BusinessCommand, RemoteAndPeerCommand, RemoteAndPeerReplies } from "../../packages/contracts/src/index.ts";
 import type { RemoteGateway } from "./remote-gateway.ts";
 
+// Same authenticated command path as decision.respond, not gateway management.
+export const HEAD_DECISION_FIELDS = { "head.decision.list": "", "head.decision.respond": "id expectedEpoch targetRev action optionId? answer?" } as const;
 export const REMOTE_PEER_FIELDS: Readonly<Record<RemoteAndPeerCommand["kind"], string>> = {
   "remote.status": "", "remote.configure": "patch", "remote.pair.create": "", "remote.pair.cancel": "",
   "remote.device.revoke": "deviceId", "remote.device.revoke_all": "", "peer.list": "",

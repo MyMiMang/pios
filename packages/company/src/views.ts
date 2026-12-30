@@ -1,3 +1,4 @@
+import { listHeadDecisions } from "./head-decisions.ts";
 import type {
   ArtifactSummary, CompanyEventEnvelope, ConsoleSnapshot, Cursor, DepartmentId, DepartmentView, EventPage,
   InboxMessage, MissionId, MissionTree, RoleId, RoleView, RunId, SegmentId, TaskId,
@@ -17,7 +18,8 @@ function eventRow(row: Row): CompanyEventEnvelope {
     seq: num(row, "seq"), eventId: str(row, "event_id"), companyId: str(row, "company_id"),
     missionId: optional(row, "mission_id"), entityId: str(row, "entity_id"), entityType: str(row, "entity_type"),
     entityRev: num(row, "entity_rev"), kind: str(row, "kind"), safeSummary: str(row, "safe_summary"),
-    payload: decode(row, "payload_json"), createdAt: num(row, "created_at"),
+    payload: row.kind === "task.decision_resolved" ? { decisionId: decode<{ decisionId: string }>(row, "payload_json").decisionId }
+      : decode(row, "payload_json"), createdAt: num(row, "created_at"),
   };
 }
 
@@ -107,9 +109,12 @@ export function listSegmentMessages(l: Ledger, segmentId: SegmentId, limit = 100
 export function getMissionTree(l: Ledger, missionId: MissionId): MissionTree {
   const root = mission(l, missionId);
   const supplements = missionSupplementState(l, root);
+  const decisions = listHeadDecisions(l, missionId);
   const runs = all(l, "SELECT * FROM runs WHERE mission_id=? OR message_id=? ORDER BY rowid",
     root.id, root.sourceMessageId).map(runRow);
   return {
+    ...(decisions.length ? { ownerDecisions: decisions.filter(d => d.state === "answered"),
+      pendingHeadDecisions: decisions.filter(d => d.state === "pending") } : {}),
     root, runs, cursor: watermark(l),
     ...(supplements ? { supplements } : {}),
     outputs: all(l, "SELECT * FROM run_outputs WHERE mission_id=? ORDER BY rowid", root.id).map(outputRow),
@@ -138,6 +143,7 @@ export function getConsoleSnapshot(l: Ledger): ConsoleSnapshot {
     roleVersionOwners[str(row, "id")] = str<RoleId>(row, "role_id");
   }
   return {
+    pendingHeadDecisions: listHeadDecisions(l).filter(d => d.state === "pending"),
     snapshotSeq: cursor, cursor, company: org, executive: role(l, org.executiveRoleId),
     departments: getDepartmentViews(l),
     roleVersionOwners,

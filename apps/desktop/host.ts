@@ -1,3 +1,4 @@
+import { mirrorHeadDecisions } from "./head-decisions.ts";
 import { createRemoteGateway, type RemoteGateway } from "./remote-gateway.ts";
 import { createPeerTools } from "./peer-tools.ts";
 import { join } from "node:path";
@@ -60,6 +61,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   let asrService: LocalAsrService | undefined;
   let ttsService: LocalTtsService | undefined;
   let kwsService: LocalKwsService | undefined;
+  let stopDecisions: (() => void) | undefined;
   let stopExpiry: (() => void) | undefined;
   let stopArchivedPurge: (() => void) | undefined;
   let lifecycle: DesktopLifecycle | undefined;
@@ -284,6 +286,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     });
     hindsight.onChange(orchestrator.hindsightChanged);
     desktop.onChange(orchestrator.desktopChanged);
+    stopDecisions = mirrorHeadDecisions(writer, store, orchestrator.headDecisionChanged);
     const commandHandler = handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
       remoteGateway, skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
       mcp: piMcp, prompts: piPrompts, approvals, routines, proactiveEngine, voice, localAsr, localTts, localKws,
@@ -332,7 +335,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       nativeClient.close();
       dialogCache.clear();
       desktop.seal();
-      stopExpiry?.();
+      stopExpiry?.(); stopDecisions?.();
       stopArchivedPurge?.();
       appRestart.close();
       routines.close();
@@ -359,7 +362,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     nativeClient.close();
     dialogCache.clear();
     lifecycle?.seal();
-    stopExpiry?.();
+    stopExpiry?.(); stopDecisions?.();
     stopArchivedPurge?.();
     appRestartService?.close();
     routinesService?.close();

@@ -1,4 +1,5 @@
 export type * from "./remote.ts";
+export type * from "./head-decisions.ts";
 import type { ChatLane } from "./coordination.ts";
 import type {
   ApprovalId, ArtifactId, Department, DepartmentId, MessageId, MissionId, ModelPick, ModelRef,

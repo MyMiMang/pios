@@ -1,4 +1,5 @@
 export type * from "./remote.ts";
+export type * from "./head-decisions.ts";
 export * from "./product.ts";
 export * from "./organization.ts";
 export * from "./work.ts";

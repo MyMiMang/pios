@@ -133,6 +133,15 @@ export function resolveContinuationContext(store: CompanyStore, run: Run,
   if (!prior || !matchingTaskAttempt(prior, run)) return null;
   const overflow = prior.state === "failed" && prior.failureKey === "context_too_long";
   const checkpoint = prior.checkpoint;
+  if (prior.state === "succeeded" && checkpoint?.kind === "owner_decision") {
+    const d = tree.ownerDecisions?.find(x => x.id === checkpoint.decisionId && x.runId === prior.id && x.outcome === "proceed");
+    if (!d) throw new CompanyError("conflict", "尚未收到有效拍板");
+    const draft: { toolConclusions?: string[] } = JSON.parse(new TextDecoder().decode(store.exportArtifact(d.artifactId)));
+    return { isContinuation: true as const, freshSession: true as const, worktreeWip: null, handoffNote: undefined,
+      ownerDecisionResolution: { id: d.id, summary: d.summary, question: d.question, proposedPlan: d.proposedPlan,
+        selectedOption: d.options.find(o => o.id === d.selectedOptionId), ownerAnswer: d.ownerAnswer, nextStep: d.nextStep,
+        toolConclusions: draft.toolConclusions, instruction: "以老板最新拍板结论为准，不得盲目重放已被推翻的旧步骤；不授予工具权限。" } };
+  }
   const event = prior.state === "succeeded" && checkpoint && checkpoint.kind !== "handoff" ? recordedHandoff(store, prior, tree, taskId) : undefined;
   const handoff = prior.state === "succeeded" && (checkpoint?.kind === "handoff" || !!event);
   if (!overflow && !handoff) return null;

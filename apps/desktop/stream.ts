@@ -161,6 +161,9 @@ export function createStream(bootId: string) {
     return { bootId, frames: page, nextCursor: page.at(-1)?.seq ?? seq, watermark: seq, gap };
   }
   return Object.freeze({
+    headDecisionChanged({ id, missionId, state }: import("../../packages/contracts/src/index.ts").HeadDecisionRecord) {
+      append({ seq: ++seq, kind: "head.decision.changed", id, missionId, state, runId: null, attempt: 0, messageId: null, text: "" });
+    },
     publish, hostAction, voiceMode, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged,
     voiceAsrChanged: () => voiceChanged("voice.asr.changed"),
     voiceTtsChanged: () => voiceChanged("voice.tts.changed"),

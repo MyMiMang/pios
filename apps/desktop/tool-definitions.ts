@@ -25,7 +25,7 @@ const artifact = schema({ title: string, content: string, mediaType: string, kin
 const resultId = { ...string, description: "必填已验收成品的 artifactId（UUID）：取自 task.view / mission.view 的 resultArtifactId 或本轮 artifact.submit，严禁传入交付总结正文。" };
 const acceptance = list(schema({ id: string, requirement: string, check: string }));
 const catalog = new Map<string, ToolDefinition>();
-function add(name: RoleCommand["kind"] | "task.retry" | "task.reassign" | "task.cancel_subtask" | "incident.escalate" | "incident.resolve" | "artifact.read" | "task.report_blocker" | "task.handoff" | "task.approve_scope" | "task.git_diff" | "task.git_merge" | "task.git_rollback",
+function add(name: RoleCommand["kind"] | "task.retry" | "task.reassign" | "task.cancel_subtask" | "incident.escalate" | "incident.resolve" | "artifact.read" | "task.report_blocker" | "task.request_decision" | "task.handoff" | "task.approve_scope" | "task.git_diff" | "task.git_merge" | "task.git_rollback",
   description: string, properties: Fields = {}, required = Object.keys(properties)) {
   catalog.set(name, { name, description, inputSchema: schema(properties, required) });
 }
@@ -40,7 +40,7 @@ add("mission.open", "核实前提、保留已确认的硬约束；常设组用 d
 add("department.assign", "给当前项目任命或增派部门。", { assignment });
 add("department.archive", "已结清的部门方可封存。", { departmentId: string, expectedRev: integer });
 add("role.configure", "发布直属下级岗位的下一版。", { roleId: string, expectedRev: integer, profile });
-add("staffing.assign", "先体检前提；根本硬伤用 task.report_blocker（ambiguous_spec）叫停。复用常设专员，禁止为单任务建岗；同岗多任务并发须划独占文件白名单。按需查 docs/CODE_MAP.md，注明落点文件与写入边界及真实主路径如何验。子任务 criteriaIds 并集覆盖部门全部验收项（含分派与复核），设好依赖后等待回报。",
+add("staffing.assign", "先体检前提；本组需拍板用 task.request_decision；跨组、扩编、资源冲突或上级硬约束矛盾用 task.report_blocker（ambiguous_spec）叫停。复用常设专员，禁止为单任务建岗；同岗多任务并发须划独占文件白名单。按需查 docs/CODE_MAP.md，注明落点文件与写入边界及真实主路径如何验。子任务 criteriaIds 并集覆盖部门全部验收项（含分派与复核），设好依赖后等待回报。",
   { assignments: list({ anyOf: [schema({ task, hire: profile }), schema({ task, roleId: string })] }) });
 add("role.retire", "结束空闲员工的聘任。", { roleId: string, expectedRev: integer });
 add("task.depend", "在开始前指定同组任务的先后顺序。", { prerequisite: string, dependent: string });
@@ -51,8 +51,16 @@ add("task.retry", "重新安排当前监管范围内可重试的任务；调用�
   { taskId: string, note: string }, ["taskId"]);
 add("task.handoff", "在上下文临界时保存进展和当前任务分支；结束本次尝试，交由新尝试继续。不是正式交稿。",
   { summary: string, done: list(string), tested: list(string), remaining: list(string), nextStep: string });
-add("task.report_blocker", "向直属上级报告范围、依赖或规格阻塞；前提有硬伤使真实主路径不可用，用 ambiguous_spec 叫停并提供事实和改法。", {
-  blockerKind: choice("scope_request", "dependency", "ambiguous_spec"), reason: string, requestedPath: string,
+add("task.request_decision", "项目组长直接请老板拍板，不惊动大脑。仅用于本组方案不可行或有严重副作用、明显更优但改变目标范围、缺关键决定。说明事实、利弊与建议，调用后结束本轮，回复不授予权限。", {
+  kind: choice("plan_challenge", "direction_choice", "clarification"),
+  summary: { ...string, minLength: 1, maxLength: 1600, description: "事实、利弊与建议，可换行" },
+  question: { ...string, minLength: 1, maxLength: 400 }, nextStep: { ...string, minLength: 1, maxLength: 500 },
+  proposedPlan: { ...string, maxLength: 1200 },
+  options: { ...list(schema({ id: string, label: string, description: string, recommended: { type: "boolean" } },
+    ["id", "label"])), minItems: 0, maxItems: 4 },
+}, ["kind", "summary", "question", "nextStep"]);
+add("task.report_blocker", "向直属上级报告范围、依赖或规格阻塞；专员发现前提硬伤或组长遇跨组、扩编、资源冲突、上级硬约束矛盾，用 ambiguous_spec 叫停并提供事实和改法。", {
+  blockerKind: choice("scope_request", "dependency", "ambiguous_spec"), reason: { ...string, minLength: 1, maxLength: 1500 }, requestedPath: string,
 }, ["blockerKind", "reason"]);
 add("task.approve_scope", "核验员工扩权申请；路径不冲突才解除阻塞并重试，有冲突则列出任务，不覆盖同事。", {
   incidentId: string, taskId: string, grantedPath: string, note: string,

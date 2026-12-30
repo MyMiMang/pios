@@ -5,6 +5,7 @@ import type { RunContext } from "./protocol.ts";
 
 const employee = ["artifact.submit", "artifact.revise", "artifact.read", "task.report_blocker", "approval.request", "skill.read"];
 const department = [
+  "task.request_decision",
   "staffing.assign", "role.configure", "role.retire", "task.depend", "task.review", "task.retry",
   "task.reassign", "task.cancel_subtask", "task.approve_scope", "task.git_diff", "task.git_merge", "task.git_rollback",
   "incident.escalate", "incident.resolve", "artifact.review", "artifact.read", "artifact.submit", "task.report_blocker", "task.report", "task.view", "skill.read",
@@ -64,7 +65,7 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
 }
 
 export function assertTool(ctx: RunContext, name: string) {
-  ensure(!ctx.oneShot && !(ctx.ephemeral && isExecutiveManagementTool(name)) && !isHostDriverCommandName(name) && ctx.toolWhitelist.includes(name) &&
+  ensure((name !== "task.request_decision" || ctx.depth === 1) && !ctx.oneShot && !(ctx.ephemeral && isExecutiveManagementTool(name)) && !isHostDriverCommandName(name) && ctx.toolWhitelist.includes(name) &&
     allowedTools(ctx.role, ctx.target, ctx.toolWhitelist).includes(name), "tool_denied", "denied");
 }
 

@@ -21,6 +21,7 @@ export type MissionQueueEntry = Readonly<{
   queuedAt: UtcMillis;
 }>;
 export type ConsoleSnapshot = Readonly<{
+  pendingHeadDecisions?: readonly import("./head-decisions.ts").HeadDecisionRecord[];
   snapshotSeq: Cursor; cursor: Cursor; company: Company; executive: RoleView;
   departments: readonly DepartmentView[]; missions: readonly Mission[]; tasks: readonly Task[];
   completedMissions?: readonly Mission[];
@@ -33,6 +34,8 @@ export type ConsoleSnapshot = Readonly<{
   readonly missionQueue?: Readonly<Record<string, MissionQueueEntry>>;
 }>;
 export type MissionTree = Readonly<{
+  ownerDecisions?: readonly import("./head-decisions.ts").HeadDecisionRecord[];
+  pendingHeadDecisions?: readonly import("./head-decisions.ts").HeadDecisionRecord[];
   outputs: readonly import("./runtime.ts").RunOutput[];
   supplements?: Readonly<{
     latestCursor: Cursor;

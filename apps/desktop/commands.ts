@@ -1,4 +1,4 @@
-import { createRemotePeerHandlers, REMOTE_PEER_FIELDS, isRemotePeerCommand } from "./remote-commands.ts";
+import { HEAD_DECISION_FIELDS, createRemotePeerHandlers, REMOTE_PEER_FIELDS, isRemotePeerCommand } from "./remote-commands.ts";
 import { parseChineseTimeExpression } from "./proactive-nlp.ts";
 import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
@@ -152,7 +152,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "channel.put": "channel expectedRevision", "account.put": "account expectedRevision secret?",
   "account.select": "channel accountId drain expectedRevision", "account.remove": "channel accountId expectedRevision",
   "proxy.put": "proxy expectedRevision", "proxy.remove": "proxyId expectedRevision",
-  ...COORDINATION_FIELDS, ...REMOTE_PEER_FIELDS,
+  ...COORDINATION_FIELDS, ...REMOTE_PEER_FIELDS, ...HEAD_DECISION_FIELDS,
 };
 
 const OMIT_IF_NULL = new Set([
@@ -492,6 +492,13 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
           throw new CompanyError("bad_request", "这是任务 ID；禁止用整盘取消操作任务，请使用 cancel_task");
         return host.cancelMission(c.missionId, c.expectedEpoch);
       case "effects.confirm": return store.confirmEffects(c.missionId, c.expectedEpoch, c.runId, c.note);
+      case "head.decision.list": return { decisions: store.listHeadDecisions() };
+      case "head.decision.respond": {
+        const result = store.respondHeadDecision(c);
+        if (result.missionCancelled) host.afterCancellation(result.decision.missionId);
+        else if (result.decision.state === "answered") host.scheduleMission(result.decision.missionId);
+        return result;
+      }
       case "decision.respond": return host.respondApproval(c.response);
       case "artifact.accept": return store.verifyArtifact(c.id, { level: "owner_accepted", note: c.note });
       case "artifact.list": return store.listArtifacts(c.missionId);

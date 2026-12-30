@@ -25,7 +25,7 @@ const continuationReads = new Set([
   "department.view", "artifact.read", "task.inspect", "pi.read", "pi.find", "pi.grep", "pi.ls",
   "workspace.list", "workspace.read", "workspace.diff", "text.count", "pi.team.status", "pi.runtime.status", "pi.diagnostics.recent",
 ]);
-const deliveryTools = new Set(["artifact.submit", "artifact.revise", "task.report", "mission.complete", "task.handoff"]);
+const deliveryTools = new Set(["artifact.submit", "artifact.revise", "task.report", "mission.complete", "task.handoff", "task.request_decision"]);
 
 function actionKey(name: string, args: Obj) {
   if (!continuationReads.has(name)) return name;
@@ -194,7 +194,7 @@ function covered(children: readonly Task[], criteria: readonly string[]) {
 }
 
 export function blockedTaskIds(store: CompanyStore, tree: MissionTree): ReadonlySet<TaskId> {
-  const blocked = new Set<TaskId>();
+  const blocked = new Set<TaskId>(tree.pendingHeadDecisions?.map(d => d.taskId));
   const last = new Map<TaskId, Run>();
   for (const run of tree.runs) if (run.target.kind === "task") {
     const id = run.target.taskId;
@@ -236,12 +236,16 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>,
     if (!["queued", "returned", "failed", "running"].includes(head.state) || !dependenciesReady(head.id)) continue;
     const children = tasks.filter(t => t.parentTaskId === head.id);
     const lastHeadRun = current.findLast(r => r.target.kind === "task" && r.target.taskId === head.id && r.targetRev === head.rev);
+    const checkpoint = lastHeadRun?.state === "succeeded" ? lastHeadRun.checkpoint : null;
+    const decided = checkpoint?.kind === "owner_decision" && tree.ownerDecisions?.some(d => d.id === checkpoint.decisionId &&
+      d.taskId === head.id && d.missionEpoch === root.epoch && d.targetRev === head.rev && d.outcome === "proceed");
+    if (checkpoint?.kind === "owner_decision" && !decided) continue;
     const headRetryPending = head.state === "queued" && lastHeadRun?.state === "failed";
     const exception = outstanding.some(i => i.supervisorRoleId === head.effectiveOwnerRoleId &&
       i.taskId !== null && byId.get(i.taskId)?.parentTaskId === head.id);
     // A failed head still needs an explicit requeue. Supplements only wake idle supervisors.
     const headHandoffPending = lastHeadRun?.state === "succeeded" && lastHeadRun.checkpoint?.kind === "handoff";
-    const wakeHead = runnable(head) && (headRetryPending || headHandoffPending || exception || (!executiveBusy && hasSupplement(head.id)));
+    const wakeHead = runnable(head) && (decided || headRetryPending || headHandoffPending || exception || (!executiveBusy && hasSupplement(head.id)));
     if (wakeHead) queue(head);
     if (occupied(head.id) || head.state === "running") continue;
     const candidates = children.filter(runnable);
@@ -260,7 +264,7 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>,
     lastExecutive?.state === "failed" && lastExecutive.targetRev === root.rev &&
     (!transportFailures.has(lastExecutive.failureKey ?? "") || !tree.incidents.some(i =>
       i.runId === lastExecutive.id && i.state === "resolved" && i.escalatedTo === "owner"));
-  const normalReview = !all.length && !busy.length && !unresolvedOwner &&
+  const normalReview = !tree.pendingHeadDecisions?.length && !all.length && !busy.length && !unresolvedOwner &&
     (covered(departments, root.acceptance.map(c => c.id)) || departments.some(t => t.state === "review"));
   if (!executiveBlocked && !unacknowledgedClosureIncident && !unresolvedOwner && !executiveBusy && (executiveIncident || normalReview)) {
     all.push({ kind: "mission", missionId: root.id, expectedEpoch: root.epoch, expectedRev: root.rev });

@@ -1,3 +1,4 @@
+import type { HeadDecisionCommand, HeadDecisionReplies, HeadDecisionRecord } from "./head-decisions.ts";
 import type { RemoteAndPeerCommand, RemoteAndPeerReplies } from "./remote.ts";
 import type { VoiceModeFrame } from "./voice-control-mode.ts";
 import type { CoordinationCommand, CoordinationReplies, WorkFrame } from "./coordination.ts";
@@ -175,7 +176,7 @@ export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Re
 >;
 export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand
   | ToolsAdminCommand | DesktopCommand | DesktopFilesCommand | DesktopPrefsCommand | PiFeaturesCommand | Phase3Command
-  | AssistantVaultCommand | CoordinationCommand | StageCardCommand | RemoteAndPeerCommand;
+  | AssistantVaultCommand | CoordinationCommand | StageCardCommand | RemoteAndPeerCommand | HeadDecisionCommand;
 export const BUSINESS_PATH = PRODUCT_MANIFEST.commandPath;
 export type FastState = Readonly<{
   requested: boolean; dispatched: boolean; observed: "fast" | "standard" | "unconfirmed";
@@ -213,6 +214,9 @@ export type HostActionFrame = Readonly<{
   messageId: MessageId | null; callId: string; phase: "started" | "ended"; text: "";
 }>;
 export type StreamFrame = VoiceModeFrame | HostActionFrame | RunFrame | ToolTraceFrame | WorkFrame | StageCardFrame | Readonly<{
+  seq: number; kind: "head.decision.changed"; id: string; missionId: MissionId; state: HeadDecisionRecord["state"];
+  runId: null; attempt: 0; messageId: null; text: "";
+}> | Readonly<{
   seq: number; kind: "runtime.changed"; channel: string;
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }> | Readonly<{
@@ -275,5 +279,5 @@ export type BusinessReplies = {
   "stream.after": StreamPage;
 } & Record<SettingsChange["kind"], LiveRuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
   & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & DesktopFilesReplies
-  & DesktopPrefsReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies & CoordinationReplies & StageCardReplies & RemoteAndPeerReplies;
+  & DesktopPrefsReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies & CoordinationReplies & StageCardReplies & RemoteAndPeerReplies & HeadDecisionReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

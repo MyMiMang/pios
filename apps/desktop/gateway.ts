@@ -12,6 +12,7 @@ import type { PiSkillsAdapter } from "../../packages/pi-adapter/src/index.ts";
 import { partitionNonGitScopes } from "../../packages/platform/src/git-collab.ts";
 import { assertCleanSyntax, assertNamesAllowed } from "../../packages/platform/src/hard-guard/index.ts";
 import { branch, teams } from "./brief.ts";
+import { requestHeadDecision } from "./head-decisions.ts";
 import { executeTaskHandoff } from "./context-handoff.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import type { GuardedHostOverlay } from "./host-action-executor.ts";
@@ -194,6 +195,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       if (ctx.role.kind !== "executive" || !tool || !("execute" in tool)) throw new CompanyError("denied", "Memory tool unavailable");
       return { value: await tool.execute(ctx, args) };
     }
+    if (name === "task.request_decision") return end(requestHeadDecision(store, run, args, toolConclusions?.()));
     if (name === "task.handoff") return end(executeTaskHandoff(store, run, args, worktrees, budget?.(), toolConclusions?.()));
     if (name === "task.report_blocker") {
       if (run.target.kind !== "task") throw new CompanyError("denied", "Blockers require a task run");
@@ -202,7 +204,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       const requestedPath = args.requestedPath;
       if (blockerKind !== "scope_request" && blockerKind !== "dependency" && blockerKind !== "ambiguous_spec")
         throw new CompanyError("bad_request", "Invalid blocker kind");
-      if (typeof reason !== "string" || !reason.trim() || reason.length > 500 || /[\u0000-\u001f\u007f]/.test(reason))
+      if (typeof reason !== "string" || !reason.trim() || reason.length > 1500 || /[\u0000-\u001f\u007f]/.test(reason))
         throw new CompanyError("bad_request", "Invalid blocker reason");
       if (requestedPath !== undefined && (typeof requestedPath !== "string" || requestedPath.length > 260 || /[\u0000-\u001f\u007f]/.test(requestedPath)))
         throw new CompanyError("bad_request", "Invalid blocker path");
@@ -515,7 +517,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     if (canYield(hasSupplement)) return { type: "yield" };
     throw new RuntimeError("missing_delivery", "conflict");
   }
-  return { invoke, voiceHost, conclude, isHandoffSettled: () => disposition?.type === "handoff",
+  return { invoke, voiceHost, conclude, isHandoffSettled: () => disposition?.type === "handoff" || disposition?.type === "await_decision",
     wouldMissDelivery: (hasSupplement = false) => !disposition && run.target.kind !== "chat" && !canYield(hasSupplement),
     pendingUnmerged: () => pendingGit(run.target.kind === "task" ? run.target.taskId : undefined),
     requestedWorkspaceDir: () => requestedMissionWorkspace };
