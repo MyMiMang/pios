@@ -1,4 +1,4 @@
-import type { ChatApprovalCard, ConsoleSnapshot, RoleId } from "@pios/contracts";
+import type { ChatApprovalCard, ConsoleSnapshot, HeadDecisionRecord, RoleId } from "@pios/contracts";
 import type { FormattedIncident } from "./supervision-format.ts";
 import type { ApprovalDisplay, SpecialistScene, UnresolvedEffectItem } from "./types.ts";
 import { findRoleInDepartments } from "./workbench-tabs.ts";
@@ -16,6 +16,7 @@ export interface PendingTakeoverItem {
 export interface OwnerPendingSummary {
   readonly pendingApprovals: readonly ApprovalDisplay[];
   readonly pendingChatApprovals: readonly ChatApprovalCard[];
+  readonly pendingHeadDecisions: readonly HeadDecisionRecord[];
   readonly awaitingTakeoverItems: readonly PendingTakeoverItem[];
   readonly ownerEscalatedIncidents: readonly FormattedIncident[];
   readonly unresolvedEffects: readonly UnresolvedEffectItem[];
@@ -43,6 +44,7 @@ export const OWNER_PENDING_EMPTY_DESC =
   "团队能自己推进的都会直接处理。遇到需要你拍板、授权操作、核实外部结果，或网页需要你亲自登录验证时，都会出现在这里。";
 
 export const OWNER_PENDING_ACTION_HINTS = {
+  headDecision: "请查看组长的分析依据与建议方案，选定方向、填写回复或取消本次任务。",
   escalation: "请决定换个模型重试、按原模型重试，还是先停下来。",
   takeover: "请前往接管该网页，亲自完成登录或验证后再交回团队继续。",
   chatApproval: "请决定是否允许这一次执行。",
@@ -126,6 +128,7 @@ function resolveTakeoverIdentity(
 export function collectOwnerPendingSummary(input: CollectOwnerPendingInput): OwnerPendingSummary {
   const pendingApprovals = input.approvals.filter(a => a.state === "pending");
   const pendingChatApprovals = input.chatApprovals.filter(a => a.state === "pending");
+  const pendingHeadDecisions = (input.snapshot.pendingHeadDecisions ?? []).filter(d => d.state === "pending");
   const awaitingTakeoverItems: PendingTakeoverItem[] = [];
 
   for (const [key, scene] of Object.entries(input.scenes)) {
@@ -148,6 +151,7 @@ export function collectOwnerPendingSummary(input: CollectOwnerPendingInput): Own
   const awaitingTakeoverCount = awaitingTakeoverItems.length;
   const totalPending = pendingApprovals.length
     + pendingChatApprovals.length
+    + pendingHeadDecisions.length
     + awaitingTakeoverCount
     + input.ownerEscalatedIncidents.length
     + input.unresolvedEffects.length;
@@ -155,6 +159,7 @@ export function collectOwnerPendingSummary(input: CollectOwnerPendingInput): Own
   return {
     pendingApprovals,
     pendingChatApprovals,
+    pendingHeadDecisions,
     awaitingTakeoverItems,
     ownerEscalatedIncidents: input.ownerEscalatedIncidents,
     unresolvedEffects: input.unresolvedEffects,

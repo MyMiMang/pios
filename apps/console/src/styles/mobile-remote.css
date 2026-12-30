@@ -242,6 +242,9 @@
   .settings-top-seg::-webkit-scrollbar { display: none; }
   .settings-top-seg .seg-btn { min-height: 38px; flex-shrink: 0; white-space: nowrap; }
   .remote-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .head-dec-option { min-height: 40px; }
+  .head-dec-actions { gap: 8px; }
+  .head-dec-actions .btn { min-height: 38px; white-space: normal; text-align: center; }
 }
 
 @media (prefers-reduced-motion: reduce) {

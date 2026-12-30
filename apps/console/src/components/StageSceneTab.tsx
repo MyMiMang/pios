@@ -4,6 +4,7 @@ import type {
 } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 import type { OrganizationCockpitSummary } from "../api/cockpit-format.ts";
+import type { RespondHeadDecisionInput } from "../api/host-head-decisions.ts";
 import type { OwnerPendingSummary } from "../api/pending-inbox-format.ts";
 import type {
   AggregatedSupervision, ClosedApprovalRecord, MissionSupervisionSummary, RoleSupervisionItem,
@@ -14,6 +15,7 @@ import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import { InlineConfirmCard, UnresolvedEffectCard } from "./ChatCards.tsx";
 import { ClosedCardsHistoryDisclosure } from "./ClosedCardsHistoryDisclosure.tsx";
 import { GlobalMissionsBoard } from "./GlobalMissionsBoard.tsx";
+import { HeadDecisionCard } from "./HeadDecisionCard.tsx";
 import { OrganizationCockpitStrip } from "./OrganizationCockpitStrip.tsx";
 import { OwnerEscalationCardList } from "./OwnerEscalationCard.tsx";
 import { StagePanel } from "./StagePanel.tsx";
@@ -21,6 +23,7 @@ import { RoleSupervisionPanel } from "./SupervisionStrip.tsx";
 
 const NOOP_RETRY = async () => false;
 const NOOP_RESOLVE = async () => false;
+const NOOP_HEAD_DECISION = async () => false;
 
 export interface StageSceneTabProps {
   readonly isDemo: boolean;
@@ -37,9 +40,11 @@ export interface StageSceneTabProps {
   readonly activeRoleMissionSummary: MissionSupervisionSummary | null;
   readonly shouldShowRoleSupervision: boolean;
   readonly escalationBusyId: string | null;
+  readonly headDecisionBusyId?: string | null | undefined;
   readonly onSelectRole: (roleId: RoleId) => void;
   readonly onOpenBrowserTakeover: (roleId: RoleId) => void;
   readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
+  readonly onRespondHeadDecision?: ((input: RespondHeadDecisionInput) => Promise<boolean>) | undefined;
   readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
   readonly onPauseMission: (id: MissionId) => void;
   readonly onResumeMission: (id: MissionId) => void;
@@ -65,9 +70,11 @@ export function StageSceneTab({
   activeRoleMissionSummary,
   shouldShowRoleSupervision,
   escalationBusyId,
+  headDecisionBusyId = null,
   onSelectRole,
   onOpenBrowserTakeover,
   onRespondApproval,
+  onRespondHeadDecision,
   onConfirmEffects,
   onPauseMission,
   onResumeMission,
@@ -78,7 +85,7 @@ export function StageSceneTab({
   onOwnerResolveIncident,
 }: StageSceneTabProps) {
   const {
-    pendingApprovals, pendingChatApprovals, awaitingTakeoverItems,
+    pendingApprovals, pendingChatApprovals, pendingHeadDecisions, awaitingTakeoverItems,
     ownerEscalatedIncidents: ownerEscalations, totalPending,
   } = pendingSummary;
 
@@ -91,6 +98,15 @@ export function StageSceneTab({
       dataAttrs={{ "data-stage-scene-tab": "true" }}
     >
       <OrganizationCockpitStrip summary={cockpitSummary} onSelectRole={onSelectRole} />
+      {pendingHeadDecisions.map(decision => (
+        <HeadDecisionCard
+          key={decision.id}
+          decision={decision}
+          variant="panel"
+          busy={headDecisionBusyId === decision.id}
+          onRespond={onRespondHeadDecision ?? NOOP_HEAD_DECISION}
+        />
+      ))}
       {ownerEscalations.length > 0 && (
         <OwnerEscalationCardList
           incidents={ownerEscalations}

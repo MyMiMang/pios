@@ -363,6 +363,7 @@ export function App() {
                         onCancelMission={app.requestCancelMission} onRestoreMission={id => void app.restoreMission(id)}
                         onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
                         onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
+                        headDecisionBusyId={app.headDecisionBusyId} onRespondHeadDecision={app.respondHeadDecision}
                         onPeekSpecialist={openRoleTab} onGoFiles={handleOpenMissionFiles}
                         onSetReplyMission={app.setReplyMissionId} onOpenModelSettings={() => openSettings("models", "models")}
                         onOpenVoiceSettings={() => openSettingsAnchor("general", "#settings-voice-card")}
@@ -491,6 +492,7 @@ export function App() {
                     onOpenImportSplit={handleOpenImportSplit} onOpenAllFiles={openFilesTab}
                     onImportLocalFile={app.toolsAdmin.importLocalFile} importBusyKey={app.toolsAdmin.busyKey}
                     onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
+                    headDecisionBusyId={app.headDecisionBusyId} onRespondHeadDecision={app.respondHeadDecision}
                     onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
                     onPauseMission={id => void app.pauseMission(id)} onResumeMission={id => void app.resumeMission(id)}
                     onCancelMission={app.requestCancelMission} onRestoreMission={id => void app.restoreMission(id)}

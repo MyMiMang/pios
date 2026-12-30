@@ -60,6 +60,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   "task.cancel_subtask": "取消子任务",
   "task.approve_scope": "审批工作区权限",
   "task.report_blocker": "上报执行阻塞",
+  "task.request_decision": "请老板拍板方案",
   "task.git_diff": "审查分支代码改动",
   "task.git_merge": "合并成员分支改动",
   "task.git_rollback": "回滚分支合并",

@@ -10,6 +10,7 @@ export interface ActiveRoleOption {
 export interface WorkbenchDerivedMetrics {
   readonly workProgress: readonly WorkProgress[];
   readonly awaitingTakeoverCount: number;
+  readonly pendingHeadDecisionsCount: number;
   readonly totalPending: number;
   readonly pendingLearnCount: number;
   readonly globalMemoryCount: number;
@@ -40,14 +41,15 @@ export function deriveWorkbenchMetrics(input: {
     || (openMissions.has(item.task.missionId) && !cancelledTasks.has(item.task.taskId)));
   const pendingApprovals = data.approvals.filter(a => a.state === "pending").length;
   const pendingChatApprovals = chatApprovals.filter(a => a.state === "pending").length;
+  const pendingHeadDecisionsCount = (data.snapshot.pendingHeadDecisions ?? []).filter(d => d.state === "pending").length;
   const awaitingTakeoverCount = Object.values(data.scenes).filter(s => s?.awaitingTakeover).length;
   const ownerEscalatedCount = countOwnerEscalatedIncidents(data.missionTrees);
-  const totalPending = pendingApprovals + pendingChatApprovals + awaitingTakeoverCount
+  const totalPending = pendingApprovals + pendingChatApprovals + pendingHeadDecisionsCount + awaitingTakeoverCount
     + ownerEscalatedCount + data.unresolvedEffects.length;
   const pendingLearnCount = (isDemo
     ? data.learnings.filter(l => l.status === "pending").length
     : (data.evolution?.proposals.filter(p => p.status === "proposed" || p.status === "verified").length ?? 0)
   ) + pendingDesignCount;
   const globalMemoryCount = isDemo ? data.rules.length : (data.ruleBook?.rules.length ?? 0);
-  return { workProgress, awaitingTakeoverCount, totalPending, pendingLearnCount, globalMemoryCount };
+  return { workProgress, awaitingTakeoverCount, pendingHeadDecisionsCount, totalPending, pendingLearnCount, globalMemoryCount };
 }

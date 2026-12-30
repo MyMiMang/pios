@@ -76,7 +76,7 @@ export type CommandErrorContext =
   | "pi_prompts"
   | "owner_retry"
   | "owner_resolve"
-  | "run_control" | "voice";
+  | "run_control" | "voice" | "head_decision";
 
 export class ConsoleApiError extends Error {
   readonly code: ErrorCode | "transport_error";
@@ -256,7 +256,7 @@ export function mapErrorCodeToChinese(
     if (voiceMsg) return voiceMsg;
   }
   if (context === "run_control") return runControlFallbackErrorText(code);
-  if (context === "owner_retry" || context === "owner_resolve") {
+  if (context === "owner_retry" || context === "owner_resolve" || context === "head_decision") {
     const ownerText = ownerActionFallbackErrorText(code, context);
     if (ownerText) return ownerText;
   }

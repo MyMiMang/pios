@@ -148,8 +148,25 @@ export function shouldRefreshForIpcErrorReason(reason?: IpcErrorReason): boolean
 
 export function ownerActionFallbackErrorText(
   code: ErrorCode | "transport_error",
-  context: "owner_retry" | "owner_resolve",
+  context: "owner_retry" | "owner_resolve" | "head_decision",
 ): string | null {
+  if (context === "head_decision") {
+    switch (code) {
+      case "conflict":
+      case "stale_version":
+        return "这张决策卡已处理或项目状态已变更，已为你同步最新进度。";
+      case "not_found":
+        return "找不到这张组长决策卡，可能已被处理或已关闭。";
+      case "bad_request":
+        return "请先选择一个候选方案，或填写你的拍板回复后再提交。";
+      case "denied":
+        return "当前权限或项目状态暂不允许执行此拍板操作，请刷新后核对。";
+      case "paused":
+        return "所属项目当前已暂停，请先恢复项目后再拍板。";
+      default:
+        return null;
+    }
+  }
   if (context === "owner_retry") {
     switch (code) {
       case "conflict":

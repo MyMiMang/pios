@@ -9,6 +9,7 @@ import type {
 import { connect } from "../handshake.ts";
 import { createFastMessageSubmitter } from "./client-optimistic.ts";
 import { createHostCoordination } from "./coordination-client.ts";
+import { createHostHeadDecisions } from "./host-head-decisions.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
 import { createHostHindsight } from "./host-hindsight.ts";
 import { createHostLearning } from "./host-learning.ts";
@@ -273,6 +274,7 @@ export function createHostTransport(
     coordination: createHostCoordination(callBusiness),
     stageCards: createHostStageCards(callBusiness),
     remote: createHostRemote(callBusiness),
+    headDecisions: createHostHeadDecisions({ callBusiness, syncAll, buildProjection }),
     async load(opts?: SyncOptions) {
       return syncAll(opts);
     },

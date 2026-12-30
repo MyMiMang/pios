@@ -14,6 +14,7 @@ import { scrollToSettingsAnchor, type ActiveHostActionsByRun } from "../api/voic
 import { makeClientId, readThemePref, resolveTheme, writeThemeToDom } from "./console-helpers.ts";
 import { useCoordinationState } from "./useCoordinationState.ts";
 import { useDemoActions } from "./useDemoActions.ts";
+import { useHeadDecisionActions } from "./useHeadDecisionActions.ts";
 import { isLearningTriggerEvent, useHostLiveSync, type LiveResyncReason } from "./useHostLiveSync.ts";
 import { useLearningActions } from "./useLearningActions.ts";
 import { useDesktopActions } from "./useDesktopActions.ts";
@@ -522,6 +523,7 @@ export function useConsoleApp() {
   const phase3 = usePhase3Actions({
     transport, initialized: Boolean(data?.initialized), data, activeStreams, setData, syncSelectionDefaults, showToast, handleApiError,
   });
+  const headDecisions = useHeadDecisionActions({ transport, setData, syncSelectionDefaults, showToast, handleApiError });
   voiceAsrChangedHandlerRef.current = async () => { await Promise.allSettled([phase3.refreshLocalAsrStatus(), phase3.refreshVoiceConfig()]); };
   voiceTtsChangedHandlerRef.current = async () => { await Promise.allSettled([phase3.refreshLocalTtsStatus(), phase3.refreshVoiceConfig()]); };
   voiceKwsChangedHandlerRef.current = async () => { await Promise.allSettled([phase3.refreshLocalKwsStatus(), phase3.refreshVoiceConfig()]); };
@@ -578,7 +580,7 @@ export function useConsoleApp() {
     browserReleaseNotice: toolsAdmin.browserReleaseNotice, revisingBusy,
     initializeCompany, changeRuntimeSettings, updateAllowedModels,
     configureExecutive, submitChat, optimisticChat, turnTopic, pauseMission, resumeMission, requestCancelMission, cancelMission, restoreMission, confirmEffects,
-    respondApproval, acceptArtifact, exportArtifact, pauseAll, resumeAll,
+    respondApproval, headDecisionBusyId: headDecisions.busyId, respondHeadDecision: headDecisions.respond, acceptArtifact, exportArtifact, pauseAll, resumeAll,
     toggleToolPolicySwitch: toolsAdmin.toggleToolPolicySwitch,
     takeoverHostBrowser: toolsAdmin.takeoverHostBrowser,
     releaseHostBrowser: toolsAdmin.releaseHostBrowser,

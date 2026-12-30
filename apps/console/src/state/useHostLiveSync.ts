@@ -135,6 +135,10 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => { window.setTimeout(resolve, ms); });
 }
 
+export function isHeadDecisionFrame(frame: StreamFrame): boolean {
+  return frame.kind === "head.decision.changed";
+}
+
 export function isSceneTriggerEvent(kind: string): boolean {
   return kind.startsWith("tool.")
     || kind.startsWith("browser.")
@@ -351,6 +355,7 @@ export function useHostLiveSync({
           bootId = page.bootId;
           streamCursor = page.nextCursor;
           let sawSettled = false;
+          let sawHeadDecisionChanged = false;
           let touchedDrafts = false;
           let touchedHostActions = false;
           let sawDriverChanged = false;
@@ -404,6 +409,10 @@ export function useHostLiveSync({
             }
             if (frame.kind === "chat.approval") {
               sawChatApproval = true;
+              continue;
+            }
+            if (frame.kind === "head.decision.changed") {
+              sawHeadDecisionChanged = true;
               continue;
             }
             if (frame.kind === "work.progress") {
@@ -491,7 +500,7 @@ export function useHostLiveSync({
               // Follow-up poll will recover.
             }
           }
-          if (sawSettled && initializedRef.current && !cancelled) {
+          if ((sawSettled || sawHeadDecisionChanged) && initializedRef.current && !cancelled) {
             try {
               await reconcileRef.current();
             } catch {

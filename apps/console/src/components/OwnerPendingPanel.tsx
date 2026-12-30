@@ -1,6 +1,7 @@
 import { useState, type RefObject } from "react";
 import type { ApprovalId, ConsoleSnapshot, IncidentId, MissionId, ModelPick, RoleId, RunId, TaskId } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
+import type { RespondHeadDecisionInput } from "../api/host-head-decisions.ts";
 import {
   formatApprovalActionHint,
   formatChatApprovalParamsForOwner,
@@ -13,6 +14,7 @@ import {
 import type { ApprovalDisplay } from "../api/types.ts";
 import { isImeEvent } from "../utils/ime.ts";
 import { UnresolvedEffectCard } from "./ChatCards.tsx";
+import { HeadDecisionCard } from "./HeadDecisionCard.tsx";
 import { OwnerEscalationCardList } from "./OwnerEscalationCard.tsx";
 import { StageEmptyState, StagePanel } from "./StagePanel.tsx";
 
@@ -24,11 +26,13 @@ export interface OwnerPendingPanelProps {
   readonly channels: readonly ChannelOption[];
   readonly escalationBusyId?: string | null | undefined;
   readonly chatApprovalBusyId: string | null;
+  readonly headDecisionBusyId?: string | null | undefined;
   readonly onBackToScene: () => void;
   readonly onCloseInspector?: (() => void) | undefined;
   readonly onOpenTakeover: (roleId: RoleId) => void;
   readonly onRespondChatApproval: (id: string, decision: "approved" | "denied") => Promise<boolean>;
   readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
+  readonly onRespondHeadDecision?: ((input: RespondHeadDecisionInput) => Promise<boolean>) | undefined;
   readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
   readonly onOwnerRetryTask: (
     taskId: TaskId,
@@ -115,6 +119,8 @@ function PendingApprovalItemCard({
   );
 }
 
+const NOOP_HEAD_DECISION = async () => false;
+
 const CHECK_CIRCLE_ICON = (
   <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
     <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.4" />
@@ -130,11 +136,13 @@ export function OwnerPendingPanel({
   channels,
   escalationBusyId = null,
   chatApprovalBusyId,
+  headDecisionBusyId = null,
   onBackToScene,
   onCloseInspector,
   onOpenTakeover,
   onRespondChatApproval,
   onRespondApproval,
+  onRespondHeadDecision,
   onConfirmEffects,
   onOwnerRetryTask,
   onOwnerResolveIncident,
@@ -189,6 +197,25 @@ export function OwnerPendingPanel({
         />
       ) : (
         <div className="owner-pending-list" data-owner-pending-list="true">
+          {summary.pendingHeadDecisions.length > 0 && (
+            <div className="owner-pending-group" data-pending-group="head-decision">
+              <div className="owner-pending-group-head">
+                <span className="owner-pending-group-title">组长方案与方向待你拍板</span>
+                <span className="owner-pending-group-count tabular">{summary.pendingHeadDecisions.length} 项</span>
+              </div>
+              <p className="owner-pending-hint">{OWNER_PENDING_ACTION_HINTS.headDecision}</p>
+              {summary.pendingHeadDecisions.map(decision => (
+                <HeadDecisionCard
+                  key={decision.id}
+                  decision={decision}
+                  variant="panel"
+                  busy={headDecisionBusyId === decision.id}
+                  onRespond={onRespondHeadDecision ?? NOOP_HEAD_DECISION}
+                />
+              ))}
+            </div>
+          )}
+
           {summary.ownerEscalatedIncidents.length > 0 && (
             <div className="owner-pending-group" data-pending-group="escalation">
               <div className="owner-pending-group-head">

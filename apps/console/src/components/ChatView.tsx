@@ -8,6 +8,7 @@ import {
   filterMainChatApprovals, resolveChatApprovalOwner,
 } from "../api/chat-approvals-filter.ts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
+import { selectTopicHeadDecisions, type RespondHeadDecisionInput } from "../api/host-head-decisions.ts";
 import { resolveExecutiveChatLaneState } from "../api/host-projection-chat.ts";
 import {
   buildQuotedDraft, composeQuotedPrompt, copyPlainText, findAnchorHref,
@@ -39,6 +40,7 @@ import {
 import { ChatComposer, type ChatComposerDraftBridge } from "./ChatComposer.tsx";
 import { countAttachmentsByCategory } from "./ChatImageBar.tsx";
 import { ChatMessageList } from "./ChatMessageList.tsx";
+import { HeadDecisionCard } from "./HeadDecisionCard.tsx";
 
 const OwnerEscalationCardList = lazy(() =>
   import("./OwnerEscalationCard.tsx").then(m => ({ default: m.OwnerEscalationCardList })),
@@ -48,6 +50,7 @@ const EMPTY_DISMISSED: ReadonlySet<string> = new Set();
 const EMPTY_OPTIMISTIC: readonly OptimisticChatEntry[] = [];
 const NOOP_CANCEL = async () => {};
 const NOOP_ESCALATION = async () => false;
+const NOOP_HEAD_DECISION = async () => false;
 
 export function BrainBackgroundPill({ onOpenBrain }: { readonly onOpenBrain?: (() => void) | undefined }) {
   return (
@@ -100,6 +103,8 @@ interface ChatViewProps {
   readonly onRestoreMission?: ((id: MissionId) => void) | undefined;
   readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
   readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
+  readonly headDecisionBusyId?: string | null | undefined;
+  readonly onRespondHeadDecision?: ((input: RespondHeadDecisionInput) => Promise<boolean>) | undefined;
   readonly onPeekSpecialist: (roleId: RoleId) => void;
   readonly onGoFiles: (missionId?: MissionId, artifactId?: ArtifactId | null) => void;
   readonly onSetReplyMission: (id: MissionId | null) => void;
@@ -147,7 +152,8 @@ export function ChatView({
   optimisticEntries = EMPTY_OPTIMISTIC, onRetryOptimistic, onRestoreOptimistic, onDismissOptimistic,
   onSelectExecutiveModel, onSend, onImportLocalFile, onRemoveImport, onPreviewImport,
   onTurnTopic, onPauseMission, onResumeMission, onCancelMission, onRestoreMission,
-  onConfirmEffects, onRespondApproval, onPeekSpecialist, onGoFiles, onSetReplyMission,
+  onConfirmEffects, onRespondApproval, headDecisionBusyId = null, onRespondHeadDecision,
+  onPeekSpecialist, onGoFiles, onSetReplyMission,
   onOpenModelSettings, onOpenVoiceSettings, onOpenPermissionsSettings, onOpenBrain, onOpenTeamPlan,
   onOpenBrowserTakeover, onShowToast,
   permissions, workspaceDir, hideMobileDesktopBtn = false,
@@ -224,6 +230,7 @@ export function ChatView({
     () => mergeChatTimelineWithOptimistic(data.chat, optimisticEntries, currentSegmentId),
     [data.chat, optimisticEntries, currentSegmentId],
   );
+  const topicHeadDecisions = useMemo(() => selectTopicHeadDecisions(data), [data]);
   const streamTextLen = frontStreams.reduce((sum, s) => sum + s.text.length, 0);
   const voiceTtsEnabled = Boolean(phase3.voiceConfig?.enabled && phase3.voiceConfig.ttsMode !== "off");
 
@@ -237,11 +244,11 @@ export function ChatView({
     if (
       shouldAutoScrollRef.current
       && scrollRef.current
-      && (mergedChat.length > 0 || frontStreams.length > 0 || piSession.chatApprovals.length > 0)
+      && (mergedChat.length > 0 || frontStreams.length > 0 || piSession.chatApprovals.length > 0 || topicHeadDecisions.length > 0)
     ) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [mergedChat.length, frontStreams.length, streamTextLen, piSession.chatApprovals.length]);
+  }, [mergedChat.length, frontStreams.length, streamTextLen, piSession.chatApprovals.length, topicHeadDecisions.length]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -350,8 +357,10 @@ export function ChatView({
   }, [data.chat]);
 
   const hasPendingApproval = useMemo(
-    () => mainChatApprovals.some(a => a.state === "pending") || orphanPendingApprovals.length > 0,
-    [mainChatApprovals, orphanPendingApprovals],
+    () => mainChatApprovals.some(a => a.state === "pending")
+      || orphanPendingApprovals.length > 0
+      || topicHeadDecisions.length > 0,
+    [mainChatApprovals, orphanPendingApprovals, topicHeadDecisions],
   );
   const latestAssistantReply = useMemo(() => pickLatestAssistantReply(data.chat), [data.chat]);
 
@@ -459,6 +468,20 @@ export function ChatView({
           )}
 
           <BrowserTakeoverBanner alerts={takeoverAlerts} onOpenTakeover={onOpenBrowserTakeover} />
+
+          {topicHeadDecisions.length > 0 && (
+            <div className="chat-head-decisions" data-chat-head-decisions="true">
+              {topicHeadDecisions.map(decision => (
+                <HeadDecisionCard
+                  key={decision.id}
+                  decision={decision}
+                  variant="chat"
+                  busy={headDecisionBusyId === decision.id}
+                  onRespond={onRespondHeadDecision ?? NOOP_HEAD_DECISION}
+                />
+              ))}
+            </div>
+          )}
 
           {resolvedOwnerEscalations.length > 0 && (
             <Suspense fallback={null}>

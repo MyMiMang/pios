@@ -11,6 +11,7 @@ import type {
   ToolPolicy, ToolSwitches, VideoFramesResult, WorkerScene,
 } from "@pios/contracts";
 import type { CoordinationTransport } from "./coordination-client.ts";
+import type { HeadDecisionsTransport } from "./host-head-decisions.ts";
 import type { RemotePeerTransport } from "./host-remote.ts";
 import type { PrivateScopeOption } from "./learning-format.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
@@ -283,6 +284,7 @@ export interface ConsoleTransport {
   readonly coordination?: CoordinationTransport;
   readonly stageCards?: StageCardsTransport;
   readonly remote?: RemotePeerTransport;
+  readonly headDecisions?: HeadDecisionsTransport;
   load(opts?: { readonly full?: boolean }): Promise<ConsoleProjection>;
   forceFullSync?(): Promise<ConsoleProjection>;
   invalidateToolsCache?(): void;

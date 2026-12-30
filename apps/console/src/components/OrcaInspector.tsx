@@ -11,6 +11,7 @@ import type {
 import type { ChannelOption } from "../api/catalog.ts";
 import { buildOrganizationCockpitSummary } from "../api/cockpit-format.ts";
 import type { ContextMenuPoint } from "../api/context-menu.ts";
+import type { RespondHeadDecisionInput } from "../api/host-head-decisions.ts";
 import { collectOwnerPendingSummary } from "../api/pending-inbox-format.ts";
 import {
   clampStageWidth, DEFAULT_STAGE_WIDTH, MIN_STAGE_WIDTH,
@@ -99,6 +100,8 @@ interface OrcaInspectorProps {
   readonly onImportLocalFile?: ((file: File) => Promise<ImportedFileSummary | null>) | undefined;
   readonly importBusyKey?: string | null | undefined;
   readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
+  readonly headDecisionBusyId?: string | null | undefined;
+  readonly onRespondHeadDecision?: ((input: RespondHeadDecisionInput) => Promise<boolean>) | undefined;
   readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
   readonly onPauseMission: (id: MissionId) => void;
   readonly onResumeMission: (id: MissionId) => void;
@@ -136,6 +139,7 @@ export function OrcaInspector({
   chatRoutesReady = true, chatRoutesBusy = false, workspaceDir, departmentWorkspaces = {},
   deptWorkspaceBusyId = null, escalationBusyId = null, browserBusyRunId, browserReleaseNotice,
   onSelectRole, onOpenArtifactSplit, onOpenImportSplit, onOpenAllFiles, onImportLocalFile, importBusyKey, onRespondApproval,
+  headDecisionBusyId = null, onRespondHeadDecision,
   onConfirmEffects, onPauseMission, onResumeMission, onCancelMission, onRestoreMission, onGoFiles,
   onOpenDesktopSettings, onSelectExecutiveModel, onSelectBrainModel, onSelectRoleModel,
   onSetDepartmentWorkspace, onOwnerRetryTask, onOwnerResolveIncident, onOpenCreateDept,
@@ -334,6 +338,7 @@ export function OrcaInspector({
             key={activeTab}
             panelRef={pendingPanelRef} focusSeq={focusSeq} summary={pendingSummary} snapshot={data.snapshot}
             channels={channels} escalationBusyId={escalationBusyId} chatApprovalBusyId={piSession.approvalBusyId}
+            headDecisionBusyId={headDecisionBusyId} onRespondHeadDecision={onRespondHeadDecision}
             onBackToScene={() => onChangeTab("scene")} onCloseInspector={onCloseInspector}
             onOpenTakeover={roleId => { setPreferredBrowserRoleId(roleId); onChangeTab("browser"); }}
             onRespondChatApproval={piSession.respondChatApproval} onRespondApproval={onRespondApproval}
@@ -351,6 +356,7 @@ export function OrcaInspector({
             activeRoleEntry={activeRoleEntry} activeRoleSummary={activeRoleSummary}
             activeRoleMissionSummary={activeRoleMissionSummary}
             shouldShowRoleSupervision={shouldShowRoleSupervision} escalationBusyId={escalationBusyId}
+            headDecisionBusyId={headDecisionBusyId} onRespondHeadDecision={onRespondHeadDecision}
             onSelectRole={onSelectRole}
             onOpenBrowserTakeover={roleId => { setPreferredBrowserRoleId(roleId); onChangeTab("browser"); }}
             onRespondApproval={onRespondApproval} onConfirmEffects={onConfirmEffects}
