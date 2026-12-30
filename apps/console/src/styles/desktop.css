@@ -29,6 +29,15 @@
 .ds-row > * { min-width: 0; max-width: 100%; }
 .ds-row .field-help { flex: 1 1 160px; }
 .ds-row strong { font-size: 14px; }
+.docker-setup-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-subtle);
+  min-width: 0;
+}
+.docker-progress-head { justify-content: space-between; }
 .ds-more { margin-top: 12px; }
 .ds-more .field-label { margin: 12px 0 2px; }
 .ds-confirm { padding: 22px; }

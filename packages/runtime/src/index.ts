@@ -6,7 +6,7 @@ import { quota } from "./quota-cache.ts";
 import { createCliLifecycle } from "./cli-lifecycle.ts";
 import { resolveProbeTimeouts, type ProbeTimeouts } from "./cli-probe.ts";
 import { createCliSessionPool } from "./cli-session-pool.ts";
-import { driverDownloader, localAsrDownloader, tailscaleDownloader } from "./transport.ts";
+import { dockerDownloader, driverDownloader, localAsrDownloader, tailscaleDownloader } from "./transport.ts";
 import { memoryModel } from "./memory-model.ts";
 export { checkOffline, resourceRequest, tunnel, isApiContextOverflowText } from "./transport.ts";
 export * from "./context-budget.ts";
@@ -184,6 +184,7 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
     },
     markCooldown: accounts.markCooldown, markAccountFailure: accounts.markAccountFailure, clearCooldown: accounts.clearCooldown, promoteAccount: accounts.promoteAccount,
     hasCandidate: accounts.hasCandidate, autoFailover: accounts.autoFailover, accountCount: accounts.accountCount,
+    dockerDownload: (proxyId?: string | null) => dockerDownloader(accounts.proxyUrl(proxyId)),
     tailscaleDownload: (proxyId?: string | null) => tailscaleDownloader(accounts.proxyUrl(proxyId)),
     localAsrDownload: (proxyId?: string | null, mirror?: string | null) => localAsrDownloader(accounts.proxyUrl(proxyId), mirror),
     driverDownload: (proxyId?: string | null, mirror?: string | null) => driverDownloader(accounts.proxyUrl(proxyId), mirror),

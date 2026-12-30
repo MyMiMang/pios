@@ -24,6 +24,7 @@ import { createChatTools } from "./chat-tools.ts";
 import { createRuntimeOps } from "./runtime-ops-tools.ts";
 import { createCoordinationTools } from "./coordination-tools.ts";
 import { createExtChannelsService, type ExtChannelsService } from "./ext-channels.ts";
+import { createDockerHelper, type DockerHelper } from "./docker-helper.ts";
 import { createDesktopPrefs } from "./desktop-prefs.ts";
 import { createLearning } from "./learning.ts";
 import { createArchivedDepartmentPurgeObserver } from "./archived-department-purge.ts";
@@ -64,6 +65,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   let stopDecisions: (() => void) | undefined;
   let stopExpiry: (() => void) | undefined;
   let stopArchivedPurge: (() => void) | undefined;
+  let dockerService: DockerHelper | undefined;
   let lifecycle: DesktopLifecycle | undefined;
   let controller: ReturnType<typeof createCompanyOrchestrator> | undefined;
   let routinesService: RoutinesService | undefined;
@@ -237,7 +239,13 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       },
       execute: (command, signal) => handle?.(command, signal) ?? Promise.resolve({ ok: false, code: "unavailable" }),
     });
-    const remoteGateway: RemoteGateway = gateway = createRemoteGateway({ writer, store, runtime, approvals, dispatchCommand,
+    const dockerHelper = dockerService = createDockerHelper({ writer, runtime });
+    const remoteGateway: RemoteGateway = gateway = createRemoteGateway({ writer, store, runtime, approvals,
+      dispatchCommand: (cmd, signal) => {
+        if (cmd && typeof cmd === "object" && "kind" in cmd && typeof cmd.kind === "string" && cmd.kind.startsWith("desktop.runtime."))
+          return Promise.resolve({ ok: false, code: "denied" });
+        return dispatchCommand(cmd, signal);
+      },
       orchestrator: () => { if (!controller) throw Error("Host not ready"); return controller; },
       ...(consoleDist ? { consoleDist } : {}),
     });
@@ -288,7 +296,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     desktop.onChange(orchestrator.desktopChanged);
     stopDecisions = mirrorHeadDecisions(writer, store, orchestrator.headDecisionChanged);
     const commandHandler = handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
-      remoteGateway, skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
+      remoteGateway, dockerHelper, skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
       mcp: piMcp, prompts: piPrompts, approvals, routines, proactiveEngine, voice, localAsr, localTts, localKws,
       ...(orchestrator.voiceMode ? { voiceMode: orchestrator.voiceMode } : {}), extChannels, vault: assistantVault, asyncWork,
       worktrees: workerWorktrees, repoQueue, stageCards, stageSandbox, dialogCache,
@@ -341,7 +349,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       routines.close();
       voice.stop();
       approvals.clearAll();
-      const results = await Promise.allSettled([remoteGateway.close(), service.close(), localControl.close(), asyncWork.close(), hindsight.close(),
+      const results = await Promise.allSettled([dockerHelper.close(), remoteGateway.close(), service.close(), localControl.close(), asyncWork.close(), hindsight.close(),
         localTts.close(), localKws.close(), localAsr.close(), extChannels.close(),
         orchestrator.close(), proactiveEngine.close(), stageSandbox.close()]);
       await Promise.allSettled([...pending]);
@@ -367,7 +375,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     appRestartService?.close();
     routinesService?.close();
     try {
-      await Promise.allSettled([gateway?.close(), ipc?.close(), ownerSocket?.close(), ttsService?.close(), kwsService?.close(),
+      await Promise.allSettled([dockerService?.close(), gateway?.close(), ipc?.close(), ownerSocket?.close(), ttsService?.close(), kwsService?.close(),
         asrService?.close(), extChannelsService?.close(), controller?.close(), memory?.close(), proactive?.close(), stageSandbox.close()]);
       await lifecycle?.close();
     } finally { store.close(); }

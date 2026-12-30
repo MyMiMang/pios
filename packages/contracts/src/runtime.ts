@@ -6,7 +6,7 @@ import { PRODUCT_MANIFEST } from "./product.ts";
 import type { HindsightCommand, HindsightReplies, LearningCommand, LearningReplies } from "./learning.ts";
 import type { PermissionsCommand, PermissionsReplies } from "./permissions.ts";
 import type {
-  DesktopCommand, DesktopFilesCommand, DesktopFilesReplies, DesktopPrefsCommand, DesktopPrefsReplies, DesktopReplies,
+  DesktopCommand, DesktopFilesCommand, DesktopFilesReplies, DesktopPrefsCommand, DesktopPrefsReplies, DesktopReplies, DesktopRuntimeCommand, DesktopRuntimeReplies,
 } from "./desktop.ts";
 import type { ToolsCommand, ToolsReplies } from "./tools.ts";
 import type { ToolsAdminCommand, ToolsAdminReplies } from "./tools-admin.ts";
@@ -176,7 +176,7 @@ export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Re
   | { kind: "message.result"; messageId: MessageId }
 >;
 export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand
-  | ToolsAdminCommand | DesktopCommand | DesktopFilesCommand | DesktopPrefsCommand | PiFeaturesCommand | Phase3Command
+  | ToolsAdminCommand | DesktopCommand | DesktopFilesCommand | DesktopPrefsCommand | DesktopRuntimeCommand | PiFeaturesCommand | Phase3Command
   | AssistantVaultCommand | CoordinationCommand | StageCardCommand | RemoteAndPeerCommand | HeadDecisionCommand;
 export const BUSINESS_PATH = PRODUCT_MANIFEST.commandPath;
 export type FastState = Readonly<{
@@ -280,5 +280,5 @@ export type BusinessReplies = {
   "stream.after": StreamPage;
 } & Record<SettingsChange["kind"], LiveRuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
   & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & DesktopFilesReplies
-  & DesktopPrefsReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies & CoordinationReplies & StageCardReplies & RemoteAndPeerReplies & HeadDecisionReplies;
+  & DesktopPrefsReplies & DesktopRuntimeReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies & CoordinationReplies & StageCardReplies & RemoteAndPeerReplies & HeadDecisionReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

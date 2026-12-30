@@ -9,6 +9,7 @@ import type {
 import { connect } from "../handshake.ts";
 import { createFastMessageSubmitter } from "./client-optimistic.ts";
 import { createHostCoordination } from "./coordination-client.ts";
+import { createHostDesktop } from "./host-desktop.ts";
 import { createHostHeadDecisions } from "./host-head-decisions.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
 import { createHostHindsight } from "./host-hindsight.ts";
@@ -251,16 +252,7 @@ export function createHostTransport(
 
   return {
     mode: "host",
-    desktop: {
-      execute: command => callBusiness(command),
-      view: () => callBusiness({ kind: "desktop.view" }),
-      listFiles: () => callBusiness({ kind: "desktop.files.list" }),
-      pushFile: (name, dataBase64) => callBusiness({ kind: "desktop.files.push", name, dataBase64 }),
-      pullFile: name => callBusiness({ kind: "desktop.files.pull", name }),
-      removeFile: name => callBusiness({ kind: "desktop.files.remove", name }),
-      getAutoStart: () => callBusiness({ kind: "desktop.autostart.get" }),
-      setAutoStart: enabled => callBusiness({ kind: "desktop.autostart.set", enabled }),
-    },
+    desktop: createHostDesktop(callBusiness),
     hindsight: createHostHindsight(callBusiness),
     permissions: createHostPermissions(callBusiness),
     pi: createHostPiExtras({

@@ -2,7 +2,7 @@ import type {
   ApiDiscoveryInput, ApprovalId, ApprovalKind, ArtifactId, ArtifactPreview, ArtifactSummary,
   BrowserLiveFrame, BrowserSessionView, BrowserTarget, ChannelTestResult, ChatLane, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
   CompanySetup, ConsoleSnapshot, DepartmentId, DepartmentMemoryView, DepartmentView, DiscoveryResult, EventPage,
-  DesktopCommand, DesktopExchangeFile, DesktopFileList, DesktopFilePull, DesktopFileRemove, DesktopStatus, DesktopView, EvolutionView, FullAccessState, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportBatchNormalizeReply, ImportedFileChunk, ImportedFileRef, ImportedFileSummary, ImportInput, ImportUploadBeginReply, ImportUploadChunkReply, ImportUploadCommitReply, InboxMessage, InTurnMessageReceipt, McpExtensionView,
+  DesktopCommand, DesktopExchangeFile, DesktopFileList, DesktopFilePull, DesktopFileRemove, DesktopRuntimeStatusView, DesktopStatus, DesktopView, EvolutionView, FullAccessState, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportBatchNormalizeReply, ImportedFileChunk, ImportedFileRef, ImportedFileSummary, ImportInput, ImportUploadBeginReply, ImportUploadChunkReply, ImportUploadCommitReply, InboxMessage, InTurnMessageReceipt, McpExtensionView,
   McpProbe, McpToolBinding, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput,
   MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary,
   PiSkillCatalog, PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId,
@@ -254,6 +254,10 @@ export interface DesktopTransport {
   removeFile?(name: string): Promise<DesktopFileRemove>;
   getAutoStart?(): Promise<Readonly<{ enabled: boolean }>>;
   setAutoStart?(enabled: boolean): Promise<Readonly<{ enabled: boolean }>>;
+  runtimeStatus?(): Promise<DesktopRuntimeStatusView>;
+  runtimeInstall?(proxyId?: string | null): Promise<DesktopRuntimeStatusView>;
+  runtimeCancel?(): Promise<DesktopRuntimeStatusView>;
+  runtimeOpen?(): Promise<DesktopRuntimeStatusView>;
 }
 
 export interface HindsightTransport {

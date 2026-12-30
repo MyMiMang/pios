@@ -220,14 +220,22 @@ export function cliDownloader(proxy: string | null, parent: AbortSignal): Manage
   };
 }
 
-export function tailscaleDownloader(proxy: string | null): (parent: AbortSignal) => ManagedDownload {
+const dockerPackages = [
+  "https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe",
+  "https://desktop.docker.com/mac/main/arm64/Docker.dmg",
+  "https://desktop.docker.com/mac/main/amd64/Docker.dmg",
+];
+export function dockerDownloader(proxy: string | null) { return installerDownloader(proxy, true); }
+export function tailscaleDownloader(proxy: string | null) { return installerDownloader(proxy, false); }
+function installerDownloader(proxy: string | null, docker: boolean): (parent: AbortSignal) => ManagedDownload {
   const bound = proxy === null ? null : endpoint(proxy, true);
   return parent => async (raw, consume) => {
     const initial = endpoint(raw);
     const local = process.env[product.envPrefix + "OFFLINE"] === "1" && initial.protocol === "http:" && initial.hostname === "127.0.0.1";
-    ensure(local || raw === "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" ||
-      raw === "https://pkgs.tailscale.com/stable/Tailscale-latest-macos.pkg", "invalid_release", "denied");
-    const active = AbortSignal.any([parent, AbortSignal.timeout(180_000)]);
+    ensure((!docker || !/[\s\\@#?\p{Cc}]/u.test(raw)) && (local || (docker ? dockerPackages.includes(raw) :
+      raw === "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" ||
+      raw === "https://pkgs.tailscale.com/stable/Tailscale-latest-macos.pkg")), "invalid_release", "denied");
+    const active = AbortSignal.any([parent, AbortSignal.timeout(docker ? 1_800_000 : 180_000)]);
     let next = initial;
     try {
       for (let hop = 0; ; hop++) {
@@ -240,7 +248,10 @@ export function tailscaleDownloader(proxy: string | null): (parent: AbortSignal)
           ensure(hop < 3 && locations?.length === 1 && location && location.length <= 2048 &&
             !/[\s\\@#?\p{Cc}]/u.test(location), "invalid_redirect", "denied");
           next = endpoint(new URL(location, next).href);
-          ensure(next.origin === initial.origin && (local || /^\/stable\/[a-zA-Z0-9._-]+$/.test(next.pathname)),
+          const validPath = docker ? /^\/(?:win|mac)\/main\/(?:amd64|arm64)\/[a-zA-Z0-9._%-]+$/.test(next.pathname) &&
+            !/%(?!20)/.test(next.pathname) && !/(?:^|\/)\.{1,2}(?:\/|$)/.test(location) :
+            local || /^\/stable\/[a-zA-Z0-9._-]+$/.test(next.pathname);
+          ensure(next.origin === initial.origin && validPath,
             "invalid_redirect", "denied");
         } finally { reply.destroy(); }
       }

@@ -6,7 +6,10 @@ import { formatDriverProgressBytes } from "../api/tools-admin-format.ts";
 import type { DesktopActions } from "../state/useDesktopActions.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 import { DesktopScreen } from "./DesktopScreen.tsx";
+import { DockerSetupRow } from "./DockerSetupRow.tsx";
 import { GoToProxyButton } from "./NetworkRetryHint.tsx";
+
+const NOOP_RUNTIME_ACTION = async (): Promise<boolean> => false;
 
 interface PanelProps {
   readonly actions: DesktopActions;
@@ -131,10 +134,11 @@ function ManageFiles({ actions }: { readonly actions: DesktopActions }) {
 }
 
 function Machine({
-  actions, status, platform,
+  actions, status, proxies, platform,
 }: {
   readonly actions: DesktopActions;
   readonly status: DesktopStatus;
+  readonly proxies: readonly ProxyProfile[];
   readonly platform: ConsolePlatform;
 }) {
   const { badge, help } = desktopText(status, platform);
@@ -143,6 +147,18 @@ function Machine({
   const readyOrRunning = running || status.state === "ready";
   const runtime = ["Docker", "Docker Desktop", "OrbStack", "Podman", "Lima"].find(
     name => name.toLowerCase() === status.runtime?.toLowerCase());
+  const runtimeSetup = actions.runtimeSetup ?? null;
+  const showDockerSetup = Boolean(
+    (status.state === "runtime_missing" || status.state === "daemon_unavailable") && runtimeSetup,
+  );
+  const hasLaunchedRecheck = showDockerSetup
+    && status.state === "runtime_missing"
+    && runtimeSetup?.state === "not_installed"
+    && runtimeSetup.installPhase === "launched";
+  const handleRecheck = async () => {
+    await actions.run({ kind: "desktop.status", check: true });
+    await actions.refreshRuntimeSetup?.();
+  };
   return (
     <section className="set-card">
       <div className="set-card-title">
@@ -151,15 +167,30 @@ function Machine({
       </div>
       <div className="set-row-desc">{help}</div>
       {!actions.error && status.error && <div className="notice-box" role="status">{desktopError(status.error)}</div>}
+      {showDockerSetup && runtimeSetup && (
+        <DockerSetupRow
+          desktopState={status.state}
+          runtimeSetup={runtimeSetup}
+          proxies={proxies}
+          platform={platform}
+          runtimeBusy={actions.runtimeBusy}
+          desktopBusy={busy}
+          runtimeError={actions.runtimeError}
+          onInstall={actions.installRuntime ?? NOOP_RUNTIME_ACTION}
+          onCancel={actions.cancelRuntimeInstall ?? NOOP_RUNTIME_ACTION}
+          onOpenApp={actions.openRuntimeApp ?? NOOP_RUNTIME_ACTION}
+          onRecheck={handleRecheck}
+        />
+      )}
       <div className="ds-row">
         {status.state === "ready" && <button type="button" className="btn btn-soft" disabled={busy}
           onClick={() => void actions.run({ kind: "desktop.start" })}>手动开机</button>}
         {running && <button type="button" className="btn" disabled={busy}
           onClick={() => void actions.run({ kind: "desktop.stop" })}>关机</button>}
-        <button type="button" className="btn btn-soft"
-          disabled={busy} onClick={() => void actions.run({ kind: "desktop.status", check: true })}>
+        {!hasLaunchedRecheck && <button type="button" className="btn btn-soft"
+          disabled={busy} onClick={() => void handleRecheck()}>
           {actions.pending === "desktop.status" ? "正在检查…" : "重新检查"}
-        </button>
+        </button>}
       </div>
     </section>
   );
@@ -221,7 +252,7 @@ export function SettingsDesktopPanel({ actions, proxies, embedded = false, platf
       </div>}
       {!status && !error && <div role="status">正在读取电脑状态…</div>}
       {status && !uncertain && <>
-        <Machine status={status} actions={actions} platform={resolvedPlatform} />
+        <Machine status={status} actions={actions} proxies={proxies} platform={resolvedPlatform} />
         <AutoStartCard actions={actions} />
         {(status.state === "image_missing" || status.operation === "prepare") &&
           <Preparation actions={actions} proxies={proxies} />}

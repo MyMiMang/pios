@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { DesktopStatus, Identity } from "@pios/contracts";
+import type { DesktopRuntimeStatusView, DesktopStatus, Identity } from "@pios/contracts";
 import { desktopError, validDesktopStatus, validRegistryPrefix } from "../api/desktop-format.ts";
 import { ConsoleApiError, isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleTransport, DesktopAction, DesktopTransport } from "../api/types.ts";
+
+export type DesktopRuntimeBusy = "refresh" | "install" | "cancel" | "open";
 
 type Snapshot = {
   readonly status: DesktopStatus | null;
@@ -171,12 +173,19 @@ export function createDesktopSession(
   };
 }
 
+function formatRuntimeErr(err: unknown, fallback: string): string {
+  return isConsoleApiError(err) ? err.userMessage : fallback;
+}
+
 export function useDesktopActions(transport: ConsoleTransport | null, identity: Identity | null,
   onAvailability: () => Promise<void>) {
   const api = transport?.desktop;
   const allowAutoCheck = Boolean(transport && transport.mode !== "demo");
   const [autoStart, setAutoStartState] = useState(false);
   const [autoStartBusy, setAutoStartBusy] = useState(false);
+  const [runtimeSetup, setRuntimeSetup] = useState<DesktopRuntimeStatusView | null>(null);
+  const [runtimeBusy, setRuntimeBusy] = useState<DesktopRuntimeBusy | null>(null);
+  const [runtimeError, setRuntimeError] = useState("");
   const session = useMemo(() => createDesktopSession(api, onAvailability, allowAutoCheck),
     [transport, api, allowAutoCheck, identity?.instanceId, identity?.bootId, onAvailability]);
   const snapshot = useSyncExternalStore(session.subscribe, session.read);
@@ -198,6 +207,108 @@ export function useDesktopActions(transport: ConsoleTransport | null, identity: 
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [api, identity?.instanceId, identity?.bootId]);
+  const desktopState = snapshot.status?.state ?? null;
+  const needsRuntimeSetup = desktopState === "runtime_missing"
+    || desktopState === "daemon_unavailable"
+    || runtimeSetup?.state === "installing";
+  useEffect(() => {
+    if (!api?.runtimeStatus) {
+      setRuntimeSetup(null);
+      setRuntimeError("");
+      return;
+    }
+    if (!needsRuntimeSetup) return;
+    let cancelled = false;
+    void api.runtimeStatus()
+      .then(next => { if (!cancelled) setRuntimeSetup(next); })
+      .catch(() => { if (!cancelled) setRuntimeSetup(null); });
+    return () => { cancelled = true; };
+  }, [api, identity?.instanceId, identity?.bootId, desktopState, needsRuntimeSetup]);
+  const pollingRuntime = Boolean(
+    api?.runtimeStatus
+    && runtimeSetup?.state === "installing"
+    && (runtimeSetup.installPhase === "downloading" || runtimeSetup.installPhase === "launching"),
+  );
+  useEffect(() => {
+    if (!api?.runtimeStatus || !pollingRuntime) return;
+    let cancelled = false;
+    let inFlight = false;
+    const timer = setInterval(() => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      void api.runtimeStatus!()
+        .then(next => { if (!cancelled) setRuntimeSetup(next); })
+        .catch(() => { /* Keep background progress polling quiet on transient errors. */ })
+        .finally(() => { inFlight = false; });
+    }, 600);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [api, pollingRuntime]);
+  const refreshRuntimeSetup = useCallback(async (): Promise<DesktopRuntimeStatusView | null> => {
+    if (!api?.runtimeStatus) {
+      setRuntimeSetup(null);
+      return null;
+    }
+    setRuntimeBusy(prev => prev ?? "refresh");
+    try {
+      const next = await api.runtimeStatus();
+      setRuntimeSetup(next);
+      setRuntimeError("");
+      return next;
+    } catch {
+      setRuntimeSetup(null);
+      return null;
+    } finally {
+      setRuntimeBusy(prev => (prev === "refresh" ? null : prev));
+    }
+  }, [api]);
+  const installRuntime = useCallback(async (proxyId?: string | null): Promise<boolean> => {
+    if (!api?.runtimeInstall) return false;
+    setRuntimeBusy("install");
+    setRuntimeError("");
+    try {
+      const next = await api.runtimeInstall(proxyId);
+      setRuntimeSetup(next);
+      return true;
+    } catch (err) {
+      setRuntimeError(formatRuntimeErr(err, "启动 Docker Desktop 安装失败，请检查网络或前往官网下载。"));
+      return false;
+    } finally {
+      setRuntimeBusy(null);
+    }
+  }, [api]);
+  const cancelRuntimeInstall = useCallback(async (): Promise<boolean> => {
+    if (!api?.runtimeCancel) return false;
+    setRuntimeBusy("cancel");
+    setRuntimeError("");
+    try {
+      const next = await api.runtimeCancel();
+      setRuntimeSetup(next);
+      return true;
+    } catch (err) {
+      setRuntimeError(formatRuntimeErr(err, "取消下载失败，请稍后重试。"));
+      return false;
+    } finally {
+      setRuntimeBusy(null);
+    }
+  }, [api]);
+  const openRuntimeApp = useCallback(async (): Promise<boolean> => {
+    if (!api?.runtimeOpen) return false;
+    setRuntimeBusy("open");
+    setRuntimeError("");
+    try {
+      const next = await api.runtimeOpen();
+      setRuntimeSetup(next);
+      return true;
+    } catch (err) {
+      setRuntimeError(formatRuntimeErr(err, "未能打开容器客户端，请手动启动后点击「重新检查」。"));
+      return false;
+    } finally {
+      setRuntimeBusy(null);
+    }
+  }, [api]);
   const setAutoStart = useCallback(async (enabled: boolean) => {
     if (!api?.setAutoStart) return;
     setAutoStartBusy(true);
@@ -223,6 +334,13 @@ export function useDesktopActions(transport: ConsoleTransport | null, identity: 
     autoStart,
     autoStartBusy,
     setAutoStart,
+    runtimeSetup,
+    runtimeBusy,
+    runtimeError,
+    refreshRuntimeSetup,
+    installRuntime,
+    cancelRuntimeInstall,
+    openRuntimeApp,
     listFiles: api?.listFiles,
     pushFile: api?.pushFile,
     pullFile: api?.pullFile,

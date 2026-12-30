@@ -65,6 +65,26 @@ export type DesktopFilesReplies = {
 };
 export type AnyDesktopReplies = DesktopReplies & DesktopFilesReplies;
 export function isDesktopCommandName(name: string) {
-  return /^desktop(?:\.|__)(?:status|prepare|cancel|start|stop|reset|remove|view|control|autostart(?:\.|__)(?:get|set)|files(?:\.|__)(?:list|push|pull|remove))$/i
+  return /^desktop(?:\.|__)(?:runtime(?:\.|__)(?:status|install|cancel|open)|status|prepare|cancel|start|stop|reset|remove|view|control|autostart(?:\.|__)(?:get|set)|files(?:\.|__)(?:list|push|pull|remove))$/i
     .test(name.normalize("NFKC"));
 }
+
+export type DesktopRuntimeSetupState = "not_installed" | "installing" | "installed" | "unsupported";
+export type DesktopRuntimeInstallPhase = "downloading" | "launching" | "launched" | "error";
+export type DesktopRuntimeStatusView = Readonly<{
+  platform: string; state: DesktopRuntimeSetupState; installed: boolean; runtimeName: string | null;
+  canOpenApp: boolean; downloadPageUrl: string; installPhase: DesktopRuntimeInstallPhase | null;
+  downloadedBytes: number; totalBytes: number | null; detail: string; lastError: string | null;
+}>;
+export type DesktopRuntimeCommand = Readonly<
+  | { kind: "desktop.runtime.status" }
+  | { kind: "desktop.runtime.install"; proxyId?: string | null }
+  | { kind: "desktop.runtime.cancel" }
+  | { kind: "desktop.runtime.open" }
+>;
+export type DesktopRuntimeReplies = {
+  "desktop.runtime.status": DesktopRuntimeStatusView;
+  "desktop.runtime.install": DesktopRuntimeStatusView;
+  "desktop.runtime.cancel": DesktopRuntimeStatusView;
+  "desktop.runtime.open": DesktopRuntimeStatusView;
+};

@@ -19,6 +19,7 @@ import {
   COORDINATION_FIELDS, createCoordinationHandlers, isCoordinationCommand, type AsyncWorkService,
 } from "./coordination-commands.ts";
 import { artifactDiff } from "./diff.ts";
+import type { DockerHelper } from "./docker-helper.ts";
 import type { DesktopPrefsService } from "./desktop-prefs.ts";
 import type { ExtChannelsService } from "./ext-channels.ts";
 import type { ManagedHindsight } from "./hindsight.ts";
@@ -44,6 +45,7 @@ export type PiCommandServices = Readonly<{
   dialogCache?: DirectDialogCache;
   workspace: PiWorkspaceConfig;
   missionWorkspaces: MissionWorkspacesService;
+  dockerHelper: DockerHelper;
   desktopPrefs: DesktopPrefsService;
   mcp: PiMcpHub;
   prompts: PiPromptsStore;
@@ -69,6 +71,7 @@ const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous?
 const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "tools.capabilities": "", "artifact.read": "id", "artifact.diff": "id compareToId?",
   "permissions.full.get": "", "permissions.full.set": "enabled expectedRev",
+  "desktop.runtime.status": "", "desktop.runtime.install": "proxyId?", "desktop.runtime.cancel": "", "desktop.runtime.open": "",
   "desktop.status": "check?", "desktop.prepare": "proxyId? mirror?", "desktop.cancel": "",
   "desktop.start": "", "desktop.stop": "", "desktop.reset": "confirm", "desktop.remove": "confirm",
   "desktop.view": "", "desktop.control": "takenOver",
@@ -264,6 +267,10 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "tools.capabilities": return kit.capabilities(desktop.capability);
       case "permissions.full.get": return host.getFullAccess(desktop.capability);
       case "permissions.full.set": return host.setFullAccess(c.expectedRev, c.enabled, desktop.capability);
+      case "desktop.runtime.status": return pi.dockerHelper.status();
+      case "desktop.runtime.install": return pi.dockerHelper.install(c.proxyId);
+      case "desktop.runtime.cancel": return pi.dockerHelper.cancel();
+      case "desktop.runtime.open": return pi.dockerHelper.open();
       case "desktop.autostart.get": return pi.desktopPrefs.get();
       case "desktop.autostart.set": return pi.desktopPrefs.set(c.enabled);
       case "desktop.status": case "desktop.prepare": case "desktop.cancel": case "desktop.start": case "desktop.stop":

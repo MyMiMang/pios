@@ -1,4 +1,4 @@
-import type { DesktopStatus, EngineCapability } from "@pios/contracts";
+import type { DesktopRuntimeStatusView, DesktopStatus, EngineCapability } from "@pios/contracts";
 import { createDemoDesktopFiles } from "./demo-desktop-extras.ts";
 import { demoNetworkFailureActive } from "./demo-flags.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
@@ -13,6 +13,19 @@ export function createDemoDesktop(onCapability: (cap: EngineCapability) => void)
   let startedAt = 0;
   let fail = false;
   let autoStart = false;
+  let runtimeState: DesktopRuntimeStatusView = {
+    platform: "darwin",
+    state: "not_installed",
+    installed: false,
+    runtimeName: null,
+    canOpenApp: false,
+    downloadPageUrl: "https://www.docker.com/products/docker-desktop/",
+    installPhase: null,
+    downloadedBytes: 0,
+    totalBytes: null,
+    detail: "未检测到 Docker Desktop，请先安装。（演示模式）",
+    lastError: null,
+  };
   function update(patch: Partial<DesktopStatus>) {
     const before = current.state;
     current = { ...current, error: null, ...patch };
@@ -76,5 +89,45 @@ export function createDemoDesktop(onCapability: (cap: EngineCapability) => void)
     removeFile: exchange.removeFile,
     async getAutoStart() { return { enabled: autoStart }; },
     async setAutoStart(enabled: boolean) { autoStart = Boolean(enabled); return { enabled: autoStart }; },
+    async runtimeStatus() { return runtimeState; },
+    async runtimeInstall() {
+      if (runtimeState.state === "installed") return runtimeState;
+      runtimeState = {
+        ...runtimeState,
+        state: "installing",
+        installPhase: "downloading",
+        downloadedBytes: 120 * 1024 * 1024,
+        totalBytes: 590 * 1024 * 1024,
+        lastError: null,
+        detail: "正在下载 Docker Desktop 官方安装包。（演示模式）",
+      };
+      return runtimeState;
+    },
+    async runtimeCancel() {
+      if (runtimeState.state !== "installing") return runtimeState;
+      runtimeState = {
+        ...runtimeState,
+        state: "not_installed",
+        installPhase: null,
+        downloadedBytes: 0,
+        totalBytes: null,
+        lastError: null,
+        detail: "已取消下载，需要时可重新点击安装。（演示模式）",
+      };
+      return runtimeState;
+    },
+    async runtimeOpen() {
+      runtimeState = {
+        ...runtimeState,
+        state: "installed",
+        installed: true,
+        runtimeName: runtimeState.runtimeName ?? "Docker Desktop",
+        canOpenApp: true,
+        installPhase: null,
+        lastError: null,
+        detail: `已尝试打开 ${runtimeState.runtimeName ?? "Docker Desktop"}，请等待其启动就绪后点击「重新检查」。（演示模式）`,
+      };
+      return runtimeState;
+    },
   };
 }

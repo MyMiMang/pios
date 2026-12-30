@@ -64,6 +64,7 @@ fn command_timeout(kind: &str) -> Duration {
         "import.put" | "import.upload.commit" | "import.batch_normalize" | "import.video_frames" => 120,
         "import.upload.begin" | "import.upload.chunk" | "import.read_chunk" => 45,
         "account.select" => 310,
+        "desktop.runtime.status" | "desktop.runtime.install" | "desktop.runtime.cancel" | "desktop.runtime.open" => 30,
         "desktop.control" => 65,
         "desktop.view" => 15,
         "desktop.files.list" | "desktop.files.push" | "desktop.files.pull" | "desktop.files.remove" => 45,
