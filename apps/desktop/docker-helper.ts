@@ -9,6 +9,7 @@ import type { DesktopRuntimeInstallPhase, DesktopRuntimeStatusView } from "../..
 import { assertWriter, entry, verifyChain, windowsSystemEnv, type Writer } from "../../packages/platform/src/index.ts";
 import { desktopBinary, windowsInstallRoots } from "../../packages/platform/src/containers.ts";
 import { privateDirectory } from "../../packages/platform/src/root.ts";
+import { windowsSystemRoot } from "../../packages/platform/src/hindsight-store.ts";
 import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 
 const downloadPageUrl = "https://www.docker.com/products/docker-desktop/";
@@ -27,7 +28,7 @@ type Fixture = Readonly<{
 }>;
 const launch: Launch = async (target, kind) => {
   if (process.platform === "win32" && kind === "installer") {
-    const root = process.env.SystemRoot ?? "C:\\Windows";
+    const root = windowsSystemRoot();
     const env = windowsSystemEnv(root, { PIOS_DOCKER_TARGET_B64: Buffer.from(target).toString("base64") });
     await promisify(execFile)(win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
       ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-EncodedCommand",

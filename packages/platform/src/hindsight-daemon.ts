@@ -2,12 +2,13 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, realpathSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { execFile, type ChildProcess } from "node:child_process";
-import { join } from "node:path";
+import { execFile, spawnSync, type ChildProcess } from "node:child_process";
+import { join, win32 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { PRODUCT_MANIFEST as product, validPort, type HindsightConfig } from "../../contracts/src/index.ts";
 import { stopGroup } from "./process-group.ts";
-import { valid, type HindsightStore } from "./hindsight-store.ts";
+import { valid, windowsSystemRoot, type HindsightStore } from "./hindsight-store.ts";
+import { windowsSystemEnv } from "./ownership.ts";
 import { modelPath, privateEnv, runArgs, runUv } from "./hindsight-process.ts";
 import type { Installer } from "./hindsight-install.ts";
 import type { HindsightHttp } from "./hindsight-http.ts";
@@ -32,10 +33,67 @@ function pidAlive(pid: number): boolean {
   catch (e) { return (e as NodeJS.ErrnoException).code !== "ESRCH"; }
 }
 
+// Pure .NET BCL enumeration without WMI or PowerShell module discovery.
+export const WINDOWS_PROCESS_LIST_SCRIPT = String.raw`
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+foreach ($p in [Diagnostics.Process]::GetProcesses()) {
+  try {
+    $f = $p.MainModule.FileName
+    if ($f) { [Console]::Out.WriteLine([string]$p.Id + [char]9 + $f) }
+  } catch {} finally { $p.Dispose() }
+}`;
+
+export function matchesWindowsDaemonPath(exePath: string, roots: readonly string[]): boolean {
+  if (!exePath || !/^[a-z]:\\/i.test(exePath)) return false;
+  const exe = win32.normalize(exePath).toLowerCase();
+  for (const raw of roots) {
+    if (!raw || !/^[a-z]:\\/i.test(raw)) continue;
+    const base = win32.normalize(raw).replace(/\\+$/, "").toLowerCase();
+    if (exe === base + "\\project\\.venv\\scripts\\hindsight-api.exe") return true;
+    if (exe.startsWith(base + "\\home\\.pg0\\") && exe.endsWith(".exe")) return true;
+    if (exe.startsWith(base + "\\python\\") && (exe.endsWith("\\python.exe") || exe.endsWith("\\pythonw.exe"))) return true;
+  }
+  return false;
+}
+
+export function parseWindowsDaemonPids(stdout: string, roots: readonly string[], selfPid: number = process.pid): number[] {
+  const pids: number[] = [];
+  for (const raw of stdout.split(/\r?\n/)) {
+    const tab = raw.indexOf("\t");
+    if (tab <= 0) continue;
+    const pid = Number(raw.slice(0, tab).trim());
+    const exe = raw.slice(tab + 1).trim();
+    if (!Number.isSafeInteger(pid) || pid <= 1 || pid === selfPid) continue;
+    if (matchesWindowsDaemonPath(exe, roots) && !pids.includes(pid)) pids.push(pid);
+  }
+  return pids;
+}
+
 /** Reap detached hindsight-api orphans belonging strictly to this exclusive writer's venv path. */
 export async function reapStaleDaemons(store: HindsightStore): Promise<number[]> {
-  if (process.platform === "win32") return [];
   assertWriter(store.writer);
+  if (process.platform === "win32") {
+    const roots = new Set<string>([store.root]);
+    try { roots.add(realpathSync.native(store.root)); } catch { /* root may not exist yet */ }
+    const sysRoot = windowsSystemRoot();
+    const ps = win32.join(sysRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const out = await new Promise<string>((resolve) => {
+      execFile(ps, ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-EncodedCommand",
+        Buffer.from(WINDOWS_PROCESS_LIST_SCRIPT, "utf16le").toString("base64")], {
+        encoding: "utf8", timeout: 8000, maxBuffer: 4 * 1024 * 1024, shell: false, windowsHide: true,
+        env: windowsSystemEnv(sysRoot),
+      }, (err, stdout) => resolve(err ? "" : stdout));
+    });
+    const pids = parseWindowsDaemonPids(out, [...roots]);
+    const taskkill = win32.join(sysRoot, "System32", "taskkill.exe");
+    for (const pid of pids) {
+      spawnSync(taskkill, ["/pid", String(pid), "/T", "/F"], {
+        shell: false, stdio: "ignore", windowsHide: true, env: { SystemRoot: sysRoot, WINDIR: sysRoot }, timeout: 5000,
+      });
+    }
+    return pids;
+  }
   const candidates = new Set<string>([join(store.root, "project", ".venv", "bin", "hindsight-api")]);
   try {
     candidates.add(join(realpathSync.native(store.root), "project", ".venv", "bin", "hindsight-api"));

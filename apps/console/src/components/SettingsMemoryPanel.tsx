@@ -3,6 +3,7 @@ import type {
   ModelRef, PrivateScope, ProxyProfile, RoleId,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "../api/learning-format.ts";
+import type { ConsolePlatform } from "../api/platform.ts";
 import type { ConsoleSettings } from "../api/types.ts";
 import type { HindsightActions } from "../state/useHindsightActions.ts";
 import { SettingsArchivedDeptsCard, type DepartmentWithArchiveMeta } from "./SettingsArchivedDeptsCard.tsx";
@@ -43,6 +44,7 @@ interface SettingsMemoryPanelProps {
   }) => Promise<readonly DepartmentMemoryView[] | null>) | undefined;
   readonly onRevokeDepartmentMemory?: ((id: MemoryId, departmentId: DepartmentId) => Promise<boolean>) | undefined;
   readonly onOpenArchivedRole?: ((roleId: RoleId) => void) | undefined;
+  readonly platform?: ConsolePlatform | undefined;
 }
 
 export function SettingsMemoryPanel({
@@ -57,6 +59,7 @@ export function SettingsMemoryPanel({
   onToggleSetting,
   departments = [],
   onOpenArchivedRole,
+  platform,
 }: SettingsMemoryPanelProps) {
   const activeDeptCount = departments.filter(d => d.lifecycle !== "archived").length;
 
@@ -105,6 +108,7 @@ export function SettingsMemoryPanel({
         actions={hindsight}
         proxies={proxies}
         allowedModels={allowedModels}
+        platform={platform}
       />
 
       {isDemo ? (

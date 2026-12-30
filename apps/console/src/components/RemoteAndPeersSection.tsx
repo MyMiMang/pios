@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from "react";
 import type { ProxyProfile } from "@pios/contracts";
+import { copyPlainText } from "../api/context-menu.ts";
 import type { RemotePeerTransport } from "../api/host-remote.ts";
 import { useRemotePeerActions } from "../state/useRemotePeerActions.ts";
 import { PeerConnectPanel } from "./PeerConnectPanel.tsx";
@@ -26,14 +27,9 @@ export function RemoteAndPeersSection({
   }, [refreshAll]);
 
   const handleCopy = useCallback((text: string, label: string) => {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(text).then(
-        () => onShowToast?.(`已复制${label}`),
-        () => onShowToast?.(`未能自动复制${label}，请手动选中复制`),
-      );
-      return;
-    }
-    onShowToast?.(`请手动复制${label}`);
+    void copyPlainText(text).then(ok => {
+      onShowToast?.(ok ? `已复制${label}` : `未能自动复制${label}，请手动选中复制`);
+    });
   }, [onShowToast]);
 
   return (
@@ -72,6 +68,7 @@ export function RemoteAndPeersSection({
         onRevokeAll={actions.revokeAllDevices}
         onRefreshTailscale={actions.refreshTailscale}
         onInstallTailscale={actions.installTailscale}
+        onCancelTailscale={actions.cancelTailscale}
         onLoginTailscale={actions.loginTailscale}
         onCopy={handleCopy}
       />

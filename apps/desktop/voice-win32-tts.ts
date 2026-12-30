@@ -26,28 +26,37 @@ export function sayTimeoutMs(textLength: number): number {
   return Math.min(180_000, Math.max(30_000, textLength * 400));
 }
 
-const SAPI_SCRIPT = `
+// Only PowerShell language primitives and .NET BCL: no module discovery or cmdlet pipelines.
+export const SAPI_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
-$bytes = [Convert]::FromBase64String($env:PIOS_SAPI_PAYLOAD)
-$payload = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
-Add-Type -AssemblyName System.Speech
-$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+[void][Reflection.Assembly]::LoadWithPartialName('System.Speech')
+$text = if ($env:PIOS_SAPI_TEXT_B64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PIOS_SAPI_TEXT_B64)) } else { '' }
+$requested = if ($env:PIOS_SAPI_VOICE_B64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PIOS_SAPI_VOICE_B64)).Trim() } else { '' }
+$synth = [System.Speech.Synthesis.SpeechSynthesizer]::new()
 try {
-  $voices = @($synth.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo })
-  $requested = ([string]$payload.voice).Trim()
+  $voices = [Collections.Generic.List[object]]::new()
+  foreach ($item in $synth.GetInstalledVoices()) {
+    if ($item.Enabled) { $voices.Add($item.VoiceInfo) }
+  }
   $choice = $null
   if ($requested) {
-    $choice = $voices | Where-Object { $_.Name -eq $requested } | Select-Object -First 1
+    foreach ($v in $voices) {
+      if ($v.Name -eq $requested) { $choice = $v; break }
+    }
     if (!$choice) {
-      $choice = $voices | Where-Object { $_.Name.IndexOf($requested, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object -First 1
+      foreach ($v in $voices) {
+        if ($v.Name.IndexOf($requested, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $choice = $v; break }
+      }
     }
   }
   foreach ($key in 'Huihui','Xiaoxiao','Kangkang','zh-CN','Chinese') {
     if ($choice) { break }
-    $choice = $voices | Where-Object { $_.Culture.Name -eq $key -or $_.Name -match $key } | Select-Object -First 1
+    foreach ($v in $voices) {
+      if ($v.Culture.Name -eq $key -or $v.Name.IndexOf($key, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $choice = $v; break }
+    }
   }
   if ($choice) { $synth.SelectVoice($choice.Name) }
-  $synth.Speak($payload.text)
+  if ($text) { $synth.Speak($text) }
 } finally {
   $synth.Dispose()
 }`;
@@ -56,11 +65,13 @@ export function spawnWinSapi(text: string, voice: string): SayProcess {
   let root: string;
   try { root = windowsSystemRoot(); } catch { throw new RuntimeError("voice_failed", "unavailable"); }
   const executable = win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const payload = Buffer.from(JSON.stringify({ text, voice }), "utf8").toString("base64");
+  const env = windowsSystemEnv(root, {
+    PIOS_SAPI_TEXT_B64: Buffer.from(text, "utf8").toString("base64"),
+    PIOS_SAPI_VOICE_B64: Buffer.from(voice, "utf8").toString("base64"),
+  });
   const proc = spawn(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None",
     "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(SAPI_SCRIPT, "utf16le").toString("base64")], {
-    shell: false, windowsHide: true, stdio: ["ignore", "ignore", "ignore"],
-    env: windowsSystemEnv(root, { PIOS_SAPI_PAYLOAD: payload }),
+    shell: false, windowsHide: true, stdio: ["ignore", "ignore", "ignore"], env,
   });
   return sayProcess(proc);
 }

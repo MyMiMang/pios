@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { PRODUCT_MANIFEST } from "../../contracts/src/index.ts";
 import { owned, syncPointer } from "./managed-install.ts";
 import { windowsSystemEnv } from "./ownership.ts";
-import { privateDirectory } from "./root.ts";
+import { privateDirectory, removePrivateTempDir } from "./root.ts";
 import { assertWriter, writerFixtureBase, type Writer } from "./writer.ts";
 
 export function valid(value: unknown, code = "integrity_error"): asserts value {
@@ -145,9 +145,10 @@ export function hindsightStore(writer: Writer) {
     valid(stamp.isDirectory());
     const retired = join(root, ".retired-" + randomBytes(16).toString("hex"));
     renameSync(dir, retired);
-    const check = owned(writer, retired, true);
-    valid(check?.isDirectory() && check.dev === stamp.dev && check.ino === stamp.ino);
-    rmSync(retired, { recursive: true });
+    removePrivateTempDir(retired, stamp, () => {
+      const check = owned(writer, retired, true);
+      valid(!check || check.isDirectory());
+    });
   }
   return { instance, writer, root, test, directory, load, save, credentials, resetVectors };
 }

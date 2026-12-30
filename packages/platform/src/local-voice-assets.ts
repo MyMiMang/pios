@@ -1,8 +1,9 @@
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InstallProgress, LocalKwsModelId, LocalTtsModelId } from "../../contracts/src/index.ts";
 import { installVoiceSlot, voiceFingerprint } from "./local-asr-install.ts";
 import { owned, type Download } from "./managed-install.ts";
+import { removePrivateTempDir } from "./root.ts";
 import { entry, verifyChain } from "./hard-guard/index.ts";
 import { assertWriter, writerFixtureBase, type Writer } from "./writer.ts";
 import pins from "./local-tts-releases.json" with { type: "json" };
@@ -55,7 +56,8 @@ function createInstaller<T extends string>(writer: Writer, group: string, releas
     uninstall(id?: T) {
       for (const target of id === undefined ? ids : [id]) {
         const { root } = slot(target);
-        if (owned(writer, root)) rmSync(root, { recursive: true });
+        const stamp = owned(writer, root, true);
+        if (stamp?.isDirectory()) removePrivateTempDir(root, stamp, () => { owned(writer, root, true); });
       }
     },
   };

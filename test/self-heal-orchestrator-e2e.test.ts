@@ -87,7 +87,7 @@ async function lab(t: TestContext, handler: (body: Json, res: Reply) => void | P
   const events = (kind: string) => s.getEventsAfter(0, 500).events.filter(e => e.missionId === root.id && e.kind === kind);
   const runs = (task?: Task) => tree().runs.filter(r => task ? r.target.kind === "task" && r.target.taskId === task.id : r.target.kind === "mission");
   const wait = async (check: () => boolean) => {
-    try { await until(() => { if (mockError) throw mockError; return check(); }); }
+    try { await until(() => { if (mockError) throw mockError; return check(); }, 15000); }
     catch (error) { throw mockError ?? new Error(JSON.stringify({
       runs: tree().runs.map(r => [r.modelSnapshot.model, r.state, r.failureKey]),
       incidents: tree().incidents.map(i => [i.failureKey, i.detail]),

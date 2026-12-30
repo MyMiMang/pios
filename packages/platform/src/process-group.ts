@@ -1,5 +1,7 @@
 import { spawnSync, type ChildProcess } from "node:child_process";
+import { win32 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { windowsSystemRoot } from "./hindsight-store.ts";
 
 const windows = process.platform === "win32";
 /** A detached leader exiting does not mean all its descendants have exited. */
@@ -20,8 +22,9 @@ export async function stopGroup(child: ChildProcess, grace: boolean) {
   if (grace && await wait(600)) return;
   if (!alive()) return;
   if (windows) {
-    const result = spawnSync("C:\\Windows\\System32\\taskkill.exe", ["/pid", String(pid), "/T", "/F"], {
-      shell: false, stdio: "ignore", windowsHide: true, env: { SystemRoot: "C:\\Windows" }, timeout: 1800,
+    const root = windowsSystemRoot();
+    const result = spawnSync(win32.join(root, "System32", "taskkill.exe"), ["/pid", String(pid), "/T", "/F"], {
+      shell: false, stdio: "ignore", windowsHide: true, env: { SystemRoot: root, WINDIR: root }, timeout: 5000,
     });
     if (result.status !== 0 && !ended()) throw Error("Child tree stop unconfirmed");
   } else {

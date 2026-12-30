@@ -1,4 +1,5 @@
 import type { SkillBundleFile } from "@pios/contracts";
+import { copyPlainText } from "./context-menu.ts";
 import { parseSkillFrontmatterPreview, type SkillFrontmatterPreview } from "./skill-catalog-helpers.ts";
 import { bytesToBase64 } from "./tools-admin-format.ts";
 
@@ -126,27 +127,5 @@ export function isValidPromptName(raw: string): boolean {
 }
 
 export async function copyTextWithFallback(text: string): Promise<boolean> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fallback below when clipboard API is blocked.
-    }
-  }
-  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const field = document.createElement("textarea");
-  field.value = text;
-  field.setAttribute("readonly", "");
-  field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
-  document.body.append(field);
-  field.select();
-  try {
-    return document.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    field.remove();
-    previousFocus?.focus({ preventScroll: true });
-  }
+  return copyPlainText(text);
 }

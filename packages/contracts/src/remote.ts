@@ -38,7 +38,7 @@ export type TailscaleStatusView = Readonly<{
 }>;
 export type RemoteAndPeerCommand = Readonly<
   | { kind: "remote.tailscale.status" } | { kind: "remote.tailscale.install"; proxyId?: string | null }
-  | { kind: "remote.tailscale.login" }
+  | { kind: "remote.tailscale.cancel" } | { kind: "remote.tailscale.login" }
   | { kind: "remote.status" } | { kind: "remote.configure"; patch: Partial<RemoteGatewayConfig> }
   | { kind: "remote.pair.create" } | { kind: "remote.pair.cancel" }
   | { kind: "remote.device.revoke"; deviceId: string } | { kind: "remote.device.revoke_all" }
@@ -50,7 +50,7 @@ export type RemoteAndPeerCommand = Readonly<
 >;
 export type RemoteAndPeerReplies = {
   "remote.tailscale.status": TailscaleStatusView; "remote.tailscale.install": TailscaleStatusView;
-  "remote.tailscale.login": TailscaleStatusView;
+  "remote.tailscale.cancel": TailscaleStatusView; "remote.tailscale.login": TailscaleStatusView;
   "remote.status": RemoteGatewayStatus; "remote.configure": RemoteGatewayStatus;
   "remote.pair.create": RemotePairingTicket; "remote.pair.cancel": RemoteGatewayStatus;
   "remote.device.revoke": RemoteGatewayStatus; "remote.device.revoke_all": RemoteGatewayStatus;
@@ -60,3 +60,8 @@ export type RemoteAndPeerReplies = {
   "peer.ping": Readonly<{ peer: PeerNodeView; ok: boolean; rttMs: number | null; detail: string }>;
   "peer.ask": Readonly<{ record: PeerExchangeRecord; reply: string; peerName: string; latencyMs: number }>;
 };
+
+export function isRemotePeerCommandName(name: string): boolean {
+  const normalized = name.normalize("NFKC").replaceAll("__", ".").toLowerCase();
+  return /^(?:remote|peer)(?:\.|$)/.test(normalized);
+}

@@ -22,7 +22,7 @@ type State = { config: RemoteGatewayConfig; peers: PeerNodeView[]; devices: Devi
 type Lane = "mobile" | "peer";
 type Ticket = { code: string; expiresAt: number; failures: number };
 type Data = Record<string, unknown>;
-const desktopOnly = new Set(`remote.tailscale.status remote.tailscale.install remote.tailscale.login
+const desktopOnly = new Set(`remote.tailscale.status remote.tailscale.install remote.tailscale.cancel remote.tailscale.login
 permissions.full.set remote.configure remote.pair.create remote.pair.cancel remote.device.revoke
 remote.device.revoke_all peer.pair.create peer.pair.cancel peer.connect peer.update peer.remove channel.put channel.update
 channel.remove ext.channel.put ext.channel.remove ext.channels.put ext.channels.remove ext.channels.weixin.qr_start
@@ -438,6 +438,7 @@ export function createRemoteGateway(deps: {
     start, status,
     tailscaleStatus: () => refreshTailscale("status"), tailscaleLogin: () => refreshTailscale("login"),
     tailscaleInstall: (proxyId?: string | null) => tailscale.install(proxyId),
+    tailscaleCancel: () => tailscale.cancel(),
     configure: (patch: Partial<RemoteGatewayConfig>) => serialize("config", async () => {
       const next = config(state.config, patch);
       await disconnect(); save({ config: next }); lastError = null; await start(); return status();

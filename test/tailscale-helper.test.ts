@@ -6,7 +6,7 @@ import os from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { CompanyError } from "@pios/company";
-import { PRODUCT_MANIFEST } from "@pios/contracts";
+import { isRemotePeerCommandName, isToolsAdminCommandName, PRODUCT_MANIFEST } from "@pios/contracts";
 import { commandClient, createDesktopLifecycle } from "@pios/platform";
 import { createChatApprovals } from "../apps/desktop/chat-approvals.ts";
 import { startHost } from "../apps/desktop/host.ts";
@@ -46,6 +46,9 @@ test("Tailscale 只读状态、网卡兜底与固定 Windows 目录；非法登�
   assert.equal((await create({ ipv4: () => "100.127.21.9" }).status()).state, "connected");
   assert.equal((await create({ ipv4: () => "100.128.21.9" }).status()).state, "not_installed");
   const bin = "F:\\Apps\\Tailscale\\tailscale.exe", gui = bin.replace(".exe", "-ipn.exe");
+  for (const alt of ["D:\\Program Files\\Tailscale\\tailscale.exe", "E:\\Program Files\\Tailscale\\tailscale-ipn.exe"]) {
+    assert.equal((await create({ exists: f => f === alt }).status()).installed, true);
+  }
   const targets: string[] = [];
   let url = "https://login.tailscale.com.evil.invalid/hidden", running = false;
   const helper = create({ env: { ProgramW6432: "F:\\Apps", ProgramFiles: "C:\\..\\unsafe", PATH: "bad" },
@@ -140,6 +143,32 @@ test("坏魔数、大小不符、跨源及第四跳全部拒绝，关闭清理�
   assert.equal(foreign, 0); assert.equal(hops, 4);
 });
 
+test("取消下载会回收临时文件、重置状态并允许重试；管理命令不暴露给岗位工具", async t => {
+  const h = environment(t); let requests = 0;
+  const site = await server(t, (_, res) => { requests++; res.writeHead(200, { "Content-Length": 204800 }); res.write("MZ"); });
+  const helper = createTailscaleHelper({ ...h, fixture: { ...base, url: site.url } });
+  const idle = await helper.cancel();
+  assert.equal(idle.state, "not_installed");
+  await helper.install();
+  await poll(async () => (await helper.status()).downloadedBytes === 2 ? true : undefined);
+  const cancelled = await helper.cancel();
+  assert.match(cancelled.detail, /已取消下载/);
+  assert.equal(cancelled.state, "not_installed"); assert.equal(cancelled.installPhase, null);
+  assert.equal(cancelled.downloadedBytes, 0); assert.equal(cancelled.totalBytes, null); assert.equal(cancelled.lastError, null);
+  assert.deepEqual(readdirSync(join(h.writer.root, "tmp")).filter(p => p.endsWith(".part")), []);
+  await helper.install();
+  await poll(async () => (await helper.status()).downloadedBytes === 2 ? true : undefined);
+  await helper.close();
+  assert.equal(requests, 2);
+  assert.deepEqual(readdirSync(join(h.writer.root, "tmp")).filter(p => p.endsWith(".part")), []);
+  for (const name of ["remote.tailscale.cancel", "remote__configure", "ｐｅｅｒ．connect", "peer.remove"]) {
+    assert(isRemotePeerCommandName(name) && isToolsAdminCommandName(name), name);
+  }
+  for (const roleTool of ["pi.peer.list", "pi.peer.ping", "pi.peer.ask"]) {
+    assert(!isRemotePeerCommandName(roleTool) && !isToolsAdminCommandName(roleTool), roleTool);
+  }
+});
+
 test("官方源精确匹配、离线拒真实下载、固定代理拒绝时不直连", async t => {
   const download = tailscaleDownloader(null)(new AbortController().signal);
   const consume = async () => assert.fail("unexpected bytes");
@@ -217,11 +246,12 @@ for (const action of ["tailscaleStatus", "tailscaleLogin"] as const) test(`${act
   } finally { await gateway.close(); }
 });
 
-test("本机 IPC 允许空或省略代理，已配对手机三条命令均被硬拒绝", async t => {
+test("本机 IPC 允许空或省略代理与取消，已配对手机四条命令均被硬拒绝", async t => {
   const host = await startHost(fixture(t));
   try {
     const call = commandClient(host.bootstrap);
     assert(ok(await call({ kind: "remote.tailscale.status" })).downloadPageUrl.startsWith("https://tailscale.com/"));
+    assert(ok(await call({ kind: "remote.tailscale.cancel" })).downloadPageUrl.startsWith("https://tailscale.com/"));
     for (const patch of [{}, { proxyId: null }]) {
       const result = await call({ kind: "remote.tailscale.install", ...patch });
       assert(!result.ok); assert.equal(result.code, "unavailable");
@@ -234,7 +264,7 @@ test("本机 IPC 允许空或省略代理，已配对手机三条命令均被硬
     const reply = await post("pair", { code: ticket.code });
     assert.equal(reply.status, 200);
     const session = reply.headers.get("set-cookie")!.split(";")[0]!;
-    for (const action of ["install", "login", "status"]) {
+    for (const action of ["install", "cancel", "login", "status"]) {
       const r = await post("command", { kind: "remote.tailscale." + action }, session);
       assert.equal(r.status, 403); assert.equal((await r.json()).code, "denied");
     }

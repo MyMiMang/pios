@@ -174,7 +174,7 @@
 | 运行资源暂存 | `scripts/stage-desktop.mjs`、`apps/desktop/src-tauri/runtime/README.md` | `npm run stage:desktop` 后重查静态门禁；没有暂存证据不能宣称桌面资源通过。 |
 | 静态质量、隔离与 CSS | `scripts/check-static.mjs`、`scripts/check-isolation.mjs`、`scripts/css-motion-guard.mjs` | `npm run check:static`、`npm run check:isolation`；手写文件与生成物的边界见 `scripts/files.mjs`。 |
 | 串行离线测试 | `scripts/test.mjs`、`scripts/test-workspaces.mjs` | Node 24；自动枚举并排序 `test/*.test.ts`（含 ACP 新回归，无手工清单）；临时 HOME、`PIOS_OFFLINE=1`、只绑定回环、受测私有包解析回当前工作树。 |
-| 前端构建与自动 CI | `apps/console/vite.config.ts`、`.github/workflows/ci.yml` | `npm run typecheck`、`npm run build`；CI 含 `secrets-audit`、`macos-gate` 与阻塞式 `windows-gate`（含 9 组 Windows Node 专项测试、Rust `check/test/clippy` 与 NSIS `.exe` 安装包产出）；本机发布不以 CI 配置代替实际真机验收。 |
+| 前端构建与自动 CI | `apps/console/vite.config.ts`、`.github/workflows/ci.yml` | `npm run typecheck`、`npm run build`；CI 含 `secrets-audit`、`macos-gate` 与阻塞式 `windows-gate`（含 17 组 Windows Node 专项测试、Rust `check/test/clippy` 与 NSIS `.exe` 安装包产出）；本机发布不以 CI 配置代替实际真机验收。 |
 
 本地总装命令速查：
 

@@ -26,6 +26,7 @@ export interface RemoteGatewayCardProps {
   readonly onRevokeAll: () => Promise<boolean>;
   readonly onRefreshTailscale?: (() => Promise<boolean>) | undefined;
   readonly onInstallTailscale?: ((proxyId?: string | null) => Promise<boolean>) | undefined;
+  readonly onCancelTailscale?: (() => Promise<boolean>) | undefined;
   readonly onLoginTailscale?: (() => Promise<boolean>) | undefined;
   readonly onCopy: (text: string, label: string) => void;
 }
@@ -59,6 +60,7 @@ export function RemoteGatewayCard({
   onRevokeAll,
   onRefreshTailscale,
   onInstallTailscale,
+  onCancelTailscale,
   onLoginTailscale,
   onCopy,
 }: RemoteGatewayCardProps) {
@@ -187,6 +189,7 @@ export function RemoteGatewayCard({
           disabled={disabled}
           onRefresh={onRefreshTailscale ?? NOOP_ASYNC}
           onInstall={onInstallTailscale ?? NOOP_ASYNC}
+          onCancel={onCancelTailscale}
           onLogin={onLoginTailscale ?? NOOP_ASYNC}
         />
       )}

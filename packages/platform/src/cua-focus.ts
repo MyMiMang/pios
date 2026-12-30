@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
+import { win32 } from "node:path";
 import { promisify } from "node:util";
+import { windowsSystemRoot } from "./hindsight-store.ts";
 
 const query = promisify(execFile);
 export type Foreground = Readonly<{
@@ -72,7 +74,8 @@ export async function localForeground(env: NodeJS.ProcessEnv, cwd: string, signa
     return foreground(JSON.parse(await read("/usr/bin/osascript", ["-l", "JavaScript", "-e", mac])));
   }
   if (process.platform === "win32") {
-    return foreground(JSON.parse(await read("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    const root = windowsSystemRoot(env.SystemRoot);
+    return foreground(JSON.parse(await read(win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-NoLogo", "-EncodedCommand", Buffer.from(windows, "utf16le").toString("base64")])));
   }
   if (process.platform !== "linux" || !env.DISPLAY) throw Error("focus_unavailable");

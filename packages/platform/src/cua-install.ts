@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync,
-  rmSync, type Stats } from "node:fs";
+  type Stats } from "node:fs";
 import { join } from "node:path";
 import { PRODUCT_MANIFEST as product, type InstallProgress } from "../../contracts/src/index.ts";
 import { assetPath, unpack } from "./managed-archive.ts";
 import { downloadAsset, executableInfo, owned, syncPointer, type Download } from "./managed-install.ts";
 import { unpackZip } from "./managed-zip.ts";
-import { privateDirectory } from "./root.ts";
+import { privateDirectory, removePrivateTempDir } from "./root.ts";
 import { assertWriter, writerFixtureBase, type Writer } from "./writer.ts";
 import pins from "./cua-releases.json" with { type: "json" };
 
@@ -107,9 +107,10 @@ export function cuaInstaller(writer: Writer, mirror?: CuaAsset) {
     return path;
   }
   function removeStamped(dir: string, stamp: Stats) {
-    const st = owned(writer, dir, true);
-    valid(st?.isDirectory() && st.dev === stamp.dev && st.ino === stamp.ino);
-    rmSync(dir, { recursive: true });
+    removePrivateTempDir(dir, stamp, () => {
+      const st = owned(writer, dir, true);
+      valid(!st || st.isDirectory());
+    });
   }
 
   async function install(download: Download, signal: AbortSignal, progress: (value: InstallProgress) => void) {

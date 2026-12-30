@@ -524,6 +524,7 @@ export function SettingsWorkbench({
               onListDepartmentMemories={onListDepartmentMemories}
               onRevokeDepartmentMemory={onRevokeDepartmentMemory}
               onOpenArchivedRole={onOpenArchivedRole}
+              platform={consolePlatform}
             />
           )}
 

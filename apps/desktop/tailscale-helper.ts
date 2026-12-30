@@ -1,13 +1,14 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, type Stats } from "node:fs";
-import { open, rename, rm } from "node:fs/promises";
+import { existsSync, renameSync, type Stats } from "node:fs";
+import { open, rm } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import { promisify } from "node:util";
 import { CompanyError } from "../../packages/company/src/index.ts";
 import type { TailscaleStatusView, TailscaleInstallPhase } from "../../packages/contracts/src/index.ts";
 import { assertWriter, entry, verifyChain, windowsSystemEnv, type Writer } from "../../packages/platform/src/index.ts";
 import { privateDirectory } from "../../packages/platform/src/root.ts";
+import { windowsSystemRoot } from "../../packages/platform/src/hindsight-store.ts";
 import { windowsInstallRoots } from "../../packages/platform/src/containers.ts";
 import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import { findTailscaleIpv4, isTailscaleIpv4 } from "./remote-network.ts";
@@ -41,7 +42,7 @@ function binaries(os: NodeJS.Platform, env: NodeJS.ProcessEnv, exists: Fixture["
     gui: exists(macApp) ? macApp : undefined,
   };
   if (os !== "win32") return {};
-  const roots = [...new Set([...windowsInstallRoots(env), "C:\\Program Files"].map(root => win32.normalize(root)))];
+  const roots = [...new Set([...windowsInstallRoots(env), "C:\\Program Files", "D:\\Program Files", "E:\\Program Files"].map(root => win32.normalize(root)))];
   const locate = (file: string) => roots.map(root => win32.join(root, "Tailscale", file)).find(exists);
   return { cli: locate("tailscale.exe"), gui: locate("tailscale-ipn.exe") };
 }
@@ -52,7 +53,7 @@ function authUrl(value: unknown) {
 }
 async function launch(target: string, kind: OpenKind) {
   if (process.platform === "win32" && kind !== "client") {
-    const root = process.env.SystemRoot ?? "";
+    const root = windowsSystemRoot();
     const env = windowsSystemEnv(root, { PIOS_TS_TARGET_B64: Buffer.from(target, "utf8").toString("base64") });
     await runFile(win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
       ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-EncodedCommand",
@@ -89,7 +90,7 @@ export function createTailscaleHelper({ writer, runtime, fixture }: {
   const openTarget = fixture?.launch ?? launch;
   const stop = new AbortController();
   let phase: TailscaleInstallPhase | null = null, downloadedBytes = 0, totalBytes: number | null = null;
-  let lastError: string | null = null, task: Promise<void> | undefined;
+  let lastError: string | null = null, task: Promise<void> | undefined, currentAbort: AbortController | undefined;
   const busy = () => phase === "downloading" || phase === "launching";
   function view(): TailscaleStatusView {
     const { cli, gui } = paths();
@@ -148,24 +149,26 @@ export function createTailscaleHelper({ writer, runtime, fixture }: {
     const what = opened === 2 ? "客户端与登录页面" : current.authUrl && results[0]?.status === "fulfilled" ? "登录页面" : "客户端";
     return { ...latest, detail: `已打开 Tailscale ${what}，完成账号登录后点击「重新检测」即可自动接通。` };
   }
-  async function download(factory: ReturnType<Runtime["tailscaleDownload"]>) {
+  async function download(factory: ReturnType<Runtime["tailscaleDownload"]>, signal: AbortSignal) {
     const dir = join(writer.root, "tmp"), name = mac ? pkg : exe, file = join(dir, name);
     const part = file + "." + randomUUID() + ".part";
     const min = mac ? 1048576 : 102400, max = mac ? 128 * 1048576 : 64 * 1048576;
     const magic = Buffer.from(mac ? "xar!" : "MZ");
     const invalidFile = new RuntimeError("invalid_installer", "denied");
+    signal.throwIfAborted();
     assertWriter(writer);
     privateDirectory(dir);
     const handle = await open(part, "wx", 0o600);
-    let pending = true;
+    let stamp: Stats | undefined, pending = true;
     let st: Stats;
     try {
       try {
-        await factory(stop.signal)(fixture?.url ?? "https://pkgs.tailscale.com/stable/" + name, async (stream, total, signal) => {
+        stamp = await handle.stat();
+        await factory(signal)(fixture?.url ?? "https://pkgs.tailscale.com/stable/" + name, async (stream, total, active) => {
           totalBytes = total;
           if (total !== null && (!Number.isSafeInteger(total) || total < min || total > max)) throw invalidFile;
           for await (const chunk of stream) {
-            signal.throwIfAborted();
+            active.throwIfAborted();
             if (!Buffer.isBuffer(chunk)) throw invalidFile;
             if (downloadedBytes + chunk.length > max) throw invalidFile;
             const offset = downloadedBytes;
@@ -179,34 +182,53 @@ export function createTailscaleHelper({ writer, runtime, fixture }: {
         st = await handle.stat();
         if (st.size !== downloadedBytes || st.size < min || st.nlink !== 1) throw invalidFile;
       } finally { await handle.close(); }
-      stop.signal.throwIfAborted();
-      assertWriter(writer); verifyChain(part); verifyChain(file);
       const sameFile = (path: string) => {
         const current = entry(path);
         return current?.isFile() && current.dev === st.dev && current.ino === st.ino &&
           current.size === st.size && current.mtimeMs === st.mtimeMs;
       };
+      signal.throwIfAborted();
+      assertWriter(writer); verifyChain(part); verifyChain(file);
       if (!sameFile(part) || entry(file)?.isDirectory()) throw invalidFile;
-      await rename(part, file);
+      // Commit and change phase without yielding between the final cancellation check and launch.
+      renameSync(part, file);
       pending = false;
-      stop.signal.throwIfAborted();
+      signal.throwIfAborted();
       verifyChain(file);
       if (!sameFile(file)) throw invalidFile;
       phase = "launching";
       await openTarget(file, "installer");
       phase = "launched";
-    } finally { if (pending) await rm(part, { force: true }); }
+    } finally {
+      if (pending && stamp) {
+        assertWriter(writer); verifyChain(part);
+        const now = entry(part);
+        if (now && (!now.isFile() || now.dev !== stamp.dev || now.ino !== stamp.ino)) throw invalidFile;
+        if (now) await rm(part, { force: true });
+      }
+    }
   }
   async function install(proxyId?: string | null): Promise<TailscaleStatusView> {
     requireEnabled();
     if (task) return view();
     const factory = runtime.tailscaleDownload(proxyId);
+    currentAbort = new AbortController();
+    const signal = AbortSignal.any([stop.signal, currentAbort.signal]);
     phase = "downloading"; downloadedBytes = 0; totalBytes = lastError = null;
-    task = Promise.resolve().then(() => download(factory)).catch(error => {
-      lastError = installError(error, phase === "launching"); phase = "error";
-    }).finally(() => { task = undefined; });
+    task = Promise.resolve().then(() => download(factory, signal)).catch(error => {
+      if (signal.aborted && error === signal.reason) { phase = null; downloadedBytes = 0; totalBytes = lastError = null; }
+      else { lastError = installError(error, phase === "launching"); phase = "error"; }
+    }).finally(() => { task = undefined; currentAbort = undefined; });
     return view();
   }
-  return { status, install, login, async close() { stop.abort(); await task; } };
+  async function cancel(): Promise<TailscaleStatusView> {
+    if (phase !== "downloading" || !task) return status();
+    currentAbort?.abort();
+    await task;
+    const latest = await status();
+    if (latest.lastError || latest.state === "connected") return latest;
+    return { ...latest, detail: "已取消下载，需要时可重新点击安装。" };
+  }
+  return { status, install, cancel, login, async close() { stop.abort(); await task; } };
 }
 export type TailscaleHelper = ReturnType<typeof createTailscaleHelper>;

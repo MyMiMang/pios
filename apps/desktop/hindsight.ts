@@ -158,7 +158,7 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     return { proxy, http };
   }
   let connection: ReturnType<typeof daemon> | undefined;
-  let controller = new AbortController(), drain: Promise<void> | undefined;
+  let controller = new AbortController(), drain: Promise<void> | undefined, probing: Promise<void> | undefined;
   let batch: AbortController | undefined;
   let retry: NodeJS.Timeout | undefined, syncTimer: NodeJS.Timeout | undefined, health: NodeJS.Timeout | undefined;
   let attempts = 0, privacyRetries = 0;
@@ -205,7 +205,7 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     clearTimeout(retry); clearTimeout(health); clearTimeout(syncTimer);
     controller.abort();
     index?.connect();
-    await drain;
+    await Promise.allSettled([drain, probing]);
     await connection?.close();
     connection = undefined;
   }
@@ -250,6 +250,12 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     set("ready", "语义检索就绪");
     sync();
     let failures = 0;
+    const scheduleInspect = () => {
+      health = setTimeout(() => {
+        const run = inspect().finally(() => { if (probing === run) probing = undefined; });
+        probing = run;
+      }, fixture?.healthMs ?? 20000).unref();
+    };
     async function inspect() {
       if (signal.aborted || closed) return;
       try { await client.health(signal); failures = 0; sync(); }
@@ -260,9 +266,9 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
         set("down", "服务不可用，已切回本地检索", "transport_failed");
         index?.connect();
         reconnect();
-      } else health = setTimeout(() => void inspect(), fixture?.healthMs ?? 20000).unref();
+      } else scheduleInspect();
     }
-    health = setTimeout(() => void inspect(), fixture?.healthMs ?? 20000).unref();
+    scheduleInspect();
   }
   let task: Promise<void> | undefined;
   function work(op: NonNullable<HindsightStatus["operation"]>, fn: () => Promise<void>) {

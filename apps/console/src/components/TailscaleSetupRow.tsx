@@ -12,6 +12,7 @@ export interface TailscaleSetupRowProps {
   readonly disabled?: boolean | undefined;
   readonly onRefresh: () => Promise<boolean>;
   readonly onInstall: (proxyId?: string | null) => Promise<boolean>;
+  readonly onCancel?: (() => Promise<boolean>) | undefined;
   readonly onLogin: () => Promise<boolean>;
 }
 
@@ -63,6 +64,7 @@ export function TailscaleSetupRow({
   disabled = false,
   onRefresh,
   onInstall,
+  onCancel,
   onLogin,
 }: TailscaleSetupRowProps) {
   const [selectedProxyId, setSelectedProxyId] = useState<string | null>(null);
@@ -128,6 +130,19 @@ export function TailscaleSetupRow({
             max={knownTotal ? tailscale.totalBytes! : undefined}
             value={knownTotal ? tailscale.downloadedBytes : undefined}
           />
+          {isDownloading && onCancel && (
+            <div className="remote-action-row">
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-tailscale-cancel="true"
+                disabled={locked}
+                onClick={() => void onCancel()}
+              >
+                {busyKey === "tailscale-cancel" ? "正在取消…" : "取消下载"}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

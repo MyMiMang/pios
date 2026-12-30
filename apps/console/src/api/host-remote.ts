@@ -35,6 +35,7 @@ export interface RemotePeerTransport {
   revokeAllRemoteDevices(): Promise<RemoteGatewayStatus>;
   getTailscaleStatus(): Promise<TailscaleStatusView>;
   installTailscale(proxyId?: string | null): Promise<TailscaleStatusView>;
+  cancelTailscale(): Promise<TailscaleStatusView>;
   loginTailscale(): Promise<TailscaleStatusView>;
   listPeers(): Promise<Readonly<{ peers: readonly PeerNodeView[]; history: readonly PeerExchangeRecord[] }>>;
   createPeerPair(): Promise<PeerPairingTicket>;
@@ -77,6 +78,9 @@ export function createHostRemote(callBusiness: CallBusinessFn): RemotePeerTransp
         },
         "general",
       );
+    },
+    cancelTailscale() {
+      return callBusiness({ kind: "remote.tailscale.cancel" }, "general");
     },
     loginTailscale() {
       return callBusiness({ kind: "remote.tailscale.login" }, "general");
@@ -212,6 +216,19 @@ export function createDemoRemote(): RemotePeerTransport {
         totalBytes: 24 * 1024 * 1024,
         lastError: null,
         detail: "已打开 Tailscale 官方安装向导，请按系统提示完成安装与账号登录，完成后点击「重新检测」。（演示模式）",
+      };
+      return tailscale;
+    },
+    async cancelTailscale() {
+      if (tailscale.state !== "installing" || tailscale.installPhase !== "downloading") return tailscale;
+      tailscale = {
+        ...tailscale,
+        state: tailscale.installed ? "needs_login" : "not_installed",
+        installPhase: null,
+        downloadedBytes: 0,
+        totalBytes: null,
+        lastError: null,
+        detail: "已取消下载，需要时可重新点击安装。",
       };
       return tailscale;
     },

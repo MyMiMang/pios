@@ -20,6 +20,8 @@ fn requires_verification(kind: &str) -> bool {
         || kind.starts_with("desktop.")
         || kind.starts_with("permissions.")
         || kind.starts_with("memory.hindsight.")
+        || kind.starts_with("remote.")
+        || kind.starts_with("peer.")
         || matches!(kind,
             "account.put" | "channel.update" | "channel.models.discover" | "channel.test" | "runtime.quota.refresh"
             | "channel.failover.set" | "account.cooldown.clear"
@@ -62,6 +64,10 @@ fn command_timeout(kind: &str) -> Duration {
     }
     let limit = match kind {
         "import.put" | "import.upload.commit" | "import.batch_normalize" | "import.video_frames" => 120,
+        "peer.ask" => 130,
+        "peer.connect" | "remote.tailscale.status" | "remote.tailscale.install"
+        | "remote.tailscale.cancel" | "remote.tailscale.login" => 35,
+        "peer.ping" | "remote.configure" | "remote.pair.create" | "peer.pair.create" => 20,
         "import.upload.begin" | "import.upload.chunk" | "import.read_chunk" => 45,
         "account.select" => 310,
         "desktop.runtime.status" | "desktop.runtime.install" | "desktop.runtime.cancel" | "desktop.runtime.open" => 30,
@@ -349,5 +355,26 @@ mod tests {
         assert!(x.accept(WITNESS_BIND, body, &"00".repeat(32)).is_err());
         assert!(requires_verification(WITNESS_BIND));
         assert_eq!(command_timeout(WITNESS_BIND), Duration::from_secs(5));
+    }
+
+    #[test]
+    fn remote_and_peer_commands_keep_verification_and_timeouts() {
+        for (kind, secs) in [
+            ("peer.ask", 130),
+            ("peer.connect", 35),
+            ("peer.ping", 20),
+            ("peer.pair.create", 20),
+            ("peer.list", 10),
+            ("remote.configure", 20),
+            ("remote.pair.create", 20),
+            ("remote.status", 10),
+            ("remote.tailscale.status", 35),
+            ("remote.tailscale.install", 35),
+            ("remote.tailscale.cancel", 35),
+            ("remote.tailscale.login", 35),
+        ] {
+            assert!(requires_verification(kind), "{kind}");
+            assert_eq!(command_timeout(kind), Duration::from_secs(secs), "{kind}");
+        }
     }
 }

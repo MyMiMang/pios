@@ -35,6 +35,7 @@ export interface RemotePeerActions {
   readonly revokeAllDevices: () => Promise<boolean>;
   readonly refreshTailscale: () => Promise<boolean>;
   readonly installTailscale: (proxyId?: string | null) => Promise<boolean>;
+  readonly cancelTailscale: () => Promise<boolean>;
   readonly loginTailscale: () => Promise<boolean>;
   readonly createPeerPair: () => Promise<boolean>;
   readonly cancelPeerPair: () => Promise<boolean>;
@@ -245,6 +246,16 @@ export function useRemotePeerActions(
     "启动 Tailscale 安装失败，请检查网络或打开官方下载页。",
   ), [transport, runAction, onToast]);
 
+  const cancelTailscale = useCallback(() => runAction(
+    "tailscale-cancel",
+    async () => {
+      const ts = await transport!.cancelTailscale();
+      setTailscale(ts);
+      onToast?.(ts.detail || "已取消 Tailscale 下载");
+    },
+    "取消 Tailscale 下载失败。",
+  ), [transport, runAction, onToast]);
+
   const loginTailscale = useCallback(() => runAction(
     "tailscale-login",
     async () => {
@@ -359,6 +370,7 @@ export function useRemotePeerActions(
     revokeAllDevices,
     refreshTailscale,
     installTailscale,
+    cancelTailscale,
     loginTailscale,
     createPeerPair,
     cancelPeerPair,

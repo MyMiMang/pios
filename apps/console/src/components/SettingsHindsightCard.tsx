@@ -5,6 +5,7 @@ import {
   hindsightStateInfo,
 } from "../api/hindsight-format.ts";
 import { formatBytesMB, formatInstallPhaseLabel } from "../api/model-presets.ts";
+import type { ConsolePlatform } from "../api/platform.ts";
 import type { HindsightActions } from "../state/useHindsightActions.ts";
 import { HindsightConfigFields } from "./HindsightConfigFields.tsx";
 import { HindsightInstallPanel } from "./HindsightInstallPanel.tsx";
@@ -16,6 +17,7 @@ interface SettingsHindsightCardProps {
   readonly actions: HindsightActions;
   readonly proxies: readonly ProxyProfile[];
   readonly allowedModels: readonly ModelRef[];
+  readonly platform?: ConsolePlatform | undefined;
 }
 
 const TONE_CLASS: Readonly<Record<string, string>> = {
@@ -30,7 +32,7 @@ function Description() {
   );
 }
 
-export function SettingsHindsightCard({ status, actions, proxies, allowedModels }: SettingsHindsightCardProps) {
+export function SettingsHindsightCard({ status, actions, proxies, allowedModels, platform }: SettingsHindsightCardProps) {
   const [confirmRebuild, setConfirmRebuild] = useState(false);
   const { refresh } = actions;
 
@@ -59,12 +61,13 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
   const cfg = status.config;
   const info = hindsightStateInfo(status.state);
   const isLocal = cfg.mode === "local";
+  const localProxyUnsupported = isLocal && platform === "windows";
   const installing = status.operation === "install" || status.state === "installing";
   const otherOp = status.operation !== null && !installing ? status.operation : null;
   const idle = status.operation === null && !installing && status.state !== "starting";
   const showEngineControl = isLocal ? status.installed : status.state === "ready";
   const errorText = status.state === "error" || (status.state === "down" && status.lastError)
-    ? hindsightErrorText(status) : null;
+    ? hindsightErrorText(status, platform) : null;
   const wasCancelled = status.lastError === "cancelled" && status.state !== "error" && !installing;
   const needsInstall = cfg.enabled && isLocal && !status.installed && !installing;
   const busy = actions.busyKey !== null;
@@ -182,9 +185,13 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
                   {errorText ? "重新安装语义记忆引擎" : "一键安装语义记忆引擎"}
                 </div>
                 <div className="set-row-desc">
-                  {errorText
-                    ? "下载失败时可在下方「高级设置」切换国内镜像或固定代理后重试。"
-                    : "首次使用需下载运行环境与本地语义模型；默认走官方源，也可在下方高级设置调整镜像或代理。"}
+                  {localProxyUnsupported
+                    ? errorText
+                      ? "下载失败时可在下方「高级设置」切换「国内镜像」或「自动选择」后重试。"
+                      : "首次使用需下载运行环境与本地语义模型；默认自动选择源，也可在下方高级设置切换国内镜像。"
+                    : errorText
+                      ? "下载失败时可在下方「高级设置」切换国内镜像或固定代理后重试。"
+                      : "首次使用需下载运行环境与本地语义模型；默认走官方源，也可在下方高级设置调整镜像或代理。"}
                 </div>
               </div>
               <button
@@ -231,7 +238,7 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
                   重建索引
                 </button>
               )}
-              {errorText && hindsightErrorIsNetwork(status.lastError) && proxies.length === 0 && (
+              {errorText && hindsightErrorIsNetwork(status.lastError) && proxies.length === 0 && !localProxyUnsupported && (
                 <GoToProxyButton scope="hindsight" />
               )}
             </div>
@@ -270,6 +277,7 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
                 proxies={proxies}
                 variant={errorText ? "retry" : "first"}
                 showInstallButton={false}
+                platform={platform}
               />
             )}
             <HindsightConfigFields

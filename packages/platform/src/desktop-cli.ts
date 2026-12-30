@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { PRODUCT_MANIFEST as product, validPort, type ErrorCode } from "../../contracts/src/index.ts";
 import { desktopBinary } from "./containers.ts";
+import { windowsSystemRoot } from "./hindsight-store.ts";
 import release from "./desktop-releases.json" with { type: "json" };
 
 export class DesktopError extends Error {
@@ -61,7 +62,11 @@ export function createDesktopCli(directory: string, binary = desktopBinary(), fi
   const socket = fixtureSocket ?? localSocket();
   const env: NodeJS.ProcessEnv = { HOME: directory, USERPROFILE: directory, DOCKER_CONFIG: directory,
     DOCKER_HOST: socket, LANG: "C", TMPDIR: directory, TEMP: directory, TMP: directory };
-  if (process.platform === "win32") env.SystemRoot = process.env.SystemRoot;
+  if (process.platform === "win32") {
+    const root = windowsSystemRoot();
+    env.SystemRoot = root;
+    env.WINDIR = root;
+  }
   return (args, opts = {}) => new Promise((resolve, reject) => {
     requireDesktop(binary, "unavailable");
     requireDesktop(!opts.signal?.aborted, "cancelled");

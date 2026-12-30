@@ -49,7 +49,7 @@ const noopAsync = async () => false;
 export const renderTailscaleRow = ({ tailscale, proxies = [], busyKey = null, disabled = false }) =>
   renderToStaticMarkup(createElement(TailscaleSetupRow, {
     tailscale, proxies, busyKey, disabled,
-    onRefresh: noopAsync, onInstall: noopAsync, onLogin: noopAsync,
+    onRefresh: noopAsync, onInstall: noopAsync, onCancel: noopAsync, onLogin: noopAsync,
   }));
 
 export const renderGatewayWithTailscale = ({ status, tailscale, proxies = [], isRemoteSession = false }) =>
@@ -58,7 +58,7 @@ export const renderGatewayWithTailscale = ({ status, tailscale, proxies = [], is
     mobileTicket: null, mobileRemainingSec: 0, busyKey: null, disabled: isRemoteSession,
     onConfigure: noopAsync, onCreatePair: noopAsync, onCancelPair: noopAsync,
     onRevokeDevice: noopAsync, onRevokeAll: noopAsync,
-    onRefreshTailscale: noopAsync, onInstallTailscale: noopAsync, onLoginTailscale: noopAsync,
+    onRefreshTailscale: noopAsync, onInstallTailscale: noopAsync, onCancelTailscale: noopAsync, onLoginTailscale: noopAsync,
     onCopy: noop,
   }));
 
@@ -205,6 +205,8 @@ test("1. TailscaleSetupRow SSR covers all 5 states, error notice, and zero-<sele
   assert.match(downloadingHtml, /正在下载 Tailscale 官方安装包…/);
   assert.match(downloadingHtml, /class="cli-progress-bar"/);
   assert.match(downloadingHtml, /已下载 12\.00 MB \/ 24\.00 MB（50%）/);
+  assert.match(downloadingHtml, /data-tailscale-cancel="true"/);
+  assert.match(downloadingHtml, /取消下载/);
 
   // installing (launching wizard)
   const launchingHtml = harness.renderTailscaleRow({
@@ -214,6 +216,7 @@ test("1. TailscaleSetupRow SSR covers all 5 states, error notice, and zero-<sele
     }),
   });
   assert.match(launchingHtml, /正在打开系统安装向导…/);
+  assert.doesNotMatch(launchingHtml, /data-tailscale-cancel="true"/);
 
   // needs_login
   const needsLoginHtml = harness.renderTailscaleRow({
@@ -285,7 +288,7 @@ test("2. RemoteGatewayCard mounts TailscaleSetupRow on desktop and hides it in r
   assert.doesNotMatch(remoteHtml, /一键安装 Tailscale/);
 });
 
-test("3. createHostRemote and createDemoRemote handle all 3 remote.tailscale.* commands accurately", async () => {
+test("3. createHostRemote and createDemoRemote handle all 4 remote.tailscale.* commands accurately", async () => {
   const recorded: Array<{ readonly command: unknown; readonly context: string | undefined }> = [];
   const fakeStatus = makeTailscale({ state: "connected", installed: true, running: true, ipv4: "100.64.0.9" });
   const hostRemote = createHostRemote(async <T,>(command: unknown, context?: string): Promise<T> => {
@@ -297,24 +300,28 @@ test("3. createHostRemote and createDemoRemote handle all 3 remote.tailscale.* c
   const s2 = await hostRemote.installTailscale();
   const s3 = await hostRemote.installTailscale("hk-proxy");
   const s4 = await hostRemote.installTailscale(null);
-  const s5 = await hostRemote.loginTailscale();
+  const s5 = await hostRemote.cancelTailscale();
+  const s6 = await hostRemote.loginTailscale();
 
   assert.equal(s1.ipv4, "100.64.0.9");
   assert.equal(s2.state, "connected");
   assert.equal(s3.state, "connected");
   assert.equal(s4.state, "connected");
   assert.equal(s5.state, "connected");
+  assert.equal(s6.state, "connected");
   assert.deepEqual(recorded, [
     { command: { kind: "remote.tailscale.status" }, context: "general" },
     { command: { kind: "remote.tailscale.install" }, context: "general" },
     { command: { kind: "remote.tailscale.install", proxyId: "hk-proxy" }, context: "general" },
     { command: { kind: "remote.tailscale.install", proxyId: null }, context: "general" },
+    { command: { kind: "remote.tailscale.cancel" }, context: "general" },
     { command: { kind: "remote.tailscale.login" }, context: "general" },
   ]);
 
   const demoRemote = createDemoRemote();
   const d0 = await demoRemote.getTailscaleStatus();
   assert.equal(d0.state, "not_installed");
+  assert.equal((await demoRemote.cancelTailscale()).state, "not_installed");
   const d1 = await demoRemote.installTailscale("hk-proxy");
   assert.equal(d1.state, "needs_login");
   assert.equal(d1.installPhase, "launched");

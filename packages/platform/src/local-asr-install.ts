@@ -1,13 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, copyFileSync, createWriteStream, mkdtempSync, openSync, readFileSync, readSync,
-  readdirSync, renameSync, rmSync } from "node:fs";
+  readdirSync, renameSync } from "node:fs";
 import { dirname, join, posix, win32 } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import type { InstallProgress, LocalAsrModelId } from "../../contracts/src/index.ts";
 import { downloadAsset, owned, syncPointer, type Download } from "./managed-install.ts";
-import { privateDirectory } from "./root.ts";
+import { privateDirectory, removePrivateTempDir } from "./root.ts";
 import { entry, verifyChain } from "./hard-guard/index.ts";
 import { assertWriter, writerFixtureBase, type Writer } from "./writer.ts";
 import pins from "./local-asr-releases.json" with { type: "json" };
@@ -172,6 +172,7 @@ export async function installVoiceSlot(writer: Writer, base: string, dir: string
       (fixture ? url.protocol !== "http:" || url.hostname !== "127.0.0.1" : !asset.url.startsWith("https://github.com/k2-fsa/sherpa-onnx/releases/download/"))) unsafe();
   assertWriter(writer); privateDirectory(dirname(dir));
   const stage = mkdtempSync(join(base, ".staging-"));
+  const stageStamp = privateDirectory(stage);
   try {
     const source = join(stage, "download"), next = join(stage, "slot"), out = !runtime ? next : join(next, pins.version);
     privateDirectory(out);
@@ -182,7 +183,7 @@ export async function installVoiceSlot(writer: Writer, base: string, dir: string
     const prior = owned(writer, dir), backup = join(stage, randomUUID());
     if (prior) renameSync(dir, backup);
     try { renameSync(next, dir); } catch (error) { if (prior) renameSync(backup, dir); throw error; }
-  } finally { rmSync(stage, { recursive: true, force: true }); }
+  } finally { removePrivateTempDir(stage, stageStamp, () => { owned(writer, stage, true); }); }
 }
 
 export function createLocalAsrInstaller(writer: Writer, fixture?: LocalAsrFixture,
@@ -272,7 +273,8 @@ export function createLocalAsrInstaller(writer: Writer, fixture?: LocalAsrFixtur
     uninstall(id?: LocalAsrModelId) {
       if (!id && upgrading) throw Error("busy");
       const dir = id === undefined ? base : slot(id).dir;
-      if (owned(writer, dir)) rmSync(dir, { recursive: true });
+      const stamp = owned(writer, dir, true);
+      if (stamp?.isDirectory()) removePrivateTempDir(dir, stamp, () => { owned(writer, dir, true); });
     },
   };
 }

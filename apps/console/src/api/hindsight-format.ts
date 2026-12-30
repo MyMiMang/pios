@@ -3,6 +3,7 @@ import type {
   HindsightPatch, HindsightReranker, HindsightState, HindsightStatus,
 } from "@pios/contracts";
 import { formatCliInlineError, isNetworkFailureCode } from "./ipc-errors.ts";
+import type { ConsolePlatform } from "./platform.ts";
 
 /** Plain-words presentation of the semantic memory engine. No product or library jargon in any label. */
 
@@ -43,11 +44,21 @@ export function hindsightOperationLabel(op: HindsightOperationName): string {
 }
 
 /** The backend's own plain-words detail wins; otherwise a precise sentence for the code. */
-export function hindsightErrorText(status: HindsightStatus): string | null {
+export function hindsightErrorText(status: HindsightStatus, platform?: ConsolePlatform): string | null {
   if (status.state !== "error" && status.lastError === null) return null;
   const detail = status.lastErrorDetail?.trim();
   if (detail) return detail;
-  if (status.lastError) return formatCliInlineError(status.lastError);
+  if (status.lastError) {
+    if (platform === "windows" && status.config.mode === "local") {
+      if (status.lastError === "proxy_unavailable") {
+        return "Windows 本地语义引擎暂不支持绑定固定代理，请清除代理绑定并切换「国内镜像」或「自动选择」后重试。";
+      }
+      if (status.lastError === "transport_failed" || status.lastError === "request_timeout") {
+        return "网络连接失败或超时，请在下方「高级设置」切换「国内镜像」或「自动选择」后重试。";
+      }
+    }
+    return formatCliInlineError(status.lastError);
+  }
   return status.state === "error" ? "语义记忆引擎出了点问题，暂时用本机检索。" : null;
 }
 
