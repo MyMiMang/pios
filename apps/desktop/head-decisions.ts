@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { renameSync, rmSync } from "node:fs";
+import { existsSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { CompanyError, type CompanyStore, type Disposition } from "../../packages/company/src/index.ts";
 import type { HeadDecisionOption, HeadDecisionRecord, Run } from "../../packages/contracts/src/index.ts";
@@ -61,6 +61,7 @@ export function mirrorHeadDecisions(writer: Writer, store: CompanyStore, notify:
       }
       if (!dirty) return;
       const decisions = store.listHeadDecisions();
+      if (!decisions.length && !previous.size && !existsSync(path)) { dirty = false; return; }
       const changed = decisions.filter(d => previous.get(d.id) !== d.state);
       if (!changed.length && previous.size) { dirty = false; return; }
       assertWriter(writer); privateDirectory(dir); verifyChain(path);
