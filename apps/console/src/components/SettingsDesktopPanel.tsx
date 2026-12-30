@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopStatus, ProxyProfile } from "@pios/contracts";
 import { desktopError, desktopText, validRegistryPrefix } from "../api/desktop-format.ts";
+import { detectConsolePlatform, type ConsolePlatform } from "../api/platform.ts";
 import { formatDriverProgressBytes } from "../api/tools-admin-format.ts";
 import type { DesktopActions } from "../state/useDesktopActions.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
@@ -11,6 +12,7 @@ interface PanelProps {
   readonly actions: DesktopActions;
   readonly proxies: readonly ProxyProfile[];
   readonly embedded?: boolean;
+  readonly platform?: ConsolePlatform | undefined;
 }
 
 function Preparation({ actions, proxies }: Pick<PanelProps, "actions" | "proxies">) {
@@ -128,8 +130,14 @@ function ManageFiles({ actions }: { readonly actions: DesktopActions }) {
   );
 }
 
-function Machine({ actions, status }: { readonly actions: DesktopActions; readonly status: DesktopStatus }) {
-  const { badge, help } = desktopText(status);
+function Machine({
+  actions, status, platform,
+}: {
+  readonly actions: DesktopActions;
+  readonly status: DesktopStatus;
+  readonly platform: ConsolePlatform;
+}) {
+  const { badge, help } = desktopText(status, platform);
   const busy = !!actions.pending || !!status.operation;
   const running = status.state === "running";
   const readyOrRunning = running || status.state === "ready";
@@ -184,8 +192,9 @@ function AutoStartCard({ actions }: { readonly actions: DesktopActions }) {
   );
 }
 
-export function SettingsDesktopPanel({ actions, proxies, embedded = false }: PanelProps) {
+export function SettingsDesktopPanel({ actions, proxies, embedded = false, platform }: PanelProps) {
   const { status, uncertain, error, demo, refresh } = actions;
+  const resolvedPlatform = platform ?? detectConsolePlatform();
   const running = status?.state === "running";
   const [hidden, setHidden] = useState(false);
   useEffect(() => { if (!running) setHidden(false); }, [running]);
@@ -212,7 +221,7 @@ export function SettingsDesktopPanel({ actions, proxies, embedded = false }: Pan
       </div>}
       {!status && !error && <div role="status">正在读取电脑状态…</div>}
       {status && !uncertain && <>
-        <Machine status={status} actions={actions} />
+        <Machine status={status} actions={actions} platform={resolvedPlatform} />
         <AutoStartCard actions={actions} />
         {(status.state === "image_missing" || status.operation === "prepare") &&
           <Preparation actions={actions} proxies={proxies} />}

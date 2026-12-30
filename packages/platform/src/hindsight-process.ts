@@ -11,9 +11,10 @@ export type Env = Record<string, string>;
 export function privateEnv(store: HindsightStore, config: HindsightConfig, proxy: string | null,
   china = config.mirror === "china"): Env {
   const dir = store.directory, home = dir("home"), tmp = dir("tmp"), win = process.platform === "win32";
+  const sysRoot = process.env.SystemRoot ?? "C:\\Windows";
   const env: Env = {
     HOME: home, USERPROFILE: home, TMP: tmp, TEMP: tmp, TMPDIR: tmp, LANG: "en_US.UTF-8",
-    PATH: win ? "C:\\Windows\\System32" : "/usr/bin:/bin:/usr/sbin:/sbin", PYTHONNOUSERSITE: "1", PYTHONUTF8: "1",
+    PATH: win ? sysRoot + "\\System32" : "/usr/bin:/bin:/usr/sbin:/sbin", PYTHONNOUSERSITE: "1", PYTHONUTF8: "1",
     XDG_CONFIG_HOME: dir("xdg","config"), XDG_CACHE_HOME: dir("xdg","cache"), XDG_DATA_HOME: dir("xdg","data"),
     XDG_STATE_HOME: dir("xdg","state"), XDG_RUNTIME_DIR: dir("xdg","runtime"),
     UV_CACHE_DIR: dir("uv-cache"), UV_PYTHON_INSTALL_DIR: dir("python"), UV_TOOL_DIR: dir("uv-tools"),
@@ -28,7 +29,8 @@ export function privateEnv(store: HindsightStore, config: HindsightConfig, proxy
     env.UV_INDEX = indices[1];
     env.UV_PYTHON_INSTALL_MIRROR = "https://registry.npmmirror.com/-/binary/python-build-standalone";
   }
-  if (win) Object.assign(env, { SystemRoot: "C:\\Windows", APPDATA: dir("home","roaming"), LOCALAPPDATA: dir("home","local") });
+  if (win) Object.assign(env, { SystemRoot: sysRoot, WINDIR: sysRoot, SystemDrive: sysRoot.slice(0, 2),
+    APPDATA: dir("home","roaming"), LOCALAPPDATA: dir("home","local") });
   if (process.platform === "darwin") Object.assign(env, {
     HINDSIGHT_API_EMBEDDINGS_LOCAL_FORCE_CPU: "1", HINDSIGHT_API_RERANKER_LOCAL_FORCE_CPU: "1",
   });

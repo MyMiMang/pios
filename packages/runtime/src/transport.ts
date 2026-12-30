@@ -220,6 +220,34 @@ export function cliDownloader(proxy: string | null, parent: AbortSignal): Manage
   };
 }
 
+export function tailscaleDownloader(proxy: string | null): (parent: AbortSignal) => ManagedDownload {
+  const bound = proxy === null ? null : endpoint(proxy, true);
+  return parent => async (raw, consume) => {
+    const initial = endpoint(raw);
+    const local = process.env[product.envPrefix + "OFFLINE"] === "1" && initial.protocol === "http:" && initial.hostname === "127.0.0.1";
+    ensure(local || raw === "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" ||
+      raw === "https://pkgs.tailscale.com/stable/Tailscale-latest-macos.pkg", "invalid_release", "denied");
+    const active = AbortSignal.any([parent, AbortSignal.timeout(180_000)]);
+    let next = initial;
+    try {
+      for (let hop = 0; ; hop++) {
+        const reply = await resourceRequest(next, bound, {
+          Accept: "application/octet-stream", "User-Agent": `${product.productId}/${product.buildId}`,
+        }, null, active);
+        try {
+          if (!redirects.has(reply.statusCode ?? 0)) return await releaseBody(reply, active, consume);
+          const locations = reply.headersDistinct.location, location = locations?.[0];
+          ensure(hop < 3 && locations?.length === 1 && location && location.length <= 2048 &&
+            !/[\s\\@#?\p{Cc}]/u.test(location), "invalid_redirect", "denied");
+          next = endpoint(new URL(location, next).href);
+          ensure(next.origin === initial.origin && (local || /^\/stable\/[a-zA-Z0-9._-]+$/.test(next.pathname)),
+            "invalid_redirect", "denied");
+        } finally { reply.destroy(); }
+      }
+    } catch (error) { releaseFailure(error, parent, active, bound); }
+  };
+}
+
 const assetHosts = new Set(["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]);
 
 /** The signed query on a release asset is opaque. Never copy it, credentials or response

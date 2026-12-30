@@ -1,13 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
 import type {
-  RemoteBindMode, RemoteGatewayConfig, RemoteGatewayStatus, RemotePairingTicket,
+  ProxyProfile, RemoteBindMode, RemoteGatewayConfig, RemoteGatewayStatus,
+  RemotePairingTicket, TailscaleStatusView,
 } from "@pios/contracts";
 import { formatShortDateTime } from "../api/tools-admin-format.ts";
 import { buildQrSvgPayload } from "../utils/qr-svg.ts";
 import { SettingHelpTip } from "./SettingHelpTip.tsx";
+import { TailscaleSetupRow } from "./TailscaleSetupRow.tsx";
+
+const NOOP_ASYNC = async (): Promise<boolean> => false;
 
 export interface RemoteGatewayCardProps {
   readonly status: RemoteGatewayStatus | null;
+  readonly tailscale?: TailscaleStatusView | null | undefined;
+  readonly proxies?: readonly ProxyProfile[] | undefined;
+  readonly isRemoteSession?: boolean | undefined;
   readonly mobileTicket: RemotePairingTicket | null;
   readonly mobileRemainingSec: number;
   readonly busyKey: string | null;
@@ -17,6 +24,9 @@ export interface RemoteGatewayCardProps {
   readonly onCancelPair: () => Promise<boolean>;
   readonly onRevokeDevice: (deviceId: string) => Promise<boolean>;
   readonly onRevokeAll: () => Promise<boolean>;
+  readonly onRefreshTailscale?: (() => Promise<boolean>) | undefined;
+  readonly onInstallTailscale?: ((proxyId?: string | null) => Promise<boolean>) | undefined;
+  readonly onLoginTailscale?: (() => Promise<boolean>) | undefined;
   readonly onCopy: (text: string, label: string) => void;
 }
 
@@ -35,6 +45,9 @@ function formatCountdown(sec: number): string {
 
 export function RemoteGatewayCard({
   status,
+  tailscale = null,
+  proxies = [],
+  isRemoteSession = false,
   mobileTicket,
   mobileRemainingSec,
   busyKey,
@@ -44,6 +57,9 @@ export function RemoteGatewayCard({
   onCancelPair,
   onRevokeDevice,
   onRevokeAll,
+  onRefreshTailscale,
+  onInstallTailscale,
+  onLoginTailscale,
   onCopy,
 }: RemoteGatewayCardProps) {
   const cfg = status?.config ?? null;
@@ -161,6 +177,18 @@ export function RemoteGatewayCard({
         <div className="notice-box" role="status" data-remote-lan-warning="true">
           仅建议在可信家庭或办公局域网使用；跨网远程推荐安装 Tailscale 并切换回「Tailscale 优先」。
         </div>
+      )}
+
+      {!isRemoteSession && tailscale && (
+        <TailscaleSetupRow
+          tailscale={tailscale}
+          proxies={proxies}
+          busyKey={busyKey}
+          disabled={disabled}
+          onRefresh={onRefreshTailscale ?? NOOP_ASYNC}
+          onInstall={onInstallTailscale ?? NOOP_ASYNC}
+          onLogin={onLoginTailscale ?? NOOP_ASYNC}
+        />
       )}
 
       <div className="remote-form-grid">

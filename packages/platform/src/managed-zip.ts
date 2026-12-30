@@ -16,11 +16,11 @@ export async function unpackZip(file: string, dest: string, entry: string | ((pa
   verifyChain(file);
   const b = await readFile(file, { signal });
   const u16 = (i: number) => b.readUInt16LE(i), u32 = (i: number) => b.readUInt32LE(i);
-  // Info-ZIP model bundles can carry times and Unix IDs. Never apply them, accept a second
-  // name, or change the literal-entry policy for drivers and wheels.
+  // Ignore only standard NTFS timestamps for literal entries. Info-ZIP time and UID/GID
+  // records remain limited to model bundles. Never apply metadata or accept alternate names.
   function metadata(at: number, length: number) {
     if (!length) return;
-    valid(typeof entry === "function" && at + length <= b.length);
+    valid(at + length <= b.length);
     const seen = new Set<number>();
     for (const stop = at + length; at < stop;) {
       valid(at + 4 <= stop);
@@ -28,9 +28,10 @@ export async function unpackZip(file: string, dest: string, entry: string | ((pa
       at += 4;
       valid(at + n <= stop && !seen.has(tag));
       seen.add(tag);
-      if (tag === 0x5455) valid([5, 9, 13].includes(n) && !(b[at]! & ~7));
+      if (tag === 0x000a) valid(n === 32 && u32(at) === 0 && u16(at + 4) === 1 && u16(at + 6) === 24);
+      else if (tag === 0x5455) valid(typeof entry === "function" && [5, 9, 13].includes(n) && !(b[at]! & ~7));
       else {
-        valid(tag === 0x7875 && n >= 5 && n <= 19 && b[at] === 1);
+        valid(typeof entry === "function" && tag === 0x7875 && n >= 5 && n <= 19 && b[at] === 1);
         const uid = b[at + 1]!, gid = b[at + 2 + uid]!;
         valid(uid > 0 && uid <= 8 && gid > 0 && gid <= 8 && n === uid + gid + 3);
       }

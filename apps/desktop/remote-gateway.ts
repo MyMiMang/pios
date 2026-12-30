@@ -14,6 +14,7 @@ import type { ChatApprovals } from "./chat-approvals.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 import { addressHints, bindAddress, consoleRoot, createPeerVerifier, decodeInvite, encodeInvite, postPeer,
   signPeer, staticAsset, validatePeerEndpoint } from "./remote-network.ts";
+import { createTailscaleHelper, type TailscaleHelper } from "./tailscale-helper.ts";
 import { redactTraceText } from "./tool-trace.ts";
 
 type Device = RemoteDeviceView & { salt: string; hash: string };
@@ -21,7 +22,8 @@ type State = { config: RemoteGatewayConfig; peers: PeerNodeView[]; devices: Devi
 type Lane = "mobile" | "peer";
 type Ticket = { code: string; expiresAt: number; failures: number };
 type Data = Record<string, unknown>;
-const desktopOnly = new Set(`permissions.full.set remote.configure remote.pair.create remote.pair.cancel remote.device.revoke
+const desktopOnly = new Set(`remote.tailscale.status remote.tailscale.install remote.tailscale.login
+permissions.full.set remote.configure remote.pair.create remote.pair.cancel remote.device.revoke
 remote.device.revoke_all peer.pair.create peer.pair.cancel peer.connect peer.update peer.remove channel.put channel.update
 channel.remove ext.channel.put ext.channel.remove ext.channels.put ext.channels.remove ext.channels.weixin.qr_start
 ext.channels.weixin.qr_poll mcp.put mcp.remove mcp.stdio.put mcp.stdio.remove mcp.stdio.test desktop.reset desktop.remove
@@ -74,9 +76,10 @@ function publicDevice(d: Device): RemoteDeviceView {
 export function createRemoteGateway(deps: {
   writer: Writer; store: CompanyStore; runtime: Runtime; orchestrator: () => CompanyOrchestrator;
   approvals: ChatApprovals; dispatchCommand: (command: unknown, signal: AbortSignal) => Promise<IpcResult<unknown>>;
-  consoleDist?: string;
+  consoleDist?: string; tailscale?: TailscaleHelper;
 }) {
   const { writer, store, runtime } = deps;
+  const tailscale = deps.tailscale ?? createTailscaleHelper({ writer, runtime });
   const file = join(writer.root, "remote-gateway.json"), box = createSecretBox(writer, "remote-peers");
   const nodeId = sha("pios-node:" + store.instanceId).slice(0, 16), root = consoleRoot(deps.consoleDist);
   const defaults: RemoteGatewayConfig = { enabled: false, bindMode: "tailscale", port: 18421,
@@ -238,15 +241,16 @@ export function createRemoteGateway(deps: {
   async function pingPeer(id: string, abort?: AbortSignal) {
     const peer = peerById(id), start = Date.now();
     check(peer.enabled, "该互联电脑已停用");
+    let connectionError: string | undefined;
     let ok = false, auth = false, remotePlatform = peer.platform;
     try {
       const { status, data } = await send(peer, "/api/peer/ping", {}, deadline(10000, abort));
       auth = status === 401 || status === 403;
       ok = status === 200 && data.ok === true && data.nodeId === peer.remoteNodeId;
       if (ok) remotePlatform = label(data.platform);
-    } catch { ok = false; }
+    } catch (error) { if (error instanceof CompanyError) connectionError = error.presentation?.userDetail; }
     const rttMs = ok ? Date.now() - start : null;
-    const detail = ok ? "互联电脑在线" : auth ? "认证失败或对方已禁止入站" : "连接失败，请检查地址、网络或出站配对";
+    const detail = ok ? "互联电脑在线" : auth ? "认证失败或对方已禁止入站" : connectionError ?? "连接失败，请检查地址、网络或出站配对";
     return { ok, rttMs, detail, peer: replacePeer(id, { status: ok ? "online" : auth ? "auth_failed" : "offline",
       platform: remotePlatform, lastError: ok ? null : detail, lastRttMs: rttMs, ...(ok ? { lastSeenAt: Date.now() } : {}) }) };
   }
@@ -265,7 +269,12 @@ export function createRemoteGateway(deps: {
       }
       outcome = status === 409 ? "loop_blocked" : status === 504 ? "timeout" :
         [401, 403, 429].includes(status) ? "denied" : "error";
-    } catch { if (signal.aborted) outcome = "timeout"; }
+    } catch (error) {
+      if (signal.aborted) outcome = "timeout";
+      else if (error instanceof CompanyError && error.presentation?.userDetail) {
+        record(peer, "outbound", prompt, null, outcome, start); throw error;
+      }
+    }
     const detail = outcome === "timeout" ? "跨机请求超时，请先核对对方处理状态" : outcome === "denied" ?
       "对方拒绝、限流或需要在对方电脑上审批" : outcome === "loop_blocked" ? "已拦截重复或循环跨机请求" : "跨机请求失败，请检查配对与连接";
     record(peer, "outbound", prompt, null, outcome, start);
@@ -414,8 +423,21 @@ export function createRemoteGateway(deps: {
       check(validPort(status().boundPort ?? 0));
     } catch { await disconnect(); lastError = "无法监听远程端口，请检查网络地址与端口占用。"; }
   }
+  async function refreshTailscale(action: "login" | "status") {
+    const view = await tailscale[action]();
+    if (view.state === "connected") await serialize("config", async () => {
+      if (stopped || !state.config.enabled || state.config.bindMode !== "tailscale") return;
+      const current = status().boundHost;
+      if (current === null || current === "127.0.0.1") {
+        await disconnect(); await start();
+      }
+    });
+    return view;
+  }
   return {
     start, status,
+    tailscaleStatus: () => refreshTailscale("status"), tailscaleLogin: () => refreshTailscale("login"),
+    tailscaleInstall: (proxyId?: string | null) => tailscale.install(proxyId),
     configure: (patch: Partial<RemoteGatewayConfig>) => serialize("config", async () => {
       const next = config(state.config, patch);
       await disconnect(); save({ config: next }); lastError = null; await start(); return status();
@@ -436,7 +458,7 @@ export function createRemoteGateway(deps: {
       await box.remove("inbound:" + id); await box.remove("outbound:" + id); return { ok: true as const };
     }),
     async close() {
-      stopped = true; shutdown.abort(); await changes; await disconnect();
+      stopped = true; shutdown.abort(); await tailscale.close(); await changes; await disconnect();
       await Promise.allSettled([...jobs, writes]);
     },
   };

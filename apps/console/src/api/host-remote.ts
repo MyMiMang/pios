@@ -1,6 +1,6 @@
 import type {
   PeerExchangeRecord, PeerNodeView, PeerPairingTicket, RemoteGatewayConfig,
-  RemoteGatewayStatus, RemotePairingTicket,
+  RemoteGatewayStatus, RemotePairingTicket, TailscaleStatusView,
 } from "@pios/contracts";
 import type { CallBusinessFn } from "./host-tools-admin.ts";
 
@@ -33,6 +33,9 @@ export interface RemotePeerTransport {
   cancelMobilePair(): Promise<RemoteGatewayStatus>;
   revokeRemoteDevice(deviceId: string): Promise<RemoteGatewayStatus>;
   revokeAllRemoteDevices(): Promise<RemoteGatewayStatus>;
+  getTailscaleStatus(): Promise<TailscaleStatusView>;
+  installTailscale(proxyId?: string | null): Promise<TailscaleStatusView>;
+  loginTailscale(): Promise<TailscaleStatusView>;
   listPeers(): Promise<Readonly<{ peers: readonly PeerNodeView[]; history: readonly PeerExchangeRecord[] }>>;
   createPeerPair(): Promise<PeerPairingTicket>;
   cancelPeerPair(): Promise<RemoteGatewayStatus>;
@@ -62,6 +65,21 @@ export function createHostRemote(callBusiness: CallBusinessFn): RemotePeerTransp
     },
     revokeAllRemoteDevices() {
       return callBusiness({ kind: "remote.device.revoke_all" }, "general");
+    },
+    getTailscaleStatus() {
+      return callBusiness({ kind: "remote.tailscale.status" }, "general");
+    },
+    installTailscale(proxyId) {
+      return callBusiness(
+        {
+          kind: "remote.tailscale.install",
+          ...(proxyId !== undefined ? { proxyId } : {}),
+        },
+        "general",
+      );
+    },
+    loginTailscale() {
+      return callBusiness({ kind: "remote.tailscale.login" }, "general");
     },
     listPeers() {
       return callBusiness({ kind: "peer.list" }, "general");
@@ -132,6 +150,21 @@ export function createDemoRemote(): RemotePeerTransport {
   let history: PeerExchangeRecord[] = [];
   let mobileExpires: number | null = null;
   let peerExpires: number | null = null;
+  let tailscale: TailscaleStatusView = {
+    platform: "darwin",
+    state: "not_installed",
+    installed: false,
+    running: false,
+    ipv4: null,
+    version: null,
+    authUrl: null,
+    downloadPageUrl: "https://tailscale.com/download/mac",
+    installPhase: null,
+    downloadedBytes: 0,
+    totalBytes: null,
+    detail: "未检测到 Tailscale，请先安装。",
+    lastError: null,
+  };
 
   const currentStatus = (): RemoteGatewayStatus => {
     const primaryUrl = cfg.enabled ? `http://100.64.0.12:${cfg.port}` : null;
@@ -166,6 +199,37 @@ export function createDemoRemote(): RemotePeerTransport {
     async cancelMobilePair() { mobileExpires = null; return currentStatus(); },
     async revokeRemoteDevice(id) { devices = devices.filter(d => d.id !== id); return currentStatus(); },
     async revokeAllRemoteDevices() { devices = []; return currentStatus(); },
+    async getTailscaleStatus() { return tailscale; },
+    async installTailscale() {
+      if (tailscale.state === "connected") return tailscale;
+      tailscale = {
+        ...tailscale,
+        state: "needs_login",
+        installed: true,
+        running: false,
+        installPhase: "launched",
+        downloadedBytes: 24 * 1024 * 1024,
+        totalBytes: 24 * 1024 * 1024,
+        lastError: null,
+        detail: "已打开 Tailscale 官方安装向导，请按系统提示完成安装与账号登录，完成后点击「重新检测」。（演示模式）",
+      };
+      return tailscale;
+    },
+    async loginTailscale() {
+      tailscale = {
+        ...tailscale,
+        state: "connected",
+        installed: true,
+        running: true,
+        ipv4: "100.64.0.12",
+        version: "1.82.0",
+        authUrl: null,
+        installPhase: null,
+        lastError: null,
+        detail: "Tailscale 已连接。",
+      };
+      return tailscale;
+    },
     async listPeers() { return { peers, history }; },
     async createPeerPair() {
       peerExpires = Date.now() + 300_000;

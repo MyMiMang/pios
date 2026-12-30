@@ -32,6 +32,7 @@ export type DesktopBootCredentials = Awaited<ReturnType<typeof readDesktopBoot>>
 export type DesktopViewerFixture = Parameters<typeof createDesktopViewer>[1];
 export type DesktopLifecycleFixture = Readonly<{
   cli?: DesktopCli | null;
+  probeBinary?: () => string | undefined;
   boot?: (cli: DesktopCli, id: string, signal: AbortSignal) => Promise<DesktopBootCredentials>;
   viewer?: DesktopViewerFixture;
   guest?: DesktopGuestFixture;
@@ -50,7 +51,7 @@ export type DesktopGuestBridge = Readonly<{
 export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | DesktopLifecycleFixture | null) {
   const options = typeof fixture === "object" && fixture !== null ? fixture : undefined;
   if (options && (options.boot !== undefined || options.viewer !== undefined || options.guest !== undefined ||
-    options.drainTimeoutMs !== undefined)) {
+    options.probeBinary !== undefined || options.drainTimeoutMs !== undefined)) {
     requireDesktop(process.env[product.envPrefix + "OFFLINE"] === "1", "denied");
   }
   const drainTimeoutMs = options?.drainTimeoutMs ?? 20_000;
@@ -58,8 +59,9 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
   const cliFixture = typeof fixture === "function" || fixture === null ? fixture : options?.cli;
   const owner = desktopOwner(writer);
   const exchange = createDesktopExchange(writer);
-  const binary = cliFixture === undefined ? desktopBinary() : undefined;
-  const present = !!binary || !!cliFixture;
+  const probe = options?.probeBinary ?? desktopBinary;
+  let binary = cliFixture === undefined ? probe() : undefined;
+  let present = !!binary || !!cliFixture;
   const state = present ? "unchecked" : "runtime_missing";
   let value: DesktopStatus = { state, detail: details[state], runtime: present ? "Docker" : null, version: release.version,
     hasData: false, takenOver: false, error: null, operation: null, progress: null };
@@ -79,6 +81,15 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
   function update(patch: Partial<DesktopStatus>) {
     value = Object.freeze({ ...value, ...patch });
     if (!closed) notify();
+  }
+  function refreshBinary() {
+    if (cliFixture !== undefined || closed) return;
+    const next = probe();
+    if (binary === next) return;
+    binary = next;
+    present = !!binary;
+    const state = present ? "unchecked" : "runtime_missing";
+    update({ runtime: present ? "Docker" : null, state, detail: details[state], error: null });
   }
   function notifyDrained() {
     if (inflightInputs !== 0) return;
@@ -138,6 +149,7 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
     isTakenOver() { return value.takenOver || !inputGateOpen; },
     isAvailable() { return channelsReady() && !value.takenOver && inputGateOpen; },
     canAutoStart() {
+      if (!active && !present) refreshBinary();
       return present && !closed && !value.takenOver && !active && !controlActive &&
         (value.state === "ready" || value.state === "unchecked");
     },
@@ -146,6 +158,7 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
       if (channelsReady() && !value.takenOver && inputGateOpen && guestClient && activeLaunch) {
         return { launch: activeLaunch, client: guestClient };
       }
+      if (!active && !present) refreshBinary();
       if (value.takenOver) throw new DesktopError("conflict");
       if (closed || !present || value.state === "runtime_missing" || value.state === "image_missing" ||
         value.state === "daemon_unavailable" || value.state === "running") {
@@ -195,6 +208,7 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
     return { cli, daemon };
   }
   async function perform(op: Operation, preparation?: Prepare, signal?: AbortSignal) {
+    refreshBinary();
     if (!present) { project("runtime_missing", false); return; }
     const { cli, daemon } = await connect(signal);
     let reg = await owner.recover(cli, daemon, responsible);

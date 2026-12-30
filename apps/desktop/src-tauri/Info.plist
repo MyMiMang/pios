@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>PiOS 需要局域网访问权限以支持同一局域网内的手机远程访问与双机互联。</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>PiOS 需要使用麦克风进行语音输入与语音转文字。</string>
   <key>NSSpeechRecognitionUsageDescription</key>

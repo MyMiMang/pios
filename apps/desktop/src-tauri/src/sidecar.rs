@@ -127,7 +127,7 @@ impl Sidecar {
             use std::os::windows::process::CommandExt;
             // CLR and PowerShell need profile metadata, not inherited search paths or credentials.
             for key in ["WINDIR", "SystemDrive", "OS", "HOMEDRIVE", "HOMEPATH", "ProgramData",
-                "ProgramFiles", "ProgramFiles(x86)", "CommonProgramFiles", "ALLUSERSPROFILE", "USERNAME",
+                "ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "CommonProgramFiles", "ALLUSERSPROFILE", "USERNAME",
                 "USERDOMAIN", "COMPUTERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"] {
                 if let Some(value) = env::var_os(key) { cmd.env(key, value); }
             }

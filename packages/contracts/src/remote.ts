@@ -28,7 +28,17 @@ export type PeerExchangeRecord = Readonly<{
   id: string; peerId: string; peerName: string; direction: "outbound" | "inbound"; promptSnippet: string;
   replySnippet: string | null; status: "ok" | "timeout" | "denied" | "loop_blocked" | "error"; latencyMs: number; createdAt: number;
 }>;
+export type TailscaleSetupState = "not_installed" | "installing" | "needs_login" | "connected" | "unsupported";
+export type TailscaleInstallPhase = "downloading" | "launching" | "launched" | "error";
+export type TailscaleStatusView = Readonly<{
+  platform: string; state: TailscaleSetupState; installed: boolean; running: boolean;
+  ipv4: string | null; version: string | null; authUrl: string | null; downloadPageUrl: string;
+  installPhase: TailscaleInstallPhase | null; downloadedBytes: number; totalBytes: number | null;
+  detail: string; lastError: string | null;
+}>;
 export type RemoteAndPeerCommand = Readonly<
+  | { kind: "remote.tailscale.status" } | { kind: "remote.tailscale.install"; proxyId?: string | null }
+  | { kind: "remote.tailscale.login" }
   | { kind: "remote.status" } | { kind: "remote.configure"; patch: Partial<RemoteGatewayConfig> }
   | { kind: "remote.pair.create" } | { kind: "remote.pair.cancel" }
   | { kind: "remote.device.revoke"; deviceId: string } | { kind: "remote.device.revoke_all" }
@@ -39,6 +49,8 @@ export type RemoteAndPeerCommand = Readonly<
   | { kind: "peer.ask"; peerId: string; prompt: string; timeoutSec?: number }
 >;
 export type RemoteAndPeerReplies = {
+  "remote.tailscale.status": TailscaleStatusView; "remote.tailscale.install": TailscaleStatusView;
+  "remote.tailscale.login": TailscaleStatusView;
   "remote.status": RemoteGatewayStatus; "remote.configure": RemoteGatewayStatus;
   "remote.pair.create": RemotePairingTicket; "remote.pair.cancel": RemoteGatewayStatus;
   "remote.device.revoke": RemoteGatewayStatus; "remote.device.revoke_all": RemoteGatewayStatus;

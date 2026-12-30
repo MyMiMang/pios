@@ -176,6 +176,7 @@ export function SettingsModelsPanel({
         <Suspense fallback={<div className="notice-box" role="status">正在加载远程与互联设置…</div>}>
           <RemoteAndPeersSection
             remoteTransport={remoteTransport}
+            proxies={runtimeView?.proxies ?? []}
             isRemoteSession={isRemoteSession}
             onShowToast={onShowToast}
           />

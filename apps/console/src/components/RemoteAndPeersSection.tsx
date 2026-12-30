@@ -1,4 +1,5 @@
 import { useCallback, useEffect } from "react";
+import type { ProxyProfile } from "@pios/contracts";
 import type { RemotePeerTransport } from "../api/host-remote.ts";
 import { useRemotePeerActions } from "../state/useRemotePeerActions.ts";
 import { PeerConnectPanel } from "./PeerConnectPanel.tsx";
@@ -6,16 +7,18 @@ import { RemoteGatewayCard } from "./RemoteGatewayCard.tsx";
 
 export interface RemoteAndPeersSectionProps {
   readonly remoteTransport: RemotePeerTransport | null;
+  readonly proxies?: readonly ProxyProfile[] | undefined;
   readonly isRemoteSession?: boolean | undefined;
   readonly onShowToast?: ((msg: string) => void) | undefined;
 }
 
 export function RemoteAndPeersSection({
   remoteTransport,
+  proxies = [],
   isRemoteSession = false,
   onShowToast,
 }: RemoteAndPeersSectionProps) {
-  const actions = useRemotePeerActions(remoteTransport, onShowToast);
+  const actions = useRemotePeerActions(remoteTransport, onShowToast, isRemoteSession);
   const { refreshAll } = actions;
 
   useEffect(() => {
@@ -55,6 +58,9 @@ export function RemoteAndPeersSection({
 
       <RemoteGatewayCard
         status={actions.status}
+        tailscale={actions.tailscale}
+        proxies={proxies}
+        isRemoteSession={isRemoteSession}
         mobileTicket={actions.mobileTicket}
         mobileRemainingSec={actions.mobileRemainingSec}
         busyKey={actions.busyKey}
@@ -64,6 +70,9 @@ export function RemoteAndPeersSection({
         onCancelPair={actions.cancelMobilePair}
         onRevokeDevice={actions.revokeDevice}
         onRevokeAll={actions.revokeAllDevices}
+        onRefreshTailscale={actions.refreshTailscale}
+        onInstallTailscale={actions.installTailscale}
+        onLoginTailscale={actions.loginTailscale}
         onCopy={handleCopy}
       />
 

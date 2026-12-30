@@ -149,7 +149,12 @@ export function SettingsToolsPanel({
 
       {subTab === "computer" && (
         <div className="settings-subpanel" role="tabpanel" data-tools-panel="computer">
-          <SettingsDesktopPanel actions={desktop} proxies={proxies} embedded />
+          <SettingsDesktopPanel
+            actions={desktop}
+            proxies={proxies}
+            embedded
+            platform={isNativeWindowsHost ? "windows" : isNativeMacosHost ? "macos" : undefined}
+          />
           <DesktopExchangeCard actions={desktop} />
         </div>
       )}

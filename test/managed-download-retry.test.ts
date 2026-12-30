@@ -176,18 +176,19 @@ test("指定固定代理后镜像也必须走 CONNECT，拒绝后不尝试任何
   assert.equal(tunnels, 1);
 });
 
-function buildDataDescriptorZip(name: string, content: Buffer, localCrc: number, localComp: number, localSize: number) {
+function buildDataDescriptorZip(name: string, content: Buffer, localCrc: number, localComp: number, localSize: number, metadata?: Buffer) {
   const nameBuf = Buffer.from(name, "utf8");
   const compressed = deflateRawSync(content);
   const sum = crc32(content) >>> 0;
   const comp = compressed.length;
   const size = content.length;
   // Info-ZIP Extended Timestamp (0x5455, 5B payload) + Info-ZIP New Unix (0x7875, 11B payload)
-  const extra = Buffer.alloc(9 + 15);
-  extra.writeUInt16LE(0x5455, 0); extra.writeUInt16LE(5, 2); extra[4] = 1; extra.writeUInt32LE(1_766_000_000, 5);
-  extra.writeUInt16LE(0x7875, 9); extra.writeUInt16LE(11, 11); extra[13] = 1;
-  extra[14] = 4; extra.writeUInt32LE(501, 15); extra[19] = 4; extra.writeUInt32LE(20, 20);
+  const info = Buffer.alloc(9 + 15);
+  info.writeUInt16LE(0x5455, 0); info.writeUInt16LE(5, 2); info[4] = 1; info.writeUInt32LE(1_766_000_000, 5);
+  info.writeUInt16LE(0x7875, 9); info.writeUInt16LE(11, 11); info[13] = 1;
+  info[14] = 4; info.writeUInt32LE(501, 15); info[19] = 4; info.writeUInt32LE(20, 20);
 
+  const extra = metadata ?? info;
   const lfh = Buffer.alloc(30);
   lfh.writeUInt32LE(0x04034b50, 0); lfh.writeUInt16LE(20, 4); lfh.writeUInt16LE(8, 6); lfh.writeUInt16LE(8, 8);
   lfh.writeUInt32LE(localCrc >>> 0, 14); lfh.writeUInt32LE(localComp >>> 0, 18); lfh.writeUInt32LE(localSize >>> 0, 22);
@@ -248,4 +249,30 @@ test("603 MiB 下载仅允许 Muse 固定 URL 和摘要；768 MiB 上限仍有�
     assert.equal(read, allowed);
     assert(!existsSync(dest));
   }
+});
+
+test("Windows uv.exe 仅接受严格的 PKWARE NTFS 时间戳；本地记录与中央目录分别校验", async t => {
+  const base = fixture(t).testBase, zip = join(base, "uv.zip"), payload = Buffer.from("MZ fixture");
+  const extra = Buffer.alloc(36);
+  extra.writeUInt16LE(0x000a); extra.writeUInt16LE(32, 2);
+  extra.writeUInt16LE(1, 8); extra.writeUInt16LE(24, 10);
+  extra.fill(0x55, 12);
+  const bytes = buildDataDescriptorZip("uv.exe", payload, 0, 0, payload.length, extra);
+  const match = (path: string) => path === "uv.exe";
+  for (const entry of ["uv.exe", match]) {
+    writeFileSync(zip, bytes, { mode: 0o600 });
+    const dest = join(base, "out-" + typeof entry);
+    await unpackZip(zip, dest, entry, signal());
+    assert.deepEqual(readFileSync(join(dest, "uv.exe")), payload);
+    for (const at of [bytes.indexOf(extra), bytes.lastIndexOf(extra)]) {
+      for (const [offset, value] of [[2, 31], [4, 1], [8, 2], [10, 23], [0, 0x1234], [0, 1], [0, 0x7075]] as const) {
+        const corrupt = Buffer.from(bytes);
+        corrupt.writeUInt16LE(value, at + offset);
+        writeFileSync(zip, corrupt);
+        await assert.rejects(unpackZip(zip, join(base, "reject"), entry, signal()), /unsafe_archive/);
+      }
+    }
+  }
+  writeFileSync(zip, buildDataDescriptorZip("uv.exe", payload, 0, 0, payload.length));
+  await assert.rejects(unpackZip(zip, join(base, "literal"), "uv.exe", signal()), /unsafe_archive/);
 });

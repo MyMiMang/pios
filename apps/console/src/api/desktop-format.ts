@@ -1,5 +1,11 @@
 import type { DesktopState, DesktopStatus, ErrorCode } from "@pios/contracts";
+import { detectConsolePlatform, type ConsolePlatform } from "./platform.ts";
 import { isSafeServiceAddress } from "./service-address.ts";
+
+const WINDOWS_RUNTIME_MISSING_HELP = "请先安装并打开 Docker Desktop，再点击「重新检查」（无需重启 PiOS）。";
+const GENERIC_RUNTIME_MISSING_DETAILS: ReadonlySet<string> = new Set([
+  "未找到标准位置的 Docker 客户端",
+]);
 
 const STATES: Record<DesktopState, readonly [string, string]> = {
   unchecked: ["自动检查中", "正在确认本机容器环境（不会下载或开机）；镜像就绪后派司需要时会自动开机。"],
@@ -14,12 +20,19 @@ const OPERATIONS = {
   reset: "正在重置", remove: "正在删除",
 };
 
-export function desktopText(status: DesktopStatus) {
-  const [label, help] = STATES[status.state];
+export function desktopText(
+  status: DesktopStatus,
+  platform: ConsolePlatform = detectConsolePlatform(),
+) {
+  const [label, defaultHelp] = STATES[status.state];
+  const help = status.state === "runtime_missing" && platform === "windows"
+    ? WINDOWS_RUNTIME_MISSING_HELP
+    : defaultHelp;
   const badge = status.operation ? OPERATIONS[status.operation] : label;
   // Only plain language status text, never a command line, link, port or diagnostic.
   const detail = status.detail.trim();
-  const safe = /^[\p{Script=Han} ，。、；！？（）]{3,120}$/u.test(detail) ? detail : "";
+  const isGenericMissing = status.state === "runtime_missing" && GENERIC_RUNTIME_MISSING_DETAILS.has(detail);
+  const safe = !isGenericMissing && /^[\p{Script=Han} ，。、；！？（）]{3,120}$/u.test(detail) ? detail : "";
   return { badge, help: safe || help };
 }
 

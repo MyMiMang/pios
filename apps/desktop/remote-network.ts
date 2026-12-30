@@ -33,13 +33,20 @@ function addresses() {
       if (kind && kind !== "loopback") hosts.set(iface.address, kind);
     }
   }
-  return [...hosts].sort(([, a], [, b]) => Number(b === "tailscale") - Number(a === "tailscale"));
+  return [...hosts].sort(([, a], [, b]) => Number(b === "lan") - Number(a === "lan"));
+}
+
+export function isTailscaleIpv4(ip: unknown): ip is string {
+  return typeof ip === "string" && localKind(ip) === "tailscale";
+}
+export function findTailscaleIpv4() {
+  return addresses().find(([, kind]) => kind === "tailscale")?.[0] ?? null;
 }
 
 export function bindAddress(mode: RemoteBindMode): { host: string; error: string | null } {
   if (mode === "lan") return { host: "0.0.0.0", error: null };
   if (mode === "tailscale") {
-    const host = addresses().find(([, kind]) => kind === "tailscale")?.[0];
+    const host = findTailscaleIpv4();
     if (!host) return { host: loopback, error: "未检测到 Tailscale IPv4 地址，已回退为仅本机访问。" };
     return { host, error: null };
   }
@@ -205,11 +212,13 @@ export function staticAsset(root: string, path: string): { body: Buffer; type: s
 }
 
 type PeerResponse = { status: number; data: Record<string, unknown> };
-function unavailable() { return new CompanyError("unavailable", "远端请求失败"); }
 
 export async function postPeer(endpoint: string, path: string, raw: Buffer, headers: Record<string, string>, signal: AbortSignal): Promise<PeerResponse> {
   const url = new URL(validatePeerEndpoint(endpoint));
   if (!/^\/(?!\/)[a-zA-Z0-9_./-]*$/u.test(path) || path.split("/").some(s => s === "." || s === "..")) throw badEndpoint();
+  const unavailable = () => new CompanyError("unavailable", "无法连接互联电脑", {
+    userDetail: `无法连接到对方电脑地址（${url.host}），请确认对方已开启远程接入、防火墙与 macOS「本地网络」权限已放行，且两台电脑网络互通。`,
+  });
   const secure = url.protocol === "https:";
   const request = secure ? httpsRequest : httpRequest;
   try {

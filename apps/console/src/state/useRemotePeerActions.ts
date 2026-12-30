@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type {
   PeerExchangeRecord, PeerNodeView, PeerPairingTicket, RemoteGatewayConfig,
-  RemoteGatewayStatus, RemotePairingTicket,
+  RemoteGatewayStatus, RemotePairingTicket, TailscaleStatusView,
 } from "@pios/contracts";
 import type {
   PeerConnectInput, PeerUpdateInput, RemotePeerTransport,
@@ -17,6 +17,7 @@ export interface PeerAskPreviewResult {
 
 export interface RemotePeerActions {
   readonly status: RemoteGatewayStatus | null;
+  readonly tailscale: TailscaleStatusView | null;
   readonly peers: readonly PeerNodeView[];
   readonly history: readonly PeerExchangeRecord[];
   readonly mobileTicket: RemotePairingTicket | null;
@@ -32,6 +33,9 @@ export interface RemotePeerActions {
   readonly cancelMobilePair: () => Promise<boolean>;
   readonly revokeDevice: (deviceId: string) => Promise<boolean>;
   readonly revokeAllDevices: () => Promise<boolean>;
+  readonly refreshTailscale: () => Promise<boolean>;
+  readonly installTailscale: (proxyId?: string | null) => Promise<boolean>;
+  readonly loginTailscale: () => Promise<boolean>;
   readonly createPeerPair: () => Promise<boolean>;
   readonly cancelPeerPair: () => Promise<boolean>;
   readonly connectPeer: (input: PeerConnectInput) => Promise<boolean>;
@@ -53,8 +57,10 @@ function formatErr(err: unknown, fallback: string): string {
 export function useRemotePeerActions(
   transport: RemotePeerTransport | null,
   onToast?: (msg: string) => void,
+  isRemoteSession = false,
 ): RemotePeerActions {
   const [status, setStatus] = useState<RemoteGatewayStatus | null>(null);
+  const [tailscale, setTailscale] = useState<TailscaleStatusView | null>(null);
   const [peers, setPeers] = useState<readonly PeerNodeView[]>([]);
   const [history, setHistory] = useState<readonly PeerExchangeRecord[]>([]);
   const [mobileTicket, setMobileTicket] = useState<RemotePairingTicket | null>(null);
@@ -79,15 +85,49 @@ export function useRemotePeerActions(
     return () => window.clearInterval(timer);
   }, [hasCountdown]);
 
+  const isInstallingTailscale = !isRemoteSession
+    && tailscale?.state === "installing"
+    && (tailscale.installPhase === "downloading" || tailscale.installPhase === "launching");
+
+  useEffect(() => {
+    if (!transport || !isInstallingTailscale) return;
+    let cancelled = false;
+    let inFlight = false;
+    const timer = window.setInterval(() => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      void transport.getTailscaleStatus()
+        .then(async next => {
+          if (cancelled) return;
+          setTailscale(next);
+          if (next.state === "connected") {
+            const st = await transport.getRemoteStatus().catch(() => null);
+            if (!cancelled && st) setStatus(st);
+          }
+        })
+        .catch(() => { /* Keep background progress polling quiet on transient errors. */ })
+        .finally(() => { inFlight = false; });
+    }, 900);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [transport, isInstallingTailscale]);
+
   const refreshAll = useCallback(async () => {
     if (!transport) return;
     setBusyKey(prev => prev ?? "refresh");
     setErrorMsg(null);
     try {
-      const [st, pl] = await Promise.all([transport.getRemoteStatus(), transport.listPeers()]);
+      const [st, pl, ts] = await Promise.all([
+        transport.getRemoteStatus(),
+        transport.listPeers(),
+        isRemoteSession ? Promise.resolve(null) : transport.getTailscaleStatus().catch(() => null),
+      ]);
       setStatus(st);
       setPeers(pl.peers);
       setHistory(pl.history);
+      setTailscale(ts);
       setNowMs(Date.now());
       if (!st.activeMobilePairing) setMobileTicket(null);
       if (!st.activePeerPairing) setPeerTicket(null);
@@ -96,7 +136,7 @@ export function useRemotePeerActions(
     } finally {
       setBusyKey(prev => (prev === "refresh" ? null : prev));
     }
-  }, [transport]);
+  }, [transport, isRemoteSession]);
 
   const runAction = useCallback(async (
     key: string,
@@ -173,6 +213,50 @@ export function useRemotePeerActions(
       onToast?.("已踢出全部已登录远程设备");
     },
     "批量移除设备失败。",
+  ), [transport, runAction, onToast]);
+
+  const refreshTailscale = useCallback(() => runAction(
+    "tailscale-refresh",
+    async () => {
+      const ts = await transport!.getTailscaleStatus();
+      setTailscale(ts);
+      if (ts.state === "connected") {
+        const st = await transport!.getRemoteStatus();
+        setStatus(st);
+        onToast?.(ts.ipv4 ? `Tailscale 已就绪（${ts.ipv4}）` : "Tailscale 已就绪");
+      } else {
+        onToast?.(ts.detail || "已更新 Tailscale 状态");
+      }
+    },
+    "检测 Tailscale 状态失败，请稍后重试。",
+  ), [transport, runAction, onToast]);
+
+  const installTailscale = useCallback((proxyId?: string | null) => runAction(
+    "tailscale-install",
+    async () => {
+      const ts = await transport!.installTailscale(proxyId);
+      setTailscale(ts);
+      if (ts.state === "connected") {
+        const st = await transport!.getRemoteStatus();
+        setStatus(st);
+      }
+      onToast?.("已开始下载 Tailscale 官方安装包，下载完成后将自动打开安装向导");
+    },
+    "启动 Tailscale 安装失败，请检查网络或打开官方下载页。",
+  ), [transport, runAction, onToast]);
+
+  const loginTailscale = useCallback(() => runAction(
+    "tailscale-login",
+    async () => {
+      const ts = await transport!.loginTailscale();
+      setTailscale(ts);
+      if (ts.state === "connected") {
+        const st = await transport!.getRemoteStatus();
+        setStatus(st);
+      }
+      onToast?.(ts.detail || "已打开 Tailscale 登录");
+    },
+    "打开 Tailscale 登录失败，请手动启动 Tailscale 客户端。",
   ), [transport, runAction, onToast]);
 
   const createPeerPair = useCallback(() => runAction(
@@ -257,6 +341,7 @@ export function useRemotePeerActions(
 
   return {
     status,
+    tailscale,
     peers,
     history,
     mobileTicket,
@@ -272,6 +357,9 @@ export function useRemotePeerActions(
     cancelMobilePair,
     revokeDevice,
     revokeAllDevices,
+    refreshTailscale,
+    installTailscale,
+    loginTailscale,
     createPeerPair,
     cancelPeerPair,
     connectPeer,
