@@ -51,6 +51,7 @@ impl Shortcut {
         if modifiers == 0 || matches!((modifiers, key),
             (CMD, Key::Space | Key::Alphanumeric(b'Q' | b'W' | b'H' | b'M')) |
             (CMD | CTRL, Key::Alphanumeric(b'C' | b'V' | b'X' | b'A' | b'Z')) |
+            (SHIFT, Key::Alphanumeric(_)) |
             (ALT, Key::Function(4))) { return Err(INVALID); }
         Ok(Self { modifiers, key })
     }
@@ -137,7 +138,7 @@ mod tests {
         for key in ["", "A", "Space", "Ctrl", "Ctrl++A", "Cmd+Super+A", "Option+Alt+B", "Ctrl+F13",
             "Cmd+Q", "Cmd+W", "Cmd+Tab", "Cmd+H", "Cmd+M", "Cmd+Space", "Alt+F4", "Alt+Tab",
             "Ctrl+Alt+Delete", "Ctrl+Shift+Escape", "Cmd+C", "Cmd+V", "Cmd+X", "Cmd+A", "Cmd+Z",
-            "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+A", "Ctrl+Z", "Super+Q"] {
+            "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+A", "Ctrl+Z", "Shift+A", "Shift+1", "Super+Q"] {
             assert_eq!(Shortcut::parse(key), Err("invalid-hotkey"), "{key}");
         }
     }
