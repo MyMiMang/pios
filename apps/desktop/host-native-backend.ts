@@ -194,6 +194,7 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
 
   function rememberCapture(result: HostNativeCaptureResult) {
     cachedCapture = result;
+    if (result.displays?.length) cachedDisplays = result.displays;
     captureByGeneration.set(result.captureGeneration, result);
     if (captureByGeneration.size > 32) {
       const oldest = captureByGeneration.keys().next().value;
@@ -335,7 +336,7 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
     }
   }
 
-  async function capture(
+  async function sampleCapture(
     opts: HostNativeCaptureOptions | undefined,
     signal: AbortSignal,
     expectedGeneration?: string,
@@ -344,12 +345,17 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
     try {
       const result = await client.capture(opts, signal);
       validateCaptureMetadata(result, expectedGeneration);
-      rememberCapture(result);
       return result;
     } catch (error) {
       signal.throwIfAborted();
       mapNativeError(error);
     }
+  }
+
+  async function capture(opts: HostNativeCaptureOptions | undefined, signal: AbortSignal, expectedGeneration?: string) {
+    const result = await sampleCapture(opts, signal, expectedGeneration);
+    rememberCapture(result);
+    return result;
   }
 
   async function executeAction(
@@ -462,12 +468,14 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
       const list = await readDisplays(signal);
       const layout = layoutKey(list);
       if (previous && previous.layout !== layout) throw new HostGuardrailError("focus_changed");
-      const sampled = await capture(undefined, signal, previous?.capture.focusGeneration);
+      const sampled = await sampleCapture(undefined, signal, previous?.capture.focusGeneration);
+      if (sampled.displays?.length && layoutKey(sampled.displays) !== layout) throw new HostGuardrailError("focus_changed");
       if (previous && (sampled.frontmostPid !== previous.capture.frontmostPid ||
         sampled.frontmostWindowId !== previous.capture.frontmostWindowId || sampled.frontmostApp !== previous.capture.frontmostApp ||
         sampled.frontmostTitle !== previous.capture.frontmostTitle)) throw new HostGuardrailError("focus_changed");
       inspected = { capture: sampled, sampledAt: Date.now(), layout };
-      cachedDisplays = list;
+      rememberCapture(sampled);
+      if (!sampled.displays?.length) cachedDisplays = list;
     },
     inspect(): Focus {
       ensureAvailable();

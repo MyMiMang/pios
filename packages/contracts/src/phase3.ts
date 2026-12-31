@@ -116,6 +116,7 @@ export type VoiceConfigView = Readonly<{
   wakeWordEnabled?: boolean;
   wakeWordPhrase?: WakeWordPhrase;
   hotkeyEnabled?: boolean;
+  hotkeyShortcut?: string | null;
   localKwsStatus?: LocalKwsStatusView;
   localLocale?: VoiceLocalLocale;
   endpoint: string;

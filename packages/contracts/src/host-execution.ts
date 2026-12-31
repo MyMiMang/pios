@@ -110,6 +110,7 @@ export type HostNativeCaptureOptions = Readonly<{
 }>;
 export type HostNativeCaptureResult = Readonly<{
   displayId: number;
+  displays?: readonly HostNativeDisplay[];
   scale: number;
   width: number;
   height: number;
