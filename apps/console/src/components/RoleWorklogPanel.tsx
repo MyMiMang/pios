@@ -47,12 +47,20 @@ function WorklogRunItem({ run }: { readonly run: RoleWorklogRunSummary }) {
   const shownText = run.outputText
     ? (expanded || !longOutput ? run.outputText : `${run.outputText.slice(0, OUTPUT_PREVIEW_LIMIT)}…`)
     : null;
+  const isContinuation = Boolean(run.continuationText && !run.failureText);
+  const statusTone = isContinuation
+    ? ""
+    : (run.state === "succeeded" ? "is-ok" : run.state === "failed" ? "is-danger" : "");
 
   return (
-    <div className="rw-record-row" data-worklog-run={run.runId}>
+    <div
+      className="rw-record-row"
+      data-worklog-run={run.runId}
+      data-worklog-run-continuation={isContinuation ? "true" : undefined}
+    >
       <div className="rw-record-head">
         <span className="rw-record-title tabular">第 {run.attempt} 轮执行</span>
-        <span className={`rw-inline-status ${run.state === "succeeded" ? "is-ok" : run.state === "failed" ? "is-danger" : ""}`}>
+        <span className={`rw-inline-status${statusTone ? ` ${statusTone}` : ""}`}>
           {run.stateLabel}
         </span>
         {clock && (
@@ -73,6 +81,11 @@ function WorklogRunItem({ run }: { readonly run: RoleWorklogRunSummary }) {
             </button>
           )}
         </div>
+      )}
+      {run.continuationText && (
+        <p className="rw-record-continuation" data-worklog-continuation="true">
+          {run.continuationText}
+        </p>
       )}
       {run.failureText && (
         <p className="rw-record-error">{run.failureText}</p>

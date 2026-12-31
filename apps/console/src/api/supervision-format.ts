@@ -193,17 +193,17 @@ export function formatHeartbeat(
 function fallbackIncidentSummary(kind: IncidentKind): string {
   switch (kind) {
     case "circuit_open":
-      return formatRunFailureText("circuit_open");
+      return formatRunFailureText("circuit_open", "task");
     case "stalled":
-      return formatRunFailureText("stalled");
+      return formatRunFailureText("stalled", "task");
     case "approval_timeout":
-      return formatRunFailureText("approval_timeout");
+      return formatRunFailureText("approval_timeout", "task");
     case "unknown_effects":
-      return formatRunFailureText("unknown_effects");
+      return formatRunFailureText("unknown_effects", "task");
     case "policy_violation":
-      return formatRunFailureText("policy_violation");
+      return formatRunFailureText("policy_violation", "task");
     case "restart_interrupted":
-      return formatRunFailureText("restart_interrupted");
+      return formatRunFailureText("restart_interrupted", "task");
     case "timeout":
       return "任务执行超时未完成，已记录异常并转交上级处理。";
     case "escalated":
@@ -271,7 +271,7 @@ export function formatIncident(
   taskTitles?: ReadonlyMap<TaskId, string>,
 ): FormattedIncident {
   const failureKey = incident.failureKey?.trim() || null;
-  const baseSummary = failureKey ? formatRunFailureText(failureKey) : fallbackIncidentSummary(incident.kind);
+  const baseSummary = failureKey ? formatRunFailureText(failureKey, "task") : fallbackIncidentSummary(incident.kind);
   return {
     id: incident.id,
     missionId: incident.missionId,

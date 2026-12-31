@@ -5,6 +5,10 @@ import type {
 } from "@pios/contracts";
 import { formatRunFailureText, isCancelledRun } from "./chat-format.ts";
 import {
+  resolveRunContinuationNotice,
+  type ContextContinuationEventLike,
+} from "./context-continuation-format.ts";
+import {
   buildRoleNameMap, formatHeartbeat, formatIncident, formatRunPhaseLabel,
   formatTaskStateLabel, getEffectiveTaskOwnerRoleId, isTaskReassigned,
   resolveEffectiveTaskOwner, type FormattedHeartbeat, type FormattedIncident,
@@ -53,6 +57,7 @@ export interface RoleWorklogRunSummary {
   readonly outputText: string | null;
   readonly outputCreatedAt: number | null;
   readonly failureText: string | null;
+  readonly continuationText?: string | null;
 }
 
 export interface RoleWorklogReviewEntry {
@@ -141,6 +146,7 @@ export interface BuildRoleWorklogInput {
   readonly completedMissionTrees?: Readonly<Record<string, MissionTree>> | undefined;
   readonly streams: readonly StreamDraft[];
   readonly toolTraces: readonly ToolTraceEntry[];
+  readonly recentEvents?: readonly ContextContinuationEventLike[] | undefined;
 }
 
 const TASK_RANK: Readonly<Record<Task["state"], number>> = {
@@ -349,6 +355,7 @@ function buildRunSummaries(
   roleId: RoleId,
   taskRuns: readonly Run[],
   outputsByRun: ReadonlyMap<RunId, readonly RunOutput[]>,
+  recentEvents?: readonly ContextContinuationEventLike[],
 ): readonly RoleWorklogRunSummary[] {
   const out: RoleWorklogRunSummary[] = [];
   for (const run of taskRuns) {
@@ -357,13 +364,24 @@ function buildRunSummaries(
     const texts = outs.map(o => o.text.trim()).filter(Boolean);
     const outputText = texts.length > 0 ? texts.join("\n\n") : null;
     const outputCreatedAt = outs.length > 0 ? Math.max(...outs.map(o => o.createdAt)) : null;
-    const failureText = (run.state === "failed" || run.state === "cancelled" || run.failureKey)
-      ? (isCancelledRun(run) ? "该轮执行已中途停下。" : formatRunFailureText(run.failureKey, "task"))
-      : null;
-    if (!outputText && !failureText && !TERMINAL_RUNS.has(run.state)) continue;
+    const continuation = resolveRunContinuationNotice(run, taskRuns, recentEvents);
+    const continuationText = continuation?.continuationText ?? null;
+    const failureText = continuation?.suppressFailureCard
+      ? null
+      : (run.state === "failed" || run.state === "cancelled" || run.failureKey)
+        ? (isCancelledRun(run) ? "该轮执行已中途停下。" : formatRunFailureText(run.failureKey, "task"))
+        : null;
+    if (!outputText && !failureText && !continuationText && !TERMINAL_RUNS.has(run.state)) continue;
     out.push({
-      runId: run.id, attempt: run.attempt, state: run.state, stateLabel: RUN_LABELS[run.state],
-      createdAt: run.createdAt, outputText, outputCreatedAt, failureText,
+      runId: run.id,
+      attempt: run.attempt,
+      state: run.state,
+      stateLabel: continuation ? "已交棒续接" : RUN_LABELS[run.state],
+      createdAt: run.createdAt,
+      outputText,
+      outputCreatedAt,
+      failureText,
+      continuationText,
     });
   }
   return out.sort((a, b) => ((b.outputCreatedAt ?? b.createdAt) - (a.outputCreatedAt ?? a.createdAt)) || (b.attempt - a.attempt));
@@ -378,7 +396,7 @@ function compareTasks(a: RoleWorklogTaskItem, b: RoleWorklogTaskItem): number {
 }
 
 export function buildRoleWorklog({
-  role, department, snapshot, missionTrees, completedMissionTrees, streams, toolTraces,
+  role, department, snapshot, missionTrees, completedMissionTrees, streams, toolTraces, recentEvents,
 }: BuildRoleWorklogInput): RoleWorklogModel {
   const roleNames: Record<string, string> = { ...buildRoleNameMap(snapshot), [role.id]: role.profile.title };
   if (department) {
@@ -464,7 +482,7 @@ export function buildRoleWorklog({
     const runningTrace = task.state === "cancelled" ? null : [...traces].reverse().find(t => t.status === "running") ?? null;
     const liveStreamText = task.state === "cancelled" ? null : streamByTask.get(task.id) ?? null;
     const liveStatus = buildLiveStatus(task, activeRun, heartbeat, liveStreamText, runningTrace, childTasks);
-    const runSummaries = buildRunSummaries(role.id, taskRuns, outputsByRun);
+    const runSummaries = buildRunSummaries(role.id, taskRuns, outputsByRun, recentEvents);
 
     const reviews: RoleWorklogReviewEntry[] = (tree?.reviews ?? [])
       .filter(rv => rv.taskId === task.id)

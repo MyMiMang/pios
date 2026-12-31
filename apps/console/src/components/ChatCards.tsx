@@ -4,7 +4,7 @@ import type {
   ApprovalId, ApprovalTrustSnapshot, DepartmentView, MissionId, ModelReceipt, RunId,
 } from "@pios/contracts";
 import { formatModelReceiptSummary, formatThinkingLabel } from "../api/catalog.ts";
-import { buildRunDiagnosticSummary } from "../api/chat-format.ts";
+import { buildRunDiagnosticSummary, type RunFailureScope } from "../api/chat-format.ts";
 import { copyPlainText } from "../api/context-menu.ts";
 import type { ApprovalDisplay, StreamDraft, ToolTraceEntry, UnresolvedEffectItem } from "../api/types.ts";
 import { ChannelDirectory } from "./ChannelDirectory.ts";
@@ -232,6 +232,7 @@ export function ChatErrorBubble({
   diagnosticSummary,
   gmModelLabel,
   time,
+  scope = "chat",
   onRetry,
 }: {
   readonly text: string;
@@ -243,6 +244,7 @@ export function ChatErrorBubble({
   } | undefined;
   readonly gmModelLabel?: string | undefined;
   readonly time?: string | undefined;
+  readonly scope?: RunFailureScope | undefined;
   readonly onRetry?: (() => void) | undefined;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -251,7 +253,7 @@ export function ChatErrorBubble({
     failureKey: failureKey ?? null,
     modelLabel: gmModelLabel ?? null,
     time: time ?? null,
-    scope: "chat",
+    scope,
   });
 
   useEffect(() => () => {
@@ -273,7 +275,7 @@ export function ChatErrorBubble({
   };
 
   return (
-    <div className="msg-error-card pios-enter-rise" data-error-code={summary.code}>
+    <div className="msg-error-card pios-enter-rise" data-error-code={summary.code} data-error-scope={scope}>
       <div className="msg-gm-prose is-error-prose">{text}</div>
       <div className="err-diag-bar">
         <details className="err-diag-fold">
