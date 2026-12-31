@@ -1,3 +1,4 @@
+import { mountSource } from "./runtime-resilience-transport-cases.ts";
 import assert from "node:assert/strict";
 import { linkSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -37,6 +38,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
     loadSession: true, mcpCapabilities: { http: true }, _meta: { antigravity: { systemPrompt: { append: true } } },
   } });
   if (method === 'session/new' || method === 'session/load') {
+    await (${mountSource})(p.mcpServers[0]);
     bridge = p.mcpServers?.[0];
     opened = { method, sessionId: p.sessionId || randomUUID(), eager: p._meta?.antigravity?.eagerMcpServers,
       system: p._meta?.antigravity?.systemPrompt?.append };

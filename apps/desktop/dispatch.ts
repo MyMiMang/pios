@@ -11,6 +11,7 @@ const transportFailures = new Map<string, string>([
   ["quota_exhausted", "上游额度耗尽"], ["account_ineligible", "账号资格受限"],
   ["transport_failed", "连接中断"], ["connection_reset", "连接被重置"], ["request_timeout", "请求超时"],
   ["socket_timeout", "连接超时"], ["incomplete_stream", "上游未完成返回"],
+  ["acp_bridge_unmounted", "工具通道未就绪"], ["acp_unknown_tool", "工具连接已失效"],
   ["acp_invalid_payload", "模型通道回包格式异常"],
   ["cli_closed", "CLI 连接中断"], ["acp_incomplete", "CLI 回合未结束"], ["empty_response", "上游未返回正文"],
 ]);

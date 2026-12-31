@@ -1,3 +1,4 @@
+import { detectUnknownToolSignal, possibleToolBanner } from "./bridge-lease.ts";
 import { cliSessionKey } from "./cli-session-pool.ts";
 import { PRODUCT_MANIFEST as product, type ChannelDefinition, type Usage } from "../../contracts/src/index.ts";
 import { isCliContextTooLong, runChild, type CliClient, type Launch } from "./cli-child.ts";
@@ -262,8 +263,8 @@ function usageCounts(u: Obj, prior?: Usage): Usage {
     ...(cachedInputTokens == null ? {} : { cachedInputTokens }), ...(cacheWriteTokens == null ? {} : { cacheWriteTokens }) };
 }
 
-const RECOVER_EARLY_RESUME = new Set(["cli_closed", "acp_incomplete", "cli_request_rejected", "cli_failed", "acp_invalid_payload"]);
-const INVALIDATE_SESSION = new Set(["context_too_long", "cli_timeout", "cli_closed", "cli_aborted", "cli_failed", "acp_incomplete", "wrong_acp_session", "option_not_applied", "acp_invalid_payload"]);
+const RECOVER_EARLY_RESUME = new Set(["cli_closed", "acp_incomplete", "cli_request_rejected", "cli_failed", "acp_invalid_payload", "acp_bridge_unmounted", "acp_unknown_tool"]);
+const INVALIDATE_SESSION = new Set(["context_too_long", "cli_timeout", "cli_closed", "cli_aborted", "cli_failed", "acp_incomplete", "wrong_acp_session", "option_not_applied", "acp_invalid_payload", "acp_bridge_unmounted", "acp_unknown_tool"]);
 
 export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, args: string[], native: boolean) {
   const noTools = ctx.oneShot && io.tools.length === 0;
@@ -274,7 +275,23 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
     progressed = true;
     return io.tool(...call);
   } };
-  const turn = (previous?: string) => withBridge(bridgeIO, async (access, activate) => {
+  const turn = (previous?: string) => withBridge(bridgeIO, async (access, activate, lease) => {
+    const allowedTools = new Set(io.tools.map(t => t.name));
+    const requireMount = async () => {
+      if (!native || !access) return;
+      await lease.waitForListed(1500, ctx.abortSignal);
+      ctx.abortSignal.throwIfAborted();
+      if (!lease.isListed()) {
+        lease.invalidate("unmounted");
+        throw new RuntimeError("acp_bridge_unmounted", "unavailable");
+      }
+    };
+    const inspect = (value: unknown) => {
+      if (native && access && detectUnknownToolSignal(value, allowedTools)) {
+        lease.invalidate("unknown_tool");
+        throw new RuntimeError("acp_unknown_tool", "unavailable");
+      }
+    };
     await runChild(ctx, io, launch, args, async client => {
       const init = acpResult(await client.request("initialize", { protocolVersion: 1, clientCapabilities: {} }));
       ensure(Number.isSafeInteger(init.protocolVersion), "acp_invalid_payload", "unavailable");
@@ -300,6 +317,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
             // Null is an acknowledgement, not evidence that the model/options match.
             const loaded = acpResult(await client.request("session/load", { ...params, sessionId: previous }), true);
             ensure(loaded.sessionId == null || loaded.sessionId === previous, "wrong_acp_session", "denied");
+            await requireMount();
             if (loaded.models != null || options(loaded.configOptions).some(isModelOption)) {
               await select(client, loaded, previous, ctx, io.account.channel);
               resumed = true;
@@ -307,7 +325,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
           } catch (error) {
             ctx.abortSignal.throwIfAborted();
             if (error instanceof RuntimeError && ["context_too_long", "quota_exhausted", "account_ineligible",
-              "login_required", "rate_limited", "wrong_acp_session", "option_not_applied", "acp_invalid_payload"].includes(error.reason)) throw error;
+              "login_required", "rate_limited", "wrong_acp_session", "option_not_applied", "acp_invalid_payload", "acp_bridge_unmounted", "acp_unknown_tool"].includes(error.reason)) throw error;
             io.assertLive();
           }
         }
@@ -318,6 +336,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       else {
         const created = acpResult(await client.request("session/new", params));
         sessionId = acpText(created.sessionId);
+        await requireMount();
         await select(client, created, sessionId, ctx, io.account.channel);
       }
       const initialPrompt: Obj[] = [{
@@ -329,7 +348,6 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       activate();
       if (!dispatched) { io.dispatched(false); dispatched = true; }
       prompting = true;
-      const allowedTools = new Set(io.tools.map(t => t.name));
       const cachedCalls = new Map<string, Obj>();
       let currentPrompt: Obj[] = initialPrompt;
       let final: Obj = {};
@@ -376,13 +394,18 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
             if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
               if (noTools) throw new RuntimeError("tool_denied", "denied");
               cacheToolCall(cachedCalls, u);
+              if (u.sessionUpdate === "tool_call_update" && u.status !== "completed") {
+                inspect(typeof u.toolCallId === "string" ? cachedCalls.get(u.toolCallId.trim()) ?? u : u);
+              }
             }
             if (u.sessionUpdate === "agent_message_chunk" && isObj(u.content) &&
               u.content.type === "text" && typeof u.content.text === "string") {
               if (flushedText) emitText(u.content.text);
               else {
                 pendingBanner += u.content.text;
-                if (!couldBeCliError(pendingBanner)) flush();
+                const diagnostic = possibleToolBanner(pendingBanner);
+                if (diagnostic) inspect(pendingBanner);
+                if (!diagnostic && !couldBeCliError(pendingBanner)) flush();
                 else if (pendingBanner.length >= MAX_CLI_DIAGNOSTIC) {
                   const error = classifyInlineCliError(pendingBanner);
                   if (error) throw error;
@@ -396,6 +419,8 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
             }
           }));
           ensure(final.sessionId == null || final.sessionId === sessionId, "wrong_acp_session", "denied");
+          inspect([final.error, final.stopReason, final.message]);
+          if (!flushedText && pendingBanner) inspect(pendingBanner);
           const reported = classifyCliError(final.error ?? final.stopReason, final) ??
             (typeof final.message === "string" ? classifyInlineCliError(final.message) : null);
           if (reported) throw reported;
@@ -431,7 +456,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       }
     }, access);
   });
-  const runTurn = async (previous?: string) => {
+  const runTurn = async (previous?: string, cold = false): Promise<void> => {
     try { await turn(previous); }
     catch (error) {
       const reason = error instanceof RuntimeError ? error.reason : null;
@@ -441,15 +466,14 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
         try { io.cliSession?.delete(cacheKey); }
         catch (cacheError) { if (!ctx.abortSignal.aborted) throw cacheError; }
       }
+      const retry = reason === "acp_unknown_tool" || (previous && reason === "acp_bridge_unmounted") || (recover && cacheKey);
+      if (retry && !cold && !progressed && !io.terminal() && !ctx.abortSignal.aborted) {
+        io.assertLive();
+        return runTurn(undefined, true);
+      }
+      if (reason === "acp_unknown_tool") throw new RuntimeError("acp_bridge_unmounted", "unavailable");
       throw error;
     }
   };
-  try { await runTurn(prior); }
-  catch (error) {
-    if (!resumed || !prompting || !cacheKey || !(error instanceof RuntimeError) || !RECOVER_EARLY_RESUME.has(error.reason)) throw error;
-    // The old bridge has drained. Never replay a delivered delta or a dispatched host call.
-    if (progressed || io.terminal() || ctx.abortSignal.aborted) throw error;
-    io.assertLive();
-    await runTurn();
-  }
+  await runTurn(prior);
 }

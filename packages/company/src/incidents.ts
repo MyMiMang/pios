@@ -38,7 +38,7 @@ const ownerFailures = new Set(["quota_exhausted", "all_accounts_exhausted", "cha
 const softFailures = new Set(["missing_delivery", "tool_spin", "tool_error_loop", "read_only_spin", "stalled", "run_failed",
   "circuit_open", "timeout", "conflict", "upstream_unavailable", "rate_limited", "transport_failed", "connection_reset",
   "request_timeout", "socket_timeout", "incomplete_stream", "cli_closed", "acp_incomplete", "empty_response",
-  "acp_invalid_payload",
+  "acp_invalid_payload", "acp_bridge_unmounted", "acp_unknown_tool",
   "context_too_long", "context_budget_exceeded", "run_budget_exceeded", "turn_limit", "duplicate_or_excess_call", "response_too_large"]);
 const technicalKinds = ["run_failed", "timeout", "stalled", "circuit_open"] as const;
 const technicalKindSql = technicalKinds.map(kind => `'${kind}'`).join(",");

@@ -1,3 +1,4 @@
+import { mountSource } from "./runtime-resilience-transport-cases.ts";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,6 +30,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method === 'initialize') {
     result({ protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } });
   } else if (method === 'session/new') {
+    await (${mountSource})(params.mcpServers[0]);
     bridge = params.mcpServers[0];
     result({ sessionId: 'screens', models: { currentModelId: 'chat', availableModels: [{ modelId: 'chat' }] } });
   } else if (method === 'session/prompt') {

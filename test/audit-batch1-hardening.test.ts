@@ -1,3 +1,4 @@
+import { mountSource } from "./runtime-resilience-transport-cases.ts";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { existsSync, linkSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
@@ -112,6 +113,7 @@ rl.on("line", async line => {
   if (row.method === "initialize") {
     send({ id: row.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } } });
   } else if (row.method === "session/new") {
+    await (${mountSource})(row.params.mcpServers[0]);
     bridge = row.params.mcpServers[0];
     send({ id: row.id, result: { sessionId: "s1", configOptions: [{ id: "model", category: "model", currentValue: "chat", options: [{ value: "chat" }] }] } });
   } else if (row.method === "session/prompt") {

@@ -15,7 +15,7 @@ import { createRunSession, issue } from "../packages/runtime/src/session.ts";
 const pick = { provider: "agy", model: "smoke", thinking: null, fast: false } as const;
 const tool = { name: "pi.read", description: "Read fixture", inputSchema: { type: "object" } };
 
-async function transportFixture(t: TestContext) {
+export async function transportFixture(t: TestContext) {
   const cwd = await mkdtemp(join(tmpdir(), "pios-runtime-resilience-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const controller = new AbortController();
@@ -221,3 +221,12 @@ export function registerRuntimeResilienceCases() {
   registerAcpCases();
   registerContextCases();
 }
+
+export const mountSource = `async function mountBridge(server) {
+  if (!server) return;
+  for (const [id, method] of ['initialize', 'notifications/initialized', 'tools/list'].entries()) {
+    const response = await fetch(server.url, { method: 'POST', headers: { Authorization: server.headers[0].value },
+      body: JSON.stringify({ jsonrpc: '2.0', method, id: id === 1 ? undefined : id, params: { protocolVersion: '2025-06-18' } }) });
+    if (id === 1 ? response.status !== 202 : !response.ok || !(await response.json()).result) throw Error('MCP ' + method);
+  }
+}`;
