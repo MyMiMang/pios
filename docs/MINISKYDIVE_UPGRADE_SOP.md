@@ -12,6 +12,7 @@
 | 上游仓库 | `https://github.com/MiG-NJU/MiniSkydive` |
 | 上游许可证 | `Apache-2.0` |
 | 当前钉死基准提交 | `9cd2a19eb423d320017a5c50df64576580139c64` |
+| 最近核查记录 | `2026-12-31 / 2027-01-01`：上游 `main` 推进至 `b7c2c19`（相对 `9cd2a19e` +217 提交 / 179 文件；相对官方 `v0.2.0` tag `a1ba7af5` +223 提交 / 221 文件）；最新 Release `v0.2.1-windows-preview` 仅含 Windows 预览资产，官方 macOS DMG 仍为 `v0.2.0`，故维持钉版 `9cd2a19e` 不动，仅按路线 C 在 PiOS 原生/后端/前端自研落地前台多屏、自定义快捷键、DSML/JSON 恢复与 ASR 清洗。 |
 | 钉版清单文件 | `packages/platform/src/miniskydive-releases.json` |
 | 外置护栏适配层 | `packages/platform/src/miniskydive-mcp.ts`、`packages/tools/src/miniskydive-adapter.ts` |
 | 跨平台护栏边界 | `HostWitness` / `HostExecutionBackend`（macOS 原生 Rust 探针 + Windows `win32_witness.rs` 契约槽位） |

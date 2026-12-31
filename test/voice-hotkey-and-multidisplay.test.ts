@@ -7,11 +7,13 @@ import { test, type TestContext } from "node:test";
 import { CompanyError } from "@pios/company";
 import {
   PRODUCT_MANIFEST as product, defaultVoiceHotkeyShortcut, isValidVoiceHotkeyShortcut, normalizeVoiceHotkeyShortcut,
-  type HostNativeAxElement, type HostNativeDisplay, type PrivateBootstrap, type Run,
+  type HostNativeAxElement, type HostNativeDisplay, type ModelPick, type PrivateBootstrap, type Run,
 } from "@pios/contracts";
+import type { Runtime } from "@pios/runtime";
 import { createHostNativeClient, HOST_NATIVE_PATH, hostNativeProof } from "@pios/platform";
 import { executeGuardedHost, type GuardedHostContext } from "../apps/desktop/host-action-executor.ts";
 import { createNativeMacHostBackend } from "../apps/desktop/host-native-backend.ts";
+import { runVoiceMode } from "../apps/desktop/voice-mode-runner.ts";
 import { createVoiceService } from "../apps/desktop/voice.ts";
 import { environment } from "./runtime-support.ts";
 
@@ -223,4 +225,52 @@ test("HMAC capture rejects malformed display arrays and refresh does not cache a
   await assert.rejects(refresh(signal, true), { message: "focus_changed" });
   assert.equal(backend.lastCapture(), last);
   assert.deepEqual(backend.inspect().displays.map(d => d.y), [0, 0]);
+});
+
+test("fast voice mode end-to-end hits secondary display when display is omitted and rejects cross-display before approval", async t => {
+  const { backend, state } = await startBridge(t);
+  const pick: ModelPick = { provider: "fixture", model: "fixture", fast: false, thinking: "medium" };
+  type StreamArgs = Parameters<Runtime["streamModelText"]>;
+  const makeRuntime = (replies: string[]) => ({
+    streamModelText: Object.assign(async (...args: StreamArgs) => {
+      const next = replies.shift();
+      assert.notEqual(next, undefined);
+      args[6](next!);
+      return next!;
+    }, { available() {}, diagnose: () => ({ ok: true } as const) }),
+  }) as unknown as Runtime;
+  const approvals: (boolean | undefined)[] = [];
+  const run = { id: randomUUID(), attempt: 1 } as Run;
+  const host: Parameters<typeof runVoiceMode>[4]["host"] = (name, args, signal, generation, userIntent) =>
+    executeGuardedHost({ name, args }, {
+      run, source: "fast", nativeBackend: backend, signal, enabled: () => true, assertLive() {},
+      ...(generation === undefined ? {} : { expectedGeneration: generation }),
+      ...(userIntent === undefined ? {} : { userIntent }),
+      async authorize(options) { approvals.push(options?.forceConfirm); return false; },
+    });
+
+  // 1) Omitting display in fast JSON resolves to the foreground secondary display (displayId 7).
+  const okRes = await runVoiceMode("点击搜索框", makeRuntime([
+    JSON.stringify({ status: "act", actions: [{ kind: "click", x: 16, y: 24, coordSpace: "image" }] }),
+    JSON.stringify({ status: "done", reply: "已点到副屏搜索框。" }),
+  ]), pick, new AbortController().signal, {
+    report() {}, host, async pios() { return assert.fail("unexpected PiOS step"); },
+  });
+  assert.equal(okRes.effect, "confirmed");
+  assert.equal(state.actions.length, 1);
+  assert.partialDeepStrictEqual(state.actions[0], {
+    expectedGeneration: "frame-1",
+    action: { kind: "click", x: 16, y: 24, coordSpace: "image", displayId: 7 },
+    authorization: { mode: "direct_safe" },
+  });
+
+  // 2) Explicit cross-display image click is rejected before forced confirmation and native dispatch.
+  state.ax = [{ role: "AXButton", title: "Send", x: 8, y: 16, width: 36, height: 24 }];
+  await assert.rejects(runVoiceMode("点击发送按钮", makeRuntime([
+    JSON.stringify({ status: "act", actions: [{ kind: "click", x: 16, y: 24, coordSpace: "image", display: "primary" }] }),
+  ]), pick, new AbortController().signal, {
+    report() {}, host, async pios() { return assert.fail("unexpected PiOS step"); },
+  }), { reason: "need_user" });
+  assert.deepEqual(approvals, []);
+  assert.equal(state.actions.length, 1);
 });

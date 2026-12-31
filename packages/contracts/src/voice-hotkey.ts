@@ -1,4 +1,4 @@
-type VoiceHotkeyPlatform = "macos" | "windows" | NodeJS.Platform;
+export type VoiceHotkeyPlatform = "macos" | "windows" | "darwin" | "win32" | "linux" | (string & {});
 
 const CMD = 1, CTRL = 2, ALT = 4, SHIFT = 8;
 const modifiers: ReadonlyMap<string, number> = new Map([
