@@ -303,7 +303,9 @@ test("formatRunFailureText covers all 12 new supervision & network error codes w
   }
   assert.match(formatRunFailureText("connection_reset"), /重置断开/);
   assert.match(formatRunFailureText("tls_error"), /安全证书/);
-  assert.match(formatRunFailureText("context_budget_exceeded"), /翻篇/);
+  assert.doesNotMatch(formatRunFailureText("context_budget_exceeded"), /翻篇/);
+  assert.match(formatRunFailureText("context_budget_exceeded"), /容量上限/);
+  assert.match(formatRunFailureText("context_budget_exceeded", "chat"), /翻篇/);
   assert.match(formatRunFailureText("stalled"), /直属上级/);
   assert.match(formatRunFailureText("circuit_open"), /熔断/);
 });
