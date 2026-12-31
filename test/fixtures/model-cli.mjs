@@ -83,6 +83,7 @@ for await (const raw of line) {
       assert.equal(p.cwd, process.cwd());
       assert.equal(p.mcpServers.length, 1);
       [bridge] = p.mcpServers;
+      await mountBridge(bridge);
       assert.equal(bridge.type, "http");
       assert.equal(new URL(bridge.url).hostname, "127.0.0.1");
       assert.equal(bridge.headers[0].name, "Authorization");
@@ -235,6 +236,7 @@ for await (const raw of line) {
   if (method === "session/new") {
     assert.equal(p.cwd, process.cwd());
     bridge = p.mcpServers[0];
+    await mountBridge(bridge);
     if (bridge) assert(Array.isArray(bridge.headers) && bridge.headers[0].name === "Authorization");
     const extra = split ? { models: { currentModelId: currentModel === "family" ? "family-wire-l" : "other-low",
       availableModels: [{ modelId: "family-wire-l" }, { modelId: "family-wire-h" }, { modelId: "solo" }] } } : {};
@@ -263,5 +265,14 @@ for await (const raw of line) {
     update(sessionId, JSON.stringify(snapshot));
     if (scenario === "hold") continue;
     rpc(started, { stopReason: "end_turn", modelId: snapshot.model, usage: { inputTokens: 5, outputTokens: 3 } });
+  }
+}
+
+async function mountBridge(server) {
+  if (!server) return;
+  for (const [id, method] of ['initialize', 'notifications/initialized', 'tools/list'].entries()) {
+    const response = await fetch(server.url, { method: 'POST', headers: { Authorization: server.headers[0].value },
+      body: JSON.stringify({ jsonrpc: '2.0', method, id: id === 1 ? undefined : id, params: { protocolVersion: '2025-06-18' } }) });
+    if (id === 1 ? response.status !== 202 : !response.ok || !(await response.json()).result) throw Error('MCP ' + method);
   }
 }

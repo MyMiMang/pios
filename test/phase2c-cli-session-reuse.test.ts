@@ -1,3 +1,4 @@
+import { mountSource } from "./runtime-resilience-transport-cases.ts";
 import assert from "node:assert/strict";
 import { isAbsolute, relative } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -18,7 +19,7 @@ const update = (method, params) => send({ jsonrpc: '2.0', method, params });
 const fail = id => send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'session unavailable' } });
 const value = (key) => flags.includes(key) ? flags[flags.indexOf(key) + 1] : null;
 let currentModel = 'chat';
-createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', line => {
+createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', async line => {
   const row = JSON.parse(line);
   if (kind === 'claude-code') {
     if (row.type !== 'user') return;
@@ -75,6 +76,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', line =
     }
     case 'session/new':
     case 'session/load': {
+      await (${mountSource})(p.mcpServers[0]);
       calls.push({ method, prior: p.sessionId, cwd: p.cwd, hasBridge: p.mcpServers.length === 1 });
       if (p.sessionId && mode === 'reject') { fail(id); break; }
       result(id, { sessionId: p.sessionId || randomUUID(), models: {

@@ -1,3 +1,4 @@
+import { mountSource } from "./runtime-resilience-transport-cases.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -375,6 +376,7 @@ rl.on("line", async line => {
     return;
   }
   if (row.method === "session/new") {
+    await (${mountSource})(row.params.mcpServers[0]);
     bridge = row.params.mcpServers[0];
     assert.deepEqual(row.params._meta?.antigravity?.eagerMcpServers, ["pios"]);
     send({

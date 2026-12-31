@@ -1,3 +1,4 @@
+import { mountSource } from "./runtime-resilience-transport-cases.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { openCompanyWithWriter } from "@pios/company";
@@ -31,6 +32,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
   const delta = text => send({ method: 'session/update', params: { sessionId, update: {
     sessionUpdate: 'agent_message_chunk', content: { type: 'text', text },
   } } });
+  if (method === 'session/new' || method === 'session/load') await (${mountSource})(p.mcpServers[0]);
   switch (method) {
     case 'initialize': return result(mode === 'init-null' ? null : {
       protocolVersion: 1, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true } },

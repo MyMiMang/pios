@@ -1,3 +1,4 @@
+import { BridgeLease } from "./bridge-lease.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { isParallelReadOnlyCall, PRODUCT_MANIFEST as product, validPort } from "../../contracts/src/index.ts";
@@ -47,8 +48,12 @@ export function createToolLane() {
 
 /** A short-lived Streamable HTTP MCP endpoint. A fresh capability, port and whitelisted schema for each attempt. */
 export async function withBridge(io: AdapterIO & { readonly parallelReadCalls?: true },
-  execute: (access: McpAccess | null, activate: () => void) => Promise<void>) {
-  if (!io.tools.length) return execute(null, () => {});
+  execute: (access: McpAccess | null, activate: () => void, lease: BridgeLease) => Promise<void>) {
+  const lease = new BridgeLease(io.tools);
+  if (!io.tools.length) {
+    try { return await execute(null, () => {}, lease); }
+    finally { lease.drain(); }
+  }
   const authorization = "Bearer " + randomBytes(32).toString("hex");
   const expected = Buffer.from(authorization);
   const pending = new Set<Promise<void>>();
@@ -74,19 +79,27 @@ export async function withBridge(io: AdapterIO & { readonly parallelReadCalls?: 
     ensure(row.jsonrpc === "2.0");
     const id = row.id;
     if (id == null && typeof row.method === "string" && row.method.length <= 128 &&
-      /^notifications\/[a-z0-9_./-]+$/i.test(row.method)) return send(res, 202);
+      /^notifications\/[a-z0-9_./-]+$/i.test(row.method)) {
+      if (row.method === "notifications/initialized") lease.notifyInitialized();
+      return send(res, 202);
+    }
     ensure(typeof id === "string" || Number.isSafeInteger(id));
     const result = (data: Obj) => send(res, 200, { jsonrpc: "2.0", id, result: data });
     switch (row.method) {
       case "initialize": {
         const requested = object(row.params).protocolVersion;
+        lease.negotiate();
         const protocolVersion = requested === "2025-03-26" || requested === "2025-11-25" ? requested : "2025-06-18";
         return result({ protocolVersion, capabilities: { tools: {} }, serverInfo: { name: product.productId, version: product.buildId } });
       }
       case "ping": return result({});
-      case "tools/list": return result({ tools: io.tools });
+      case "tools/list": {
+        const tools = structuredClone(io.tools);
+        res.once("finish", () => lease.listed(tools));
+        return result({ tools });
+      }
       case "tools/call": {
-        ensure(open, "inactive_bridge");
+        ensure(open && !lease.isInvalidated(), "inactive_bridge");
         const p = object(row.params);
         const toolName = text(p.name);
         const toolArgs = p.arguments ?? {};
@@ -94,7 +107,7 @@ export async function withBridge(io: AdapterIO & { readonly parallelReadCalls?: 
         // Older hosts did not support overlapping calls; only a read-aware host can open the shared lane.
         const outcome = await enqueueTool(io.parallelReadCalls ? toolName : "", toolArgs, async (): Promise<
           { ok: true; reply: ToolReply } | { ok: false; text: string }> => {
-          ensure(open, "inactive_bridge");
+          ensure(open && !lease.isInvalidated(), "inactive_bridge");
           io.assertLive();
           if (typeof io.terminal === "function" && io.terminal()) {
             return { ok: true, reply: { value: { skipped: true, reason: "turn_completed" } } };
@@ -133,9 +146,12 @@ export async function withBridge(io: AdapterIO & { readonly parallelReadCalls?: 
       port = address.port;
       if (!validPort(port)) continue;
       io.assertLive();
-      await execute({ url: "http://" + product.host + ":" + port + "/mcp", authorization }, () => { if (!closing) open = true; });
+      await execute({ url: "http://" + product.host + ":" + port + "/mcp", authorization }, () => {
+        if (!closing && !lease.isInvalidated()) { lease.activate(); open = true; }
+      }, lease);
       return;
     } finally {
+      if (validPort(port)) lease.drain();
       closing = true;
       open = false;
       const closed = new Promise<void>(resolve => server.close(() => resolve()));

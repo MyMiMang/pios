@@ -1,3 +1,4 @@
+import { canonicalToolsHash } from "./bridge-lease.ts";
 import { createHash } from "node:crypto";
 import { isCli } from "./catalog.ts";
 import type { AdapterIO, CliSessionStore, ModelContext, RunContext } from "./protocol.ts";
@@ -6,13 +7,13 @@ import type { LoginArea } from "./settings.ts";
 const MAX_SESSIONS = 64;
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
-function identity(ctx: ModelContext, io: Pick<AdapterIO, "account" | "system">) {
+function identity(ctx: ModelContext, io: Pick<AdapterIO, "account" | "system" | "tools">) {
   if (ctx.oneShot || !ctx.threadKey || !ctx.companyId || !ctx.roleId || !ctx.toolWhitelist) return;
   const { channel, entry, generation } = io.account;
   const { model, thinking, fast } = ctx.modelRoute.sent;
   return {
     prefix: [ctx.companyId, ctx.roleId, ctx.threadKey, channel.id, entry.scope, generation, model, thinking ?? "", fast ? "1" : "0"],
-    suffix: [sha256(io.system), sha256(ctx.toolWhitelist.join(","))],
+    suffix: [sha256(io.system), sha256(ctx.toolWhitelist.join(",")), canonicalToolsHash(io.tools ?? [])],
   };
 }
 

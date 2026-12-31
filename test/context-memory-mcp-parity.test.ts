@@ -1,3 +1,4 @@
+import { mountSource } from "./runtime-resilience-transport-cases.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -261,6 +262,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       mcpCapabilities: { http: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } }); break;
     case "session/new":
     case "session/load":
+      await (${mountSource})(params.mcpServers[0]);
       bridge = params.mcpServers[0];
       opened = method;
       send(id, { sessionId: params.sessionId ?? randomUUID(),

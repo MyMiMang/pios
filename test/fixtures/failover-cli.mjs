@@ -46,6 +46,7 @@ for await (const raw of createInterface({ input: process.stdin })) {
       if (mode === "grpc") fail({ code: 8, data: { status: "RESOURCE_EXHAUSTED", retry_after: 34 } });
       else {
         bridge = params.mcpServers[0];
+        await mountBridge(bridge);
         ok({ sessionId, models: { currentModelId: "chat", availableModels: [{ modelId: "chat" }] } });
       }
     }
@@ -69,5 +70,14 @@ for await (const raw of createInterface({ input: process.stdin })) {
         ok({ stopReason: stopReason ?? "end_turn" });
       }
     }
+  }
+}
+
+async function mountBridge(server) {
+  if (!server) return;
+  for (const [id, method] of ['initialize', 'notifications/initialized', 'tools/list'].entries()) {
+    const response = await fetch(server.url, { method: 'POST', headers: { Authorization: server.headers[0].value },
+      body: JSON.stringify({ jsonrpc: '2.0', method, id: id === 1 ? undefined : id, params: { protocolVersion: '2025-06-18' } }) });
+    if (id === 1 ? response.status !== 202 : !response.ok || !(await response.json()).result) throw Error('MCP ' + method);
   }
 }
