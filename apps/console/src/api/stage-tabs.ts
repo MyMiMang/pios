@@ -38,7 +38,7 @@ export const STAGE_COMPACT_DESKTOP_BREAKPOINT = 1080;
 export const STAGE_WIDTH_STORAGE_KEY = "pios-stage-width";
 
 const WIDE_WORKBENCH_TAB_KINDS: ReadonlySet<WorkbenchTab["kind"]> = new Set([
-  "automation", "growth", "files",
+  "board", "automation", "growth", "files",
 ]);
 
 export function isWideWorkbenchTab(kind: WorkbenchTab["kind"]): boolean {

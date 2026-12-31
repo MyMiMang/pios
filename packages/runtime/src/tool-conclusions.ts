@@ -4,7 +4,11 @@ import { isToolFailureResult } from "./spin-guard.ts";
 
 type Fields = Record<string, unknown>;
 export interface ToolConclusionLedger {
+  startInFlight(callId: string, name: string, args: Fields): void;
+  finishInFlight(callId: string): void;
+  interruptedLines(maxItems?: number): readonly string[];
   record(name: string, args: Fields, reply: ToolReply): void;
+  settledLines(maxItems?: number): readonly string[];
   lines(maxItems?: number): readonly string[];
   formatForCompaction(maxChars?: number): string;
   formatForCheckpoint(maxChars?: number): string;
@@ -67,7 +71,35 @@ function failure(value: Fields) {
     value.rejected === true || value.approved === false || value.blocked === true || value.merged === false || value.mergeBlocked === true || /^(?:denied|rejected|failed|error|cancelled)$/i.test(first(value.status, value.state, value.code));
 }
 
+function sensitive(name: string, action: string) {
+  return name.startsWith("pi.vault.") || name.startsWith("pi.memory_") || name === "pi.mail.read" ||
+    name === "pi.host.screen" || (name === "pi.host.app" && action === "clipboard_read");
+}
+const sideEffect = /\b(?:git\s+(?:push\b|reset\s+--hard\b)|rm\s|npm\s+publish\b|docker\s+rm\b|deploy\b)/i;
+function risky(text: string) {
+  if (sideEffect.test(text)) return true;
+  const curl = text.search(/\bcurl\b/i);
+  return curl >= 0 && /-X\s*(?:POST|PUT|DELETE|PATCH)\b|--data|-d\b/i.test(text.slice(curl));
+}
+
 export function createToolConclusionLedger(): ToolConclusionLedger {
+  const inFlight: Bucket = new Map();
+  function startInFlight(callId: string, name: string, args: Fields) {
+    const hidden = sensitive(name, first(args.action, args.op));
+    const shell = ["pi.bash", "pi.terminal", "sandbox.exec"].includes(name);
+    // Inspect terminal stdin and sandbox source for risk without retaining either as a preview.
+    const cmd = shell ? first(args.command, args.cmd) : "";
+    const risk = risky(cmd) || (name === "pi.terminal" && risky(first(args.input))) ||
+      (name === "sandbox.exec" && risky(first(args.code)));
+    const target = hidden ? "" : first(cmd, args.terminalId, name === "sandbox.exec" ? args.language : targetOf(args), name === "pi.patch" ? paths(args, {}).join(", ") : "");
+    const caution = risk ? "「中断时未确认完成·含潜在副作用，续跑前请先核实切勿盲目重放」"
+      : "「中断时尚未返回，续跑前请先核对现场状态」";
+    put(inFlight, callId, `${caution} ${name} ${short(target, 120)}`, 32);
+  }
+  function interruptedLines(maxItems = 32) {
+    return Object.freeze([...inFlight.values()].reverse().slice(0, Math.max(0, maxItems)));
+  }
+  function finishInFlight(callId: string) { inFlight.delete(callId); }
   const activeTerminals: Bucket = new Map(), failures: Bucket = new Map(), modified: Bucket = new Map();
   const commands: Bucket = new Map(), artifactsAndOps: Bucket = new Map(), inspected: Bucket = new Map();
   const priority = [activeTerminals, failures, modified, commands, artifactsAndOps, inspected];
@@ -118,8 +150,7 @@ export function createToolConclusionLedger(): ToolConclusionLedger {
   function record(name: string, args: Fields, reply: ToolReply) {
     const value = fields(reply.value), terminal = name === "pi.terminal";
     const action = first(args.action, args.op, value.action);
-    const hidden = name.startsWith("pi.vault.") || name.startsWith("pi.memory_") || name === "pi.mail.read" ||
-      name === "pi.host.screen" || (name === "pi.host.app" && action === "clipboard_read");
+    const hidden = sensitive(name, action);
     const data = terminal ? { ...value, ...fields(value.terminal) } : value;
     const command = name === "pi.bash" || name === "sandbox.exec" || (terminal && (action === "start" || action === "stop"));
     const cmd = first(args.command, args.cmd, data.command, name === "sandbox.exec" ? args.language : "");
@@ -167,8 +198,11 @@ export function createToolConclusionLedger(): ToolConclusionLedger {
       put(artifactsAndOps, key(signature, result), `${name} 成功 ${short(target)} ${result === target ? "" : short(result, 80)}`);
     }
   }
+  function settledLines(maxItems = 16) {
+    return Object.freeze(priority.flatMap(bucket => [...bucket.values()].reverse()).slice(0, Math.max(0, maxItems)));
+  }
   function lines(maxItems = 16): readonly string[] {
-    const ordered = priority.flatMap(bucket => [...bucket.values()].reverse());
+    const ordered = [...interruptedLines(), ...settledLines(maxItems)];
     return Object.freeze(ordered.slice(0, Math.max(0, maxItems)));
   }
   function format(maxChars: number) {
@@ -180,6 +214,6 @@ export function createToolConclusionLedger(): ToolConclusionLedger {
     }
     return result;
   }
-  return Object.freeze({ record, lines, formatForCompaction: (maxChars = 2400) => format(maxChars),
+  return Object.freeze({ startInFlight, finishInFlight, interruptedLines, record, settledLines, lines, formatForCompaction: (maxChars = 2400) => format(maxChars),
     formatForCheckpoint: (maxChars = 1800) => format(maxChars) });
 }

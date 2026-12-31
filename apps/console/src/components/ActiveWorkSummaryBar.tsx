@@ -9,6 +9,8 @@ import {
   formatElapsedClock, isWorkItemTicking, selectVisibleWorkItems, workItemKey,
 } from "../api/work-tray-format.ts";
 import { ChevronRightIcon, ExternalLinkIcon } from "./Icons.tsx";
+import { MemberAvatarStrip } from "./MemberAvatarStrip.tsx";
+import type { RoleAvatarStatusBadge } from "./RoleAvatar.tsx";
 
 export interface ActiveWorkMemberChip {
   readonly key: string;
@@ -211,17 +213,12 @@ function tagClassForTone(tone: ActiveWorkItem["statusTone"]): string {
   return "tag";
 }
 
-function memberChipClass(tone: ActiveWorkMemberChip["tone"], isCurrent: boolean): string {
-  const toneClass = tone === "working"
-    ? "is-working"
-    : tone === "review"
-      ? "is-review"
-      : tone === "done"
-        ? "is-done"
-        : tone === "warn"
-          ? "is-warn"
-          : "is-muted";
-  return isCurrent ? `dept-mission-chip ${toneClass} is-current` : `dept-mission-chip ${toneClass}`;
+function chipToneToBadge(tone: ActiveWorkMemberChip["tone"]): RoleAvatarStatusBadge {
+  if (tone === "working") return "working";
+  if (tone === "review") return "review";
+  if (tone === "done") return "done";
+  if (tone === "warn") return "warn";
+  return "idle";
 }
 
 export function ActiveWorkSummaryBar({
@@ -389,23 +386,20 @@ export function ActiveWorkSummaryBar({
                 </div>
                 {item.members && item.members.length > 0 && (
                   <div className="active-work-chips">
-                    {item.members.map(chip => {
-                      const isCurrent = chip.roleId === currentRoleId;
-                      return (
-                        <button
-                          key={chip.key}
-                          type="button"
-                          className={memberChipClass(chip.tone, isCurrent)}
-                          data-dept-mission-role={chip.roleId}
-                          title={chip.taskTitle ? `${chip.roleTitle} · ${chip.taskTitle}` : chip.roleTitle}
-                          onClick={() => onSelectRole?.(chip.roleId)}
-                        >
-                          <span className="dept-mission-chip-dot" aria-hidden="true" />
-                          <span className="dept-mission-chip-name">{chip.roleTitle}</span>
-                          <span className="dept-mission-chip-state">{chip.statusLabel}</span>
-                        </button>
-                      );
-                    })}
+                    <MemberAvatarStrip
+                      size="xs"
+                      currentRoleId={currentRoleId}
+                      roleDataAttr="dept-mission-role"
+                      onSelectRole={onSelectRole}
+                      items={item.members.map(chip => ({
+                        key: chip.key,
+                        roleId: chip.roleId,
+                        roleTitle: chip.roleTitle,
+                        statusBadge: chipToneToBadge(chip.tone),
+                        statusLabel: chip.statusLabel,
+                        taskTitle: chip.taskTitle || undefined,
+                      }))}
+                    />
                   </div>
                 )}
               </div>

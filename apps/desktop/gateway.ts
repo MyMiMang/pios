@@ -2,7 +2,7 @@ import { collectMissionDeliveryFacts } from "./mission-delivery-facts.ts";
 import { toolDispatcher } from "./tool-dispatch.ts";
 import { CompanyError, type CompanyStore, type Disposition } from "../../packages/company/src/index.ts";
 import {
-  isParallelReadOnlyCall, type ApprovalCard, type ApprovalId, type ArtifactId, type ContextBudgetSnapshot, type IncidentEscalationTarget,
+  isParallelReadOnlyCall, type ApprovalCard, type ApprovalId, type ArtifactId, type ContextBudgetSnapshot, type ContextDiagnosticSummary, type IncidentEscalationTarget,
   type IncidentId, type MissionId, type ModelPick, type RoleCommand, type RoleId, type Run, type RunPhase, type TaskId,
 } from "../../packages/contracts/src/index.ts";
 import { assertTool, isExecutiveManagementTool, RuntimeError, validateArguments, type RunContext, type Runtime,
@@ -68,6 +68,7 @@ export class BlockerReportedError extends Error {
   }
 }
 export type ActiveAttempt = {
+  diagnostics?: () => ContextDiagnosticSummary | undefined;
   run: Run; controller: AbortController; pending: Set<string>; ended: Promise<void>;
 };
 export function checkAttempt(s: CompanyStore, r: Run) {

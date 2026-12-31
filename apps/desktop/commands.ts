@@ -23,6 +23,7 @@ import type { DockerHelper } from "./docker-helper.ts";
 import type { DesktopPrefsService } from "./desktop-prefs.ts";
 import type { ExtChannelsService } from "./ext-channels.ts";
 import type { ManagedHindsight } from "./hindsight.ts";
+import type { RoleAvatarsService } from "./role-avatars.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 import type { RepoQueueService } from "./repo-queue.ts";
@@ -46,6 +47,7 @@ export type PiCommandServices = Readonly<{
   workspace: PiWorkspaceConfig;
   missionWorkspaces: MissionWorkspacesService;
   dockerHelper: DockerHelper;
+  roleAvatars?: RoleAvatarsService;
   desktopPrefs: DesktopPrefsService;
   mcp: PiMcpHub;
   prompts: PiPromptsStore;
@@ -99,6 +101,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "prompts.list": "", "prompts.put": "name description? argumentHint? content", "prompts.remove": "name",
   "department.create": "name charter head", "department.update": "departmentId expectedRev name charter",
   "department.archive": "departmentId expectedRev",
+  "role.avatar.list": "", "role.avatar.set": "roleId avatarId",
   "role.hire": "departmentId expectedDepartmentRev profile", "role.update": "roleId expectedRev profile",
   "role.retire": "roleId expectedRev",
   "memory.hindsight.status": "", "memory.hindsight.configure": "patch", "memory.hindsight.install": "",
@@ -185,6 +188,7 @@ function decode(value: unknown): BusinessCommand {
       delete normalized[k];
       continue;
     }
+    if (raw.kind === "role.avatar.set" && k === "avatarId" && v === null) continue;
     if ((key === "proxyId?" || key === "mirror?") && v === null) continue;
     if ((raw.kind === "workspace.dir.set" || raw.kind === "department.workspace.set") && k === "path" && v === null) continue;
     const channelObject = k === "channel" && ["channel.put", "channel.update", "ext.channels.put"].includes(String(raw.kind));
@@ -378,6 +382,18 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "department.create": return store.ownerCreateDepartment(c.name, c.charter, validated(c.head));
       case "department.update": return store.ownerUpdateDepartment(c.departmentId, c.expectedRev, c.name, c.charter);
       case "department.archive": return store.ownerArchiveDepartment(c.departmentId, c.expectedRev);
+      case "role.avatar.list": return pi.roleAvatars?.list() ?? Object.freeze({});
+      case "role.avatar.set": {
+        if (store.getCompany().executiveRoleId !== c.roleId) {
+          try { store.getRole(c.roleId); }
+          catch (error) {
+            if (error instanceof CompanyError && error.code === "not_found") throw new CompanyError("not_found", "Unknown role");
+            throw error;
+          }
+        }
+        if (!pi.roleAvatars) throw new CompanyError("unavailable", "头像偏好服务不可用");
+        return pi.roleAvatars.set(c.roleId, c.avatarId);
+      }
       case "role.hire": return store.ownerHireRole(c.departmentId, c.expectedDepartmentRev, validated(c.profile));
       case "role.update": return store.ownerUpdateRole(c.roleId, c.expectedRev, validated(c.profile));
       case "role.retire": return store.ownerRetireRole(c.roleId, c.expectedRev);

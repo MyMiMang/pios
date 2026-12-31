@@ -18,12 +18,12 @@ import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { SidebarTopicList } from "./ChatTopicPicker.tsx";
 import { IconSwapSlot } from "./ActionIconButton.tsx";
 import {
-  BrainIcon, ClockIcon, FilesIcon, GrowthIcon, InboxIcon, MoonIcon, RefreshIcon, SearchIcon,
+  BrainIcon, ClockIcon, FilesIcon, GrowthIcon, InboxIcon, KanbanBoardIcon, MoonIcon, RefreshIcon, SearchIcon,
   SettingsIcon, SunIcon,
 } from "./Icons.tsx";
 import { OrcaSidebarDepartments } from "./OrcaSidebarDepartments.tsx";
 import { computeSidebarSearchHits, OrcaSidebarSearchResults } from "./OrcaSidebarSearchResults.tsx";
-import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+import { RoleAvatar } from "./RoleAvatar.tsx";
 
 interface OrcaSidebarProps {
   readonly open: boolean;
@@ -48,6 +48,7 @@ interface OrcaSidebarProps {
   readonly onSelectBrain: () => void;
   readonly onSelectRole: (roleId: RoleId) => void;
   readonly onOpenPending: () => void;
+  readonly onOpenBoard?: (() => void) | undefined;
   readonly onOpenAutomation: () => void;
   readonly onOpenGrowth: () => void;
   readonly onOpenFiles: () => void;
@@ -74,24 +75,16 @@ const COLLAPSED_DEPTS_KEY = "pios-collapsed-depts";
 
 function readCollapsedDepts(): Set<string> {
   try {
-    if (typeof localStorage === "undefined") return new Set();
-    const raw = localStorage.getItem(COLLAPSED_DEPTS_KEY);
-    if (!raw) return new Set();
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0));
-  } catch {
-    return new Set();
-  }
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(COLLAPSED_DEPTS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0))
+      : new Set();
+  } catch { return new Set(); }
 }
 
 function writeCollapsedDepts(ids: ReadonlySet<string>): void {
-  try {
-    if (typeof localStorage === "undefined") return;
-    localStorage.setItem(COLLAPSED_DEPTS_KEY, JSON.stringify([...ids]));
-  } catch {
-    // Ignore storage quota / privacy mode failures.
-  }
+  try { if (typeof localStorage !== "undefined") localStorage.setItem(COLLAPSED_DEPTS_KEY, JSON.stringify([...ids])); } catch { /* ignore */ }
 }
 
 export function OrcaSidebar({
@@ -117,6 +110,7 @@ export function OrcaSidebar({
   onSelectBrain,
   onSelectRole,
   onOpenPending,
+  onOpenBoard,
   onOpenAutomation,
   onOpenGrowth,
   onOpenFiles,
@@ -220,6 +214,9 @@ export function OrcaSidebar({
     [q, piSession.segments, data.chat, data.artifacts, data.importedFiles, data.fileDetails],
   );
 
+  const boardActiveCount = data.snapshot.missions.filter(
+    m => m.controlState === "active" || m.controlState === "pausing" || m.controlState === "paused",
+  ).length;
   const fileTotalCount = data.artifacts.length + data.importedFiles.length;
   const activeSeg = piSession.segments.find(s => s.active) ?? piSession.segments[0] ?? null;
   const canDeleteActiveTopic = Boolean(activeSeg && piSession.segments.length > 1);
@@ -262,6 +259,20 @@ export function OrcaSidebar({
               <span className="orca-side-row-title">待你确认</span>
             </span>
             {pendingCount > 0 && <span className="orca-side-badge tabular">{pendingCount}</span>}
+          </button>
+
+          <button
+            type="button"
+            className={`orca-side-row${activeTabId === "view:board" ? " is-active" : ""}`}
+            aria-pressed={activeTabId === "view:board"}
+            data-side-entry="board"
+            onClick={() => onOpenBoard?.()}
+          >
+            <span className="orca-side-row-left">
+              <KanbanBoardIcon />
+              <span className="orca-side-row-title">任务看板</span>
+            </span>
+            {boardActiveCount > 0 && <span className="orca-side-badge tabular">{boardActiveCount}</span>}
           </button>
 
           <button
@@ -336,7 +347,7 @@ export function OrcaSidebar({
               onClick={onSelectMain}
             >
               <span className="orca-side-row-left">
-                <PixelCatAvatar variant="pios" size="sm" />
+                <RoleAvatar roleId={data.snapshot.executive.id} roleKind="executive" size="sm" />
                 <span className="orca-side-row-title">派司</span>
               </span>
             </button>
@@ -482,29 +493,16 @@ export function OrcaSidebar({
           </div>
 
           <OrcaSidebarDepartments
-            filteredDepts={filteredDepts}
-            queryText={q}
-            collapsedDepts={collapsedDepts}
-            departmentWorkspaces={departmentWorkspaces}
-            scenes={data.scenes}
-            supervision={supervision}
-            channels={channels}
-            activeTabId={activeTabId}
-            onToggleDeptCollapsed={toggleDeptCollapsed}
-            onSelectRole={onSelectRole}
-            onContextMenuDept={onContextMenuDept}
-            onContextMenuRole={onContextMenuRole}
+            filteredDepts={filteredDepts} queryText={q} collapsedDepts={collapsedDepts}
+            departmentWorkspaces={departmentWorkspaces} scenes={data.scenes} supervision={supervision}
+            channels={channels} activeTabId={activeTabId} onToggleDeptCollapsed={toggleDeptCollapsed}
+            onSelectRole={onSelectRole} onContextMenuDept={onContextMenuDept} onContextMenuRole={onContextMenuRole}
           />
 
           <OrcaSidebarSearchResults
-            queryText={q}
-            hits={searchHits}
-            matchedDeptCount={filteredDepts.length}
-            activeSegmentTitle={activeSeg?.title ?? null}
-            onSelectMain={onSelectMain}
-            onOpenFiles={onOpenFiles}
-            onOpenArtifactSplit={onOpenArtifactSplit}
-            onOpenImportSplit={onOpenImportSplit}
+            queryText={q} hits={searchHits} matchedDeptCount={filteredDepts.length}
+            activeSegmentTitle={activeSeg?.title ?? null} onSelectMain={onSelectMain} onOpenFiles={onOpenFiles}
+            onOpenArtifactSplit={onOpenArtifactSplit} onOpenImportSplit={onOpenImportSplit}
           />
         </section>
       </div>

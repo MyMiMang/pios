@@ -7,7 +7,7 @@ import { copyPlainText } from "../api/context-menu.ts";
 import type { ApprovalDisplay, StreamDraft, ToolTraceEntry, UnresolvedEffectItem } from "../api/types.ts";
 import { ChannelDirectory } from "./ChannelDirectory.ts";
 import { MarkdownText } from "./MarkdownText.tsx";
-import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+import { RoleAvatar } from "./RoleAvatar.tsx";
 import { ToolTraceBlock } from "./ToolTraceBlock.tsx";
 
 export { ChatCompletionReceiptCard } from "./ChatCompletionReceiptCard.tsx";
@@ -294,7 +294,7 @@ export function ChatWelcomeEmpty({
 }) {
   return (
     <div className="welcome-empty">
-      <PixelCatAvatar variant="pios" size="lg" />
+      <RoleAvatar roleKind="executive" size="lg" />
       <h2>你好，我是派司</h2>
       <p>随时对话，或直接交付项目。</p>
       <div className="welcome-actions">
@@ -380,7 +380,7 @@ export function StreamingReplyCard({
       data-stream-run={draft.runId}
       data-chat-lane={draft.chatLane}
     >
-      <PixelCatAvatar variant="pios" size="md" thinking />
+      <RoleAvatar roleKind="executive" size="md" thinking />
       <div className="msg-gm-body">
         {draft.chatLane === "brain" && (
           <div className="chat-lane-row">

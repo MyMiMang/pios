@@ -5,6 +5,7 @@ import type {
   AggregatedSupervision, FormattedHeartbeat, MissionSupervisionSummary,
 } from "../api/supervision-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
+import { LiveActivityPill } from "./LiveActivityPill.tsx";
 import { ExecutionHealthTag } from "./SupervisionStrip.tsx";
 
 interface GlobalMissionsBoardProps {
@@ -17,6 +18,7 @@ interface GlobalMissionsBoardProps {
   readonly onCancelMission?: ((id: MissionId) => void) | undefined;
   readonly onRestoreMission?: ((id: MissionId) => void) | undefined;
   readonly onGoFiles?: ((missionId: MissionId, artifactId?: ArtifactId | null) => void) | undefined;
+  readonly onOpenBoard?: (() => void) | undefined;
 }
 
 interface MissionLiveInfo {
@@ -172,6 +174,7 @@ export function GlobalMissionsBoard({
   onCancelMission,
   onRestoreMission,
   onGoFiles,
+  onOpenBoard,
 }: GlobalMissionsBoardProps) {
   const activeMissions = data.snapshot.missions.filter(
     m => m.controlState === "active" || m.controlState === "pausing" || m.controlState === "paused",
@@ -198,9 +201,22 @@ export function GlobalMissionsBoard({
     >
       <div className="global-missions-head">
         <span className="orca-insp-label">项目</span>
-        {countParts.length > 0 && (
-          <span className="global-missions-counts tabular">{countParts.join(" · ")}</span>
-        )}
+        <span className="global-missions-head-right">
+          {countParts.length > 0 && (
+            <span className="global-missions-counts tabular">{countParts.join(" · ")}</span>
+          )}
+          {onOpenBoard && (
+            <button
+              type="button"
+              className="global-missions-board-btn"
+              data-global-open-board="true"
+              title="打开跨小组任务看板"
+              onClick={onOpenBoard}
+            >
+              看板 ↗
+            </button>
+          )}
+        </span>
       </div>
 
       {standaloneLive.length > 0 && (
@@ -257,9 +273,16 @@ export function GlobalMissionsBoard({
             const statusSummary = !isCancelled && progress
               ? `${status.label} · ${progress.done}/${progress.total}`
               : status.label;
-            const liveDetail = primaryLive?.heartbeat.detail
-              ? clipText(primaryLive.heartbeat.detail, 14)
-              : null;
+            const liveRawDetail = primaryLive?.heartbeat.detail?.trim() || null;
+            const livePreviewSource = liveRawDetail ?? note;
+            const liveDetail = livePreviewSource ? clipText(livePreviewSource, 14) : null;
+            const liveBody = !liveRawDetail
+              ? note
+              : (!note || liveRawDetail === note || liveRawDetail.includes(note)
+                ? liveRawDetail
+                : (note.includes(liveRawDetail) ? note : `${liveRawDetail} · ${note}`));
+            const liveFullText = liveBody
+              ?? (primaryLive ? `${primaryLive.roleName} · ${primaryLive.heartbeat.phaseLabel}` : "");
             const canOpenMain = Boolean(targetRole || (isDone && onGoFiles));
             const handleRowClick = () => {
               if (targetRole) {
@@ -302,7 +325,7 @@ export function GlobalMissionsBoard({
                     </span>
                   </div>
 
-                  {(dept || executionHealth || primaryLive || incidentCount > 0) && (
+                  {(dept || executionHealth || incidentCount > 0) && (
                     <div className="global-mission-sub">
                       {dept && <span className="global-mission-dept">{dept.name}</span>}
                       {executionHealth && (
@@ -311,31 +334,39 @@ export function GlobalMissionsBoard({
                           className="global-mission-health-tag"
                         />
                       )}
-                      {primaryLive && (
-                        <span
-                          className="global-mission-live"
-                          data-mission-live-heartbeat={primaryLive.heartbeat.phase}
-                          title={primaryLive.heartbeat.detail
-                            ? `${primaryLive.roleName} · ${primaryLive.heartbeat.phaseLabel}：${primaryLive.heartbeat.detail}`
-                            : `${primaryLive.roleName} · ${primaryLive.heartbeat.phaseLabel}`}
-                        >
-                          {(dept || executionHealth) && <span aria-hidden="true">·</span>}
-                          <span>
-                            {primaryLive.roleName} {primaryLive.heartbeat.phaseLabel}
-                            {liveDetail ? ` · ${liveDetail}` : ""}
-                          </span>
-                        </span>
-                      )}
                       {!executionHealth && incidentCount > 0 && (
                         <span className="global-mission-incident tabular">
-                          {(dept || primaryLive) && <span aria-hidden="true">·</span>}
+                          {dept && <span aria-hidden="true">·</span>}
                           <span>{incidentCount} 异常</span>
                         </span>
                       )}
                     </div>
                   )}
 
-                  {note && <div className="global-mission-note">{note}</div>}
+                  {primaryLive ? (
+                    <div className="global-mission-pill-wrap">
+                      <LiveActivityPill
+                        inButton
+                        tone={primaryLive.heartbeat.phase === "waiting_approval" || primaryLive.heartbeat.phase === "draining" ? "warn" : "working"}
+                        roleId={primaryLive.heartbeat.roleId}
+                        departmentId={dept?.id}
+                        roleName={primaryLive.roleName}
+                        phaseLabel={primaryLive.heartbeat.phaseLabel}
+                        phaseAttr={primaryLive.heartbeat.phase}
+                        text={`${primaryLive.roleName} ${primaryLive.heartbeat.phaseLabel}${liveDetail ? ` · ${liveDetail}` : ""}`}
+                        fullText={liveFullText}
+                      />
+                    </div>
+                  ) : note ? (
+                    <div className="global-mission-pill-wrap">
+                      <LiveActivityPill
+                        inButton
+                        tone={isDone ? "done" : (status.tone === "warn" ? "warn" : (status.tone === "accent" ? "working" : "paused"))}
+                        text={note}
+                        fullText={note}
+                      />
+                    </div>
+                  ) : null}
                 </button>
 
                 <div className="global-mission-actions">

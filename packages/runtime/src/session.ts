@@ -320,12 +320,14 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
       try {
         let reply: ToolReply;
         try {
+          ledger.startInFlight(id, tool, values);
           reply = await input.invoke(ctx, tool, values);
         } catch (error) {
           assertLive();
           const feedback = ctx.target.kind === "chat" ? runtimeToolFeedback(error) : undefined;
           if (!feedback) {
             ledger.record(tool, values, { value: { ok: false, reason: error instanceof RuntimeError ? error.reason : "工具调用未完成" } });
+            ledger.finishInFlight(id);
             if (!(error instanceof RuntimeError && (error.reason === "tool_spin" || error.reason === "tool_error_loop"))) {
               let warning: SpinWarning | null = null;
               try { warning = spinGuard.recordFailure(signature); } catch (spinErr) { tripSpin(spinErr); }
@@ -336,6 +338,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
           // Count the structured failure in spinGuard.after, just like a failure returned by the host.
           reply = { value: feedback };
         }
+        ledger.finishInFlight(id);
         checkLease();
         ledger.record(tool, values, reply);
         if (reply.terminal) {
@@ -506,6 +509,7 @@ export function createRunSession(ctx: RunContext) {
     resources.account.assertCurrent();
     return resources.account.proxy;
   }
-  return Object.freeze({ context: ctx, execute, abort, fixedEgress,
+  // Handoff is itself a live tool call; its draft must contain only prior settled operations.
+  return Object.freeze({ context: ctx, execute, abort, fixedEgress, settledToolConclusions: ledger.settledLines,
     budget: () => tracker.snapshot(), diagnostics: () => Object.freeze({ ...tracker.diagnostics(), toolConclusions: ledger.lines() }) });
 }

@@ -172,6 +172,7 @@ export interface ToolTraceSummary {
   readonly runningCount: number;
   readonly errorCount: number;
   readonly totalDurationMs: number;
+  readonly durationLabel: string;
   readonly isRunning: boolean;
   readonly headline: string;
   readonly metaLabel: string;
@@ -209,7 +210,7 @@ export function summarizeToolTraces(traces: readonly ToolTraceEntry[]): ToolTrac
 
   const durText = formatTraceDuration(totalDurationMs);
   const metaLabel = isRunning
-    ? `共 ${total} 步`
+    ? (durText ? `共 ${total} 步 · ${durText}` : `共 ${total} 步`)
     : (durText ? `总耗时 ${durText}` : `共 ${total} 步`);
 
   return {
@@ -217,6 +218,7 @@ export function summarizeToolTraces(traces: readonly ToolTraceEntry[]): ToolTrac
     runningCount,
     errorCount,
     totalDurationMs,
+    durationLabel: durText,
     isRunning,
     headline,
     metaLabel,

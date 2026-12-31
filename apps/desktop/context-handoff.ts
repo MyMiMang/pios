@@ -75,12 +75,34 @@ function lastDurableHandoff(tree: MissionTree, run: Run, id?: string) {
   return author ? handoffDraft(tree, author, author.checkpoint?.artifactId) : undefined;
 }
 
+function safeToolName(diagnostics?: ContextDiagnosticSummary) {
+  const tool = diagnostics?.lastToolName;
+  return tool && tool.length <= 64 && /^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+$/.test(tool) &&
+    redactTraceText(tool) === tool ? tool : null;
+}
+function safeConclusions(diagnostics?: ContextDiagnosticSummary) {
+  return diagnostics?.toolConclusions?.slice(0, 16).map(line => redactToolText(line).slice(0, 220))
+    .filter(Boolean).join("\n").slice(0, 1800).replace(/[\uD800-\uDBFF]$/, "").trim();
+}
+
+export function interruptedContextOptions(run: Run, reason: string, diagnostics?: ContextDiagnosticSummary) {
+  if (run.target.kind !== "task" || !["stalled", "timeout", "run_budget_exceeded", "tool_spin", "tool_error_loop"].includes(reason)) return {};
+  const toolConclusions = safeConclusions(diagnostics);
+  if (!toolConclusions) return {};
+  return { fallbackCheckpoint: { kind: "interrupted_context", toolConclusions, lastToolName: safeToolName(diagnostics) ?? "none" } };
+}
+
+export function failureContextOptions(store: CompanyStore, run: Run, error: unknown,
+  diagnostics?: ContextDiagnosticSummary, worktrees?: WorkerWorktreesService) {
+  if (!(error instanceof RuntimeError)) return {};
+  return error.reason === "context_too_long" ? contextFailureOptions(store, run, error, diagnostics, worktrees)
+    : interruptedContextOptions(run, error.reason, diagnostics);
+}
+
 export function buildContextDiagnosticsDetail(diagnostics: ContextDiagnosticSummary | undefined, worktreeWip: WorktreeWip | null,
   draftCount: number, handoffArtifactId?: string) {
   // Project explicitly from host-observed telemetry; never include model text, branch or paths, raw errors or tool inputs.
-  const tool = diagnostics?.lastToolName;
-  const lastToolName = tool && tool.length <= 64 && /^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+$/.test(tool) &&
-    redactTraceText(tool) === tool ? tool : null;
+  const lastToolName = safeToolName(diagnostics);
   const contextDiagnostics = { usedTokens: diagnostics?.usedTokens ?? null, budgetTokens: diagnostics?.budgetTokens ?? null,
     ratio: diagnostics?.ratio ?? null, watermark: diagnostics?.watermark ?? null, source: diagnostics?.source ?? "unknown", lastToolName,
     aheadCommits: worktreeWip?.aheadCommits ?? null, dirtyCount: worktreeWip?.dirtyFiles.length ?? null, draftCount,
@@ -89,8 +111,7 @@ export function buildContextDiagnosticsDetail(diagnostics: ContextDiagnosticSumm
     `最后调用：${lastToolName ?? "无"}；草稿 ${draftCount} 份${worktreeWip ? `，已有 ${worktreeWip.aheadCommits} 个提交、${worktreeWip.dirtyFiles.length} 处未提交改动` : ""}；` +
     `${handoffArtifactId ? "已有交接单" : "未找到交接单"}。`;
   // The existing checkpoint column accepts only flat, non-empty strings.
-  const conclusions = diagnostics?.toolConclusions?.slice(0, 16).map(line => redactToolText(line).slice(0, 220))
-    .filter(Boolean).join("\n").slice(0, 1800).replace(/[\uD800-\uDBFF]$/, "").trim();
+  const conclusions = safeConclusions(diagnostics);
   return { detail: { reason, contextDiagnostics }, fallbackCheckpoint: { kind: "context_overflow", ...budgetFields(diagnostics),
     summary: reason, nextStep: nextFromWip, lastToolName: lastToolName ?? "none", draftCount: String(draftCount),
     aheadCommits: String(contextDiagnostics.aheadCommits ?? "unknown"), dirtyCount: String(contextDiagnostics.dirtyCount ?? "unknown"),

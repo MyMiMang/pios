@@ -383,3 +383,13 @@ export function ExternalLinkIcon() {
     </svg>
   );
 }
+
+export function KanbanBoardIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="2.5" width="3.2" height="11" rx="1" />
+      <rect x="6.4" y="2.5" width="3.2" height="7.5" rx="1" />
+      <rect x="10.8" y="2.5" width="3.2" height="9.5" rx="1" />
+    </svg>
+  );
+}

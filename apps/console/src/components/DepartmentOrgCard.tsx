@@ -3,7 +3,7 @@ import { formatFullModelDisplay, type ChannelOption } from "../api/catalog.ts";
 import type { AggregatedSupervision } from "../api/supervision-format.ts";
 import { formatTakeoverReason } from "../api/tools-format.ts";
 import type { SpecialistScene } from "../api/types.ts";
-import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+import { RoleAvatar } from "./RoleAvatar.tsx";
 import { HeartbeatPill, ReassignedBadge } from "./SupervisionStrip.tsx";
 
 interface DepartmentOrgCardProps {
@@ -68,7 +68,7 @@ export function DepartmentOrgCard({
         onClick={() => onPickRole(dept.head.id)}
       >
         <div className="emp-row-identity">
-          <PixelCatAvatar variant="lead" size="sm" />
+          <RoleAvatar roleId={dept.head.id} roleKind="head" departmentId={dept.id} indexInDept={0} size="sm" />
           <div className="emp-row-left">
             <span className="emp-role">组长：{dept.head.profile.title}</span>
             <span className="emp-model">{headModel}</span>
@@ -86,7 +86,7 @@ export function DepartmentOrgCard({
             {archived ? "该小组归档时无在岗成员。" : "还没有小组成员，点上方「+ 添加成员」可以直接安排人手加入。"}
           </div>
         ) : (
-          dept.specialists.map(sp => {
+          dept.specialists.map((sp, spIdx) => {
             const sc = scenes[sp.id];
             const spSup = supervision.byRole[sp.id] ?? null;
             const spHasOwnerInc = Boolean(spSup?.activeIncidents.some(i => i.level === "owner"));
@@ -107,7 +107,7 @@ export function DepartmentOrgCard({
                 onClick={() => onPickRole(sp.id)}
               >
                 <div className="emp-row-identity">
-                  <PixelCatAvatar variant="member" size="sm" />
+                  <RoleAvatar roleId={sp.id} roleKind="specialist" departmentId={dept.id} indexInDept={spIdx + 1} size="sm" />
                   <div className="emp-row-left">
                     <span className="emp-role">{sp.profile.title}</span>
                     <span className="emp-model">

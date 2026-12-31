@@ -24,6 +24,7 @@ interface OrcaTopBarProps {
   readonly onCloseTab: (id: WorkbenchTab["id"]) => void;
   readonly onTabContextMenu?: ((pos: ContextMenuPoint, tab: WorkbenchTab) => void) | undefined;
   readonly onOpenBrain: () => void;
+  readonly onOpenBoard?: (() => void) | undefined;
   readonly onOpenCreateDept: () => void;
   readonly onOpenAutomation: () => void;
   readonly onOpenGrowth: () => void;
@@ -50,6 +51,7 @@ export function OrcaTopBar({
   onCloseTab,
   onTabContextMenu,
   onOpenBrain,
+  onOpenBoard,
   onOpenCreateDept,
   onOpenAutomation,
   onOpenGrowth,
@@ -185,6 +187,11 @@ export function OrcaTopBar({
               <button type="button" className="orca-menu-item" role="menuitem" onClick={() => { setAddMenuOpen(false); onOpenBrain(); }}>
                 <span>总控大脑 · 强模型直聊</span>
               </button>
+              {onOpenBoard && (
+                <button type="button" className="orca-menu-item" role="menuitem" data-topbar-open-board="true" onClick={() => { setAddMenuOpen(false); onOpenBoard(); }}>
+                  <span>任务看板</span>
+                </button>
+              )}
               <button type="button" className="orca-menu-item" role="menuitem" onClick={() => { setAddMenuOpen(false); onOpenCreateDept(); }}>
                 <span>+ 新建专长小组</span>
               </button>

@@ -6,7 +6,7 @@ import type { AggregatedSupervision } from "../api/supervision-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
 import type { WorkbenchTab } from "../api/workbench-tabs.ts";
 import { ChevronRightIcon } from "./Icons.tsx";
-import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+import { AvatarStack, RoleAvatar } from "./RoleAvatar.tsx";
 
 const IDLE_STATUS_LABELS = new Set(["待命中", "空闲", "已就绪"]);
 
@@ -106,11 +106,24 @@ export function OrcaSidebarDepartments({
                 </span>
                 <span className="orca-dept-toggle-right">
                   {collapsed && (
-                    deptHasWarn ? (
-                      <span className="dot warn" aria-label="组内有待处理异常" />
-                    ) : deptWorking ? (
-                      <span className="orca-ring-spin" aria-hidden="true" />
-                    ) : null
+                    <>
+                      <AvatarStack
+                        size="xs"
+                        maxVisible={3}
+                        items={members.map((m, idx) => ({
+                          roleId: m.id,
+                          title: m.profile.title,
+                          roleKind: m.kind,
+                          departmentId: dept.id,
+                          indexInDept: idx,
+                        }))}
+                      />
+                      {deptHasWarn ? (
+                        <span className="dot warn" aria-label="组内有待处理异常" />
+                      ) : deptWorking ? (
+                        <span className="orca-ring-spin" aria-hidden="true" />
+                      ) : null}
+                    </>
                   )}
                   <span className="tabular">{members.length} 位</span>
                 </span>
@@ -131,7 +144,7 @@ export function OrcaSidebarDepartments({
                 </button>
               )}
             </div>
-            {!collapsed && members.map(role => {
+            {!collapsed && members.map((role, idx) => {
               const tabId = `role:${role.id}` as const;
               const sc = scenes[role.id];
               const sup = supervision.byRole[role.id];
@@ -162,7 +175,13 @@ export function OrcaSidebarDepartments({
                     onClick={() => onSelectRole(role.id)}
                   >
                     <span className="orca-side-row-left">
-                      <PixelCatAvatar variant={role.kind === "head" ? "lead" : "member"} size="sm" />
+                      <RoleAvatar
+                        roleId={role.id}
+                        roleKind={role.kind}
+                        departmentId={dept.id}
+                        indexInDept={idx}
+                        size="sm"
+                      />
                       <span className="orca-side-row-text">
                         <span className="orca-side-row-title">
                           {role.profile.title}{role.kind === "head" ? " · 组长" : ""}

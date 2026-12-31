@@ -2,8 +2,8 @@
 
 | 校验字段 | 值 |
 | --- | --- |
-| `lastVerifiedCommit` | `main@d99aa20` + Muse Code 第五路受管 CLI + 常设组长异步决策 + 远程网关与双机互联 + Harness 二期终端与宿主工具结论；2026-12-29 无框平铺设置页重构与 `?` 帮助气泡 + 外部渠道双向远程聊天（官方微信 iLink ClawBot 扫码、飞书官方 WS 长连接、Telegram 双向与按需语音回复） |
-| `lastVerifiedDate` | `2026-12-30` |
+| `lastVerifiedCommit` | `main@7f0d13a` + 方案 B（独立角色头像体系、视觉降噪组件、跨小组宽屏任务看板与中断工具自愈上下文）+ Windows 语义记忆国内源重定向/UA 403/Defender 锁/冷启动加固；前序涵盖 Muse Code 第五路受管 CLI、常设组长异步决策、远程网关与双机互联、无框平铺设置页与外部渠道双向聊天 |
+| `lastVerifiedDate` | `2026-12-31` |
 | 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
 
 ## 1. 先读、派单与维护
@@ -45,6 +45,7 @@
 
 | 改什么 | 第一落点 | 接着核对 | 代表性回归 |
 | --- | --- | --- | --- |
+| 角色独立头像、视觉降噪、跨小组任务看板与中断工具自愈上下文 | `apps/desktop/role-avatars.ts`、`packages/runtime/src/tool-conclusions.ts`、`apps/console/src/api/{role-avatars,mission-board-format}.ts`、`apps/console/src/components/{RoleAvatar,RoleAvatarContext,RoleAvatarGlyphs,MemberAvatarStrip,LiveActivityPill,MissionKanbanView}.tsx`、`apps/console/src/styles/{role-avatars,mission-board}.css` | `packages/contracts/src/pi-features.ts`、`packages/runtime/src/session.ts`、`apps/desktop/{commands,host,gateway,context-handoff,supervisor,self-heal,orchestrator}.ts`、`apps/console/src/{App.tsx,components/{OrcaSidebar,OrcaTopBar,OrcaInspectorConfigTab,GlobalMissionsBoard,ActiveWorkSummaryBar,ChatMissionProgressCard,ChatMessageList,ChatCards,DepartmentManageDialogs,ToolTraceBlock}.tsx}`；头像偏好原子存 `<writerRoot>/run/role-avatars.json`（零迁移，桌面与远程端同步），看板为中栏宽标签 `view:board`（仅正式项目，不改右栏 5 固定标签），中断在途工具现场经 `interrupted_context` 注入自愈续跑且不绕过 `unknown_effects` 闸门 | `test/role-avatars-and-interrupted-resume.test.ts`、`test/console-avatars-and-mission-board.test.ts`、`test/self-heal-orchestrator-e2e.test.ts` |
 | 主对话与小组顶部单行“正在干的活”摘要 | `apps/console/src/components/ActiveWorkSummaryBar.tsx`、`apps/console/src/components/ChatView.tsx`、`apps/console/src/components/DepartmentMissionBanner.tsx`、`apps/console/src/styles/active-work-summary.css` | `apps/console/src/api/work-tray-format.ts`、`apps/console/src/components/OrcaTopBar.tsx`、`apps/console/src/App.tsx`；无活跃任务时零占位（`0px`），多条任务默认单行可展开、动作不在多处重复 | `test/console-top-summary-and-compact-receipt.test.ts`、`test/console-orca-workbench-and-settings.test.ts`、`test/console-role-worklog-and-live-progress.test.ts` |
 | 对话流的紧凑结项回执与去重复 | `apps/console/src/components/ChatMessageList.tsx`、`apps/console/src/components/ChatCards.tsx`、`apps/console/src/api/completion-receipt-format.ts` | `apps/console/src/api/agent-chat-merge.ts`、`apps/console/src/styles/phase2.css`；四要素紧凑回执默认折叠核验原文，移除消息流重复大号项目状态卡，保留审批/未核实卡，历史与操控归右侧现场 | `test/console-top-summary-and-compact-receipt.test.ts`、`test/console-mission-completion-receipt.test.ts`、`test/console-stale-cards-and-retry-errors.test.ts` |
 | 前台主动提醒、事件跟进、防打扰与记忆防误抓 | `apps/desktop/proactive-engine.ts`、`apps/desktop/proactive-nlp.ts`、`apps/desktop/proactive-tools.ts`、`packages/company/src/proactive.ts`、`apps/console/src/components/ProactiveRemindersSection.tsx` | `packages/contracts/src/proactive.ts`、`packages/company/src/schema-v14.ts`、`apps/desktop/auto-memory.ts`、`apps/desktop/host.ts`、`apps/console/src/state/useProactiveActions.ts`、`apps/console/src/components/ChatMessageList.tsx`、`apps/console/src/styles/proactive.css`；触发前零模型调用、不写入长期记忆 | `test/proactive-ledger-and-nlp.test.ts`、`test/proactive-engine.test.ts`、`test/console-proactive.test.ts` |
@@ -149,6 +150,7 @@
 
 | 入口 | 文件 | 职责 |
 | --- | --- | --- |
+| 角色独立头像、视觉降噪组件与宽屏任务看板 | `apps/console/src/api/{role-avatars,mission-board-format}.ts`、`apps/console/src/components/{RoleAvatarContext,RoleAvatarGlyphs,RoleAvatar,MemberAvatarStrip,LiveActivityPill,MissionKanbanView}.tsx`、`apps/console/src/styles/{role-avatars,mission-board}.css` | 13 套双主题几何矢量头像（同组零碰撞 + 持久化覆写）、顶部成员头像角标条、1 行悬停动态胶囊与懒加载四栏/列表跨小组任务看板（`view:board`）；回归见 `test/console-avatars-and-mission-board.test.ts`。 |
 | 应用组合与右栏开合 | `apps/console/src/App.tsx`、`apps/console/src/state/useOrcaWorkbenchLayout.ts` | 组装顶栏、主区、右栏，管理工作台布局。 |
 | 宿主对话投影和消息合流 | `apps/console/src/api/host-projection-chat.ts`、`apps/console/src/api/agent-chat-merge.ts` | 正式消息、运行回显和结项回执去重；不要把回执认作用户消息。 |
 | 主对话容器、单行摘要与输入 | `apps/console/src/components/ChatView.tsx`、`apps/console/src/components/ActiveWorkSummaryBar.tsx`、`apps/console/src/components/DepartmentMissionBanner.tsx`、`apps/console/src/components/ChatComposer.tsx` | 展示区/摘要条/输入区职责分开；无活跃项自动退场零占位，动作与历史归右栏现场。 |

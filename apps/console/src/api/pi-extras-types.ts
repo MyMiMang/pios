@@ -1,7 +1,7 @@
 import type {
   ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId, DepartmentWorkspaceEntry,
   PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PromptTemplateInput,
-  PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId, RunTextControlInput, SegmentId,
+  PromptTemplateRemoveResult, PromptTemplateView, RoleId, RunControlResult, RunId, RunTextControlInput, SegmentId,
   SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
   SkillFilesResult, SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
@@ -58,4 +58,7 @@ export interface PiExtrasTransport {
   testPiMcp(input: PiMcpTestInput): Promise<PiMcpTestResult>;
 
   diffArtifact(id: ArtifactId, compareToId?: ArtifactId): Promise<ArtifactDiff>;
+
+  listRoleAvatars?(): Promise<Readonly<Record<string, string>>>;
+  setRoleAvatar?(roleId: RoleId, avatarId: string | null): Promise<Readonly<{ roleId: RoleId; avatarId: string | null }>>;
 }

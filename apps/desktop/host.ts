@@ -28,6 +28,7 @@ import { createDockerHelper, type DockerHelper } from "./docker-helper.ts";
 import { createDesktopPrefs } from "./desktop-prefs.ts";
 import { createLearning } from "./learning.ts";
 import { createArchivedDepartmentPurgeObserver } from "./archived-department-purge.ts";
+import { createRoleAvatars } from "./role-avatars.ts";
 import { createMissionWorkspaces } from "./mission-workspaces.ts";
 import { createRepoQueue } from "./repo-queue.ts";
 import { mcpArgumentDenial } from "./mcp-bridge-tools.ts";
@@ -296,7 +297,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     desktop.onChange(orchestrator.desktopChanged);
     stopDecisions = mirrorHeadDecisions(writer, store, orchestrator.headDecisionChanged);
     const commandHandler = handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
-      remoteGateway, dockerHelper, skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
+      roleAvatars: createRoleAvatars(writer.root), remoteGateway, dockerHelper, skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
       mcp: piMcp, prompts: piPrompts, approvals, routines, proactiveEngine, voice, localAsr, localTts, localKws,
       ...(orchestrator.voiceMode ? { voiceMode: orchestrator.voiceMode } : {}), extChannels, vault: assistantVault, asyncWork,
       worktrees: workerWorktrees, repoQueue, stageCards, stageSandbox, dialogCache,

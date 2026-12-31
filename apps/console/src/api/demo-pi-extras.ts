@@ -2,11 +2,12 @@ import type {
   ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId, DepartmentWorkspaceEntry, DiffLine,
   MessageId, PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PiSkillCatalog,
   PiSkillDiagnostic, PiSkillView, PromptTemplateInput, PromptTemplateRemoveResult,
-  PromptTemplateView, RunControlResult, RunId, RunTextControlInput, SegmentId, SegmentSummary,
+  PromptTemplateView, RoleId, RunControlResult, RunId, RunTextControlInput, SegmentId, SegmentSummary,
   SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent, SkillFilesResult,
   SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
 import { ConsoleApiError } from "./ipc-errors.ts";
+import { ROLE_AVATAR_ID_RE } from "./role-avatars.ts";
 import type { PiExtrasTransport } from "./pi-extras-types.ts";
 import {
   deriveSkillDescription, parseSkillFrontmatterPreview, utf8ByteLength,
@@ -131,6 +132,7 @@ export function createDemoPiExtras(deps: {
   };
   let chatApprovals: ChatApprovalCard[] = [];
   let departmentWorkspaces = new Map<string, string>();
+  let roleAvatars = new Map<string, string>();
   let segments: SegmentSummary[] = [];
   let segmentChats = new Map<string, readonly ChatItem[]>();
 
@@ -570,14 +572,19 @@ export function createDemoPiExtras(deps: {
         hunks.push({ kind: "same", text: `${art.title}（第 ${art.version} 版，无更早版本差异）` });
       }
       return {
-        fromId: art.parentArtifactId,
-        fromVersion: Math.max(1, art.version - 1),
-        toId: art.id,
-        toVersion: art.version,
-        added,
-        removed,
-        hunks,
+        fromId: art.parentArtifactId, fromVersion: Math.max(1, art.version - 1),
+        toId: art.id, toVersion: art.version, added, removed, hunks,
       };
+    },
+    async listRoleAvatars(): Promise<Readonly<Record<string, string>>> {
+      return Object.fromEntries(roleAvatars);
+    },
+    async setRoleAvatar(roleId: RoleId, avatarId: string | null): Promise<Readonly<{ roleId: RoleId; avatarId: string | null }>> {
+      if (avatarId === null) { roleAvatars.delete(roleId); return { roleId, avatarId: null }; }
+      const clean = avatarId.trim();
+      if (!ROLE_AVATAR_ID_RE.test(clean)) throw new ConsoleApiError("bad_request");
+      roleAvatars.set(roleId, clean);
+      return { roleId, avatarId: clean };
     },
   };
 }

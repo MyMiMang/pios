@@ -97,6 +97,7 @@ interface OrcaInspectorProps {
   readonly onOpenArtifactSplit: (id: ArtifactId) => void;
   readonly onOpenImportSplit: (id: string) => void;
   readonly onOpenAllFiles?: (() => void) | undefined;
+  readonly onOpenBoard?: (() => void) | undefined;
   readonly onImportLocalFile?: ((file: File) => Promise<ImportedFileSummary | null>) | undefined;
   readonly importBusyKey?: string | null | undefined;
   readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
@@ -138,7 +139,7 @@ export function OrcaInspector({
   workbenchTab, selectedRoleId, focusBrowserRoleId = null, frontModel, brainModel,
   chatRoutesReady = true, chatRoutesBusy = false, workspaceDir, departmentWorkspaces = {},
   deptWorkspaceBusyId = null, escalationBusyId = null, browserBusyRunId, browserReleaseNotice,
-  onSelectRole, onOpenArtifactSplit, onOpenImportSplit, onOpenAllFiles, onImportLocalFile, importBusyKey, onRespondApproval,
+  onSelectRole, onOpenArtifactSplit, onOpenImportSplit, onOpenAllFiles, onOpenBoard, onImportLocalFile, importBusyKey, onRespondApproval,
   headDecisionBusyId = null, onRespondHeadDecision,
   onConfirmEffects, onPauseMission, onResumeMission, onCancelMission, onRestoreMission, onGoFiles,
   onOpenDesktopSettings, onSelectExecutiveModel, onSelectBrainModel, onSelectRoleModel,
@@ -362,6 +363,7 @@ export function OrcaInspector({
             onRespondApproval={onRespondApproval} onConfirmEffects={onConfirmEffects}
             onPauseMission={onPauseMission} onResumeMission={onResumeMission}
             onCancelMission={onCancelMission} onRestoreMission={onRestoreMission} onGoFiles={onGoFiles}
+            onOpenBoard={onOpenBoard}
             onOwnerRetryTask={onOwnerRetryTask} onOwnerResolveIncident={onOwnerResolveIncident}
           />
         )}
@@ -396,7 +398,7 @@ export function OrcaInspector({
         {activeTab === "config" && (
           <OrcaInspectorConfigTab
             key={activeTab}
-            workbenchTab={workbenchTab} activeRoleEntry={activeRoleEntry}
+            workbenchTab={workbenchTab} executiveId={data.snapshot.executive.id} activeRoleEntry={activeRoleEntry}
             activeDeptCount={data.snapshot.departments.filter(d => d.lifecycle !== "archived").length}
             channels={channels} frontModel={frontModel ?? data.snapshot.executive.profile.modelRoute}
             brainModel={brainModel} chatRoutesReady={chatRoutesReady} chatRoutesBusy={chatRoutesBusy}

@@ -4,6 +4,7 @@ export type WorkbenchTab =
   | { readonly id: "chat:main"; readonly kind: "main"; readonly title: string }
   | { readonly id: "chat:brain"; readonly kind: "brain"; readonly title: string }
   | { readonly id: `role:${RoleId}`; readonly kind: "role"; readonly roleId: RoleId; readonly title: string }
+  | { readonly id: "view:board"; readonly kind: "board"; readonly title: string }
   | { readonly id: "view:automation"; readonly kind: "automation"; readonly title: string }
   | { readonly id: "view:growth"; readonly kind: "growth"; readonly title: string }
   | { readonly id: "view:files"; readonly kind: "files"; readonly title: string };

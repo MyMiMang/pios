@@ -7,6 +7,7 @@ import { ControlledStepList } from "./ControlledStepList.tsx";
 
 export interface ToolTraceBlockProps {
   readonly traces: readonly ToolTraceEntry[];
+  readonly modelLabel?: string | undefined;
   /**
    * 仅限离线单元测试检验展开态渲染时显式传入；
    * 生产入口严禁传 `true`，所有工具轨迹默认必须严格折叠为一行汇总。
@@ -18,6 +19,7 @@ export interface ToolTraceBlockProps {
 
 export function ToolTraceBlock({
   traces,
+  modelLabel,
   defaultExpanded = false,
   defaultShowAll = false,
 }: ToolTraceBlockProps) {
@@ -45,6 +47,19 @@ export function ToolTraceBlock({
     <span className="tt-status-icon ok" aria-hidden="true">✓</span>
   );
 
+  const cleanModel = modelLabel?.trim() || "";
+  const compactMeta = (
+    <span className="tt-meta-segs">
+      {summary.errorCount > 0 && (
+        <span className="tt-meta-err">{summary.errorCount} 异常</span>
+      )}
+      {summary.errorCount > 0 && (summary.metaLabel || cleanModel) && <span aria-hidden="true">·</span>}
+      {summary.metaLabel && <span>{summary.metaLabel}</span>}
+      {cleanModel && summary.metaLabel && <span aria-hidden="true">·</span>}
+      {cleanModel && <span>{cleanModel}</span>}
+    </span>
+  );
+
   return (
     <ControlledStepList
       items={traces}
@@ -57,7 +72,7 @@ export function ToolTraceBlock({
       itemUnit="步"
       leading={leadingIcon}
       summary={summary.headline}
-      meta={summary.metaLabel}
+      meta={compactMeta}
       defaultExpanded={defaultExpanded}
       defaultShowAll={defaultShowAll}
       dataAttributes={{

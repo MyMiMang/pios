@@ -11,10 +11,12 @@ import type { WorkbenchTab } from "../api/workbench-tabs.ts";
 import type { ActionResult } from "../state/usePiSettingsActions.ts";
 import { ChevronDownIcon } from "./Icons.tsx";
 import { ModelPickerPopover } from "./ModelPickerPopover.tsx";
+import { RoleAvatarInlineField } from "./RoleAvatar.tsx";
 import { StagePanel } from "./StagePanel.tsx";
 
 interface OrcaInspectorConfigTabProps {
   readonly workbenchTab: WorkbenchTab;
+  readonly executiveId?: RoleId | undefined;
   readonly activeRoleEntry: { readonly dept: DepartmentView; readonly role: RoleView } | null;
   readonly activeDeptCount: number;
   readonly channels: readonly ChannelOption[];
@@ -39,6 +41,7 @@ interface OrcaInspectorConfigTabProps {
 
 export function OrcaInspectorConfigTab({
   workbenchTab,
+  executiveId,
   activeRoleEntry,
   activeDeptCount,
   channels,
@@ -154,6 +157,22 @@ export function OrcaInspectorConfigTab({
       meta={`${configTarget.title} · ${configTarget.subtitle}`}
       dataAttrs={{ "data-stage-config-tab": "true" }}
     >
+      {((configTarget.kind === "role" && activeRoleEntry) || executiveId) && (
+        <div className="stage-section-block" data-inspector-role-avatar="true">
+          <span className="stage-section-label">角色头像</span>
+          {configTarget.kind === "role" && activeRoleEntry ? (
+            <RoleAvatarInlineField
+              roleId={activeRoleEntry.role.id}
+              roleKind={activeRoleEntry.role.kind}
+              departmentId={activeRoleEntry.dept.id}
+              disabled={roleReadOnly}
+            />
+          ) : executiveId ? (
+            <RoleAvatarInlineField roleId={executiveId} roleKind="executive" />
+          ) : null}
+        </div>
+      )}
+
       <div className="stage-section-block" ref={pickerRef}>
         <span className="stage-section-label">模型通道</span>
         <div className="mp-trigger-wrap">

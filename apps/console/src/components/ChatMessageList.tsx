@@ -20,7 +20,7 @@ import { IconSwapSlot } from "./ActionIconButton.tsx";
 import { MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
 import { AlertTriangleIcon, StopIcon, VolumeIcon } from "./Icons.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
-import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+import { RoleAvatar } from "./RoleAvatar.tsx";
 import { ToolTraceBlock } from "./ToolTraceBlock.tsx";
 
 const EMPTY_TRACES: readonly ToolTraceEntry[] = [];
@@ -153,7 +153,7 @@ const ChatGmRow = memo(function ChatGmRow({
       data-chat-lane={item.chatLane}
       data-proactive-kind={item.proactiveKind}
     >
-      <PixelCatAvatar variant="pios" size="md" thinking={Boolean(item.isPending)} />
+      <RoleAvatar roleKind="executive" size="md" thinking={Boolean(item.isPending)} />
       <div className="msg-gm-body">
         {isProactiveReminder && (
           <div className="proactive-chat-head">

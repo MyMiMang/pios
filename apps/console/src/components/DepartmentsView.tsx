@@ -14,7 +14,7 @@ import { DepartmentAgentChat } from "./DepartmentAgentChat.tsx";
 import { DepartmentAgentDetail } from "./DepartmentAgentDetail.tsx";
 import { DepartmentOrgCard } from "./DepartmentOrgCard.tsx";
 import { OrganizationCockpitStrip } from "./OrganizationCockpitStrip.tsx";
-import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+import { RoleAvatar } from "./RoleAvatar.tsx";
 import { HeartbeatPill, RoleSupervisionPanel } from "./SupervisionStrip.tsx";
 
 interface DepartmentsViewProps {
@@ -201,7 +201,7 @@ export function DepartmentsView({
         <div className="split-left scroller">
           <div className="gm-strip-card">
             <div className="gm-strip-identity">
-              <PixelCatAvatar variant="pios" size="md" />
+              <RoleAvatar roleId={execRole.id} roleKind="executive" size="md" />
               <div>
                 <strong style={{ fontSize: 14 }}>派司 · {gmModel}</strong>
                 <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
@@ -225,7 +225,7 @@ export function DepartmentsView({
             }}
           >
             <div className="emp-row-identity">
-              <PixelCatAvatar variant="pios" size="sm" />
+              <RoleAvatar roleId={execRole.id} roleKind="executive" size="sm" />
               <div className="emp-row-left">
                 <span className="emp-role">总控大脑 · 直接对话</span>
                 <span className="emp-model">{brainModelLabel}</span>
@@ -275,7 +275,7 @@ export function DepartmentsView({
               <header className="agent-ws-header">
                 <div className="agent-ws-head-left">
                   <button type="button" className="btn btn-sm btn-ghost mobile-back-btn" onClick={onMobileBack}>← 返回</button>
-                  <PixelCatAvatar variant="pios" size="md" />
+                  <RoleAvatar roleId={execRole.id} roleKind="executive" size="md" />
                   <div className="agent-ws-head-meta">
                     <div className="agent-ws-title-row">
                       <h2>总控大脑</h2>
@@ -314,7 +314,7 @@ export function DepartmentsView({
             </>
           ) : !selectedRole || !selectedScene || !selectedDept ? (
             <div className="agent-chat-empty">
-              <PixelCatAvatar variant="pios" size="lg" />
+              <RoleAvatar roleId={execRole.id} roleKind="executive" size="lg" />
               <strong>选一位成员或总控大脑开始对话</strong>
               <span style={{ fontSize: 13 }}>点左侧任意成员即可直接对话，或切到「现场与设定」查看实时状态与配置。</span>
             </div>
@@ -323,7 +323,7 @@ export function DepartmentsView({
               <header className="agent-ws-header">
                 <div className="agent-ws-head-left">
                   <button type="button" className="btn btn-sm btn-ghost mobile-back-btn" onClick={onMobileBack}>← 返回</button>
-                  <PixelCatAvatar variant={selectedRole.kind === "head" ? "lead" : "member"} size="md" />
+                  <RoleAvatar roleId={selectedRole.id} roleKind={selectedRole.kind} departmentId={selectedDept.id} size="md" />
                   <div className="agent-ws-head-meta">
                     <div className="agent-ws-title-row">
                       <h2>{selectedRole.profile.title}</h2>

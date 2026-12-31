@@ -33,7 +33,7 @@ import { MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
 import { DepartmentAgentComposer, type DepartmentAgentDraftBridge } from "./DepartmentAgentComposer.tsx";
 import { DepartmentMissionBanner } from "./DepartmentMissionBanner.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
-import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+import { RoleAvatar } from "./RoleAvatar.tsx";
 import { RoleWorklogPanel } from "./RoleWorklogPanel.tsx";
 import { ToolTraceBlock } from "./ToolTraceBlock.tsx";
 
@@ -404,7 +404,7 @@ export function DepartmentAgentChat({
       <div className="agent-chat-feed scroller" ref={feedRef} onScroll={handleScroll}>
         {renderedTurns.length === 0 && !hasRoleWorklog && scopedApprovals.length === 0 ? (
           <div className="agent-chat-empty" data-worklog-empty="true">
-            <PixelCatAvatar variant={mode === "brain" ? "pios" : (role.kind === "head" ? "lead" : "member")} size="lg" />
+            <RoleAvatar roleId={role.id} roleKind={mode === "brain" ? "executive" : role.kind} departmentId={department?.id} size="lg" />
             <strong>{historyLoading ? "正在读取对话记录…" : `直接与「${displayName}」对话`}</strong>
             <span style={{ fontSize: 13, lineHeight: 1.6 }}>
               {mode === "brain"
@@ -450,8 +450,10 @@ export function DepartmentAgentChat({
 
                   {hasReplySide && (
                     <div className="msg-gm">
-                      <PixelCatAvatar
-                        variant={mode === "brain" ? "pios" : (role.kind === "head" ? "lead" : "member")}
+                      <RoleAvatar
+                        roleId={role.id}
+                        roleKind={mode === "brain" ? "executive" : role.kind}
+                        departmentId={department?.id}
                         size="md"
                         thinking={Boolean(turn.pending || turn.streamingText !== null)}
                       />

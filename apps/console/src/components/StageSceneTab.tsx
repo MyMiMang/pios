@@ -51,6 +51,7 @@ export interface StageSceneTabProps {
   readonly onCancelMission?: ((id: MissionId) => void) | undefined;
   readonly onRestoreMission?: ((id: MissionId) => void) | undefined;
   readonly onGoFiles?: ((missionId: MissionId, artifactId?: ArtifactId | null) => void) | undefined;
+  readonly onOpenBoard?: (() => void) | undefined;
   readonly onOwnerRetryTask?: ((taskId: TaskId, opts?: { readonly incidentId?: IncidentId; readonly selection?: ModelPick; readonly note?: string }) => Promise<boolean>) | undefined;
   readonly onOwnerResolveIncident?: ((incidentId: IncidentId, note?: string) => Promise<boolean>) | undefined;
 }
@@ -81,6 +82,7 @@ export function StageSceneTab({
   onCancelMission,
   onRestoreMission,
   onGoFiles,
+  onOpenBoard,
   onOwnerRetryTask,
   onOwnerResolveIncident,
 }: StageSceneTabProps) {
@@ -164,6 +166,7 @@ export function StageSceneTab({
         onCancelMission={onCancelMission}
         onRestoreMission={onRestoreMission}
         onGoFiles={onGoFiles}
+        onOpenBoard={onOpenBoard}
       />
       {activeRoleEntry && shouldShowRoleSupervision && (
         <RoleSupervisionPanel

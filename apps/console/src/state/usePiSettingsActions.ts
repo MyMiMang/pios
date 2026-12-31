@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type {
   DepartmentId, DepartmentWorkspaceEntry, PiMcpServerInput, PiMcpServerView, PiMcpTestInput,
-  PiMcpTestResult, PromptTemplateInput, PromptTemplateView, SkillBundleImportInput,
+  PiMcpTestResult, PromptTemplateInput, PromptTemplateView, RoleId, SkillBundleImportInput,
   SkillDirectoryImportResult, SkillFileContent, SkillFilesResult, SkillZipImportInput,
   WorkspaceDirView,
 } from "@pios/contracts";
@@ -39,6 +39,8 @@ export function usePiSettingsActions({
   const [promptBusyKey, setPromptBusyKey] = useState<string | null>(null);
 
   const [skillExtraBusyKey, setSkillExtraBusyKey] = useState<string | null>(null);
+  const [roleAvatars, setRoleAvatars] = useState<Readonly<Record<string, string>>>({});
+  const [avatarBusyRoleId, setAvatarBusyRoleId] = useState<RoleId | null>(null);
 
   const pi = transport?.pi ?? null;
 
@@ -191,19 +193,67 @@ export function usePiSettingsActions({
     }
   }, [pi]);
 
+  const refreshRoleAvatars = useCallback(async (): Promise<Readonly<Record<string, string>>> => {
+    if (!pi?.listRoleAvatars) return {};
+    try {
+      const next = await pi.listRoleAvatars();
+      setRoleAvatars(next);
+      return next;
+    } catch {
+      return {};
+    }
+  }, [pi]);
+
+  const setRoleAvatar = useCallback(async (roleId: RoleId, avatarId: string | null): Promise<boolean> => {
+    if (!pi?.setRoleAvatar) return false;
+    let prevValue: string | undefined;
+    setRoleAvatars(prev => {
+      prevValue = prev[roleId];
+      const next = { ...prev };
+      if (avatarId === null) delete next[roleId];
+      else next[roleId] = avatarId;
+      return next;
+    });
+    setAvatarBusyRoleId(roleId);
+    try {
+      const res = await pi.setRoleAvatar(roleId, avatarId);
+      setRoleAvatars(prev => {
+        const next = { ...prev };
+        if (res.avatarId === null) delete next[res.roleId];
+        else next[res.roleId] = res.avatarId;
+        return next;
+      });
+      showToast(res.avatarId === null ? "已恢复自动分配头像" : "已更新成员头像");
+      return true;
+    } catch (err) {
+      setRoleAvatars(prev => {
+        const next = { ...prev };
+        if (prevValue === undefined) delete next[roleId];
+        else next[roleId] = prevValue;
+        return next;
+      });
+      await handleApiError(err);
+      return false;
+    } finally {
+      setAvatarBusyRoleId(null);
+    }
+  }, [pi, showToast, handleApiError]);
+
   useEffect(() => {
     if (!pi || !initialized) {
       setWorkspaceDir(null);
       setPiMcpServers([]);
       setPrompts([]);
       setDepartmentWorkspaces({});
+      setRoleAvatars({});
       return;
     }
     void refreshWorkspaceDir();
     void refreshPiMcp();
     void refreshPrompts();
     void refreshDepartmentWorkspaces();
-  }, [pi, initialized, refreshWorkspaceDir, refreshPiMcp, refreshPrompts, refreshDepartmentWorkspaces]);
+    void refreshRoleAvatars();
+  }, [pi, initialized, refreshWorkspaceDir, refreshPiMcp, refreshPrompts, refreshDepartmentWorkspaces, refreshRoleAvatars]);
 
   const savePrompt = useCallback(async (input: PromptTemplateInput): Promise<ActionResult<PromptTemplateView>> => {
     if (!pi) return { ok: false, message: "当前环境暂不支持保存提示词模板。" };
@@ -348,6 +398,10 @@ export function usePiSettingsActions({
     listSkillFiles,
     readSkillFile,
     removeDirectorySkill,
+    roleAvatars,
+    avatarBusyRoleId,
+    refreshRoleAvatars,
+    setRoleAvatar,
   };
 }
 

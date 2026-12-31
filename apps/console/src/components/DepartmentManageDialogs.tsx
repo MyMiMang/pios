@@ -13,6 +13,7 @@ import type { ActionResult } from "../state/usePiSettingsActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
 import { closeDialogSmoothly, isDialogClosing, openDialogSmoothly } from "../utils/motion-exit.ts";
 import { CloseIcon } from "./Icons.tsx";
+import { RoleAvatarInlineField } from "./RoleAvatar.tsx";
 import { pickDefaultModelRoute, RoleProfileFormFields } from "./RoleProfileFormFields.tsx";
 import { TeamProvisioningForm } from "./TeamProvisioningForm.tsx";
 
@@ -401,10 +402,18 @@ export function DepartmentManageDialogs({
           {(viewModal.kind === "hire" || viewModal.kind === "editRole") && (
             <>
               <div className="dlg-body scroller">
-                {viewModal.kind === "editRole" && (
-                  <div className="notice-box">
-                    修改成员职责、模型、技能或工具只影响后面的新步骤，之前已经做完和正在跑的步骤记录不会被篡改。
-                  </div>
+                {viewModal.kind === "editRole" && targetRoleEntry && (
+                  <>
+                    <div className="notice-box">
+                      修改成员职责、模型、技能或工具只影响后面的新步骤，之前已经做完和正在跑的步骤记录不会被篡改。
+                    </div>
+                    <RoleAvatarInlineField
+                      roleId={targetRoleEntry.role.id}
+                      roleKind={targetRoleEntry.role.kind}
+                      departmentId={targetRoleEntry.dept.id}
+                      disabled={submitting}
+                    />
+                  </>
                 )}
                 <label className="field-label">
                   <span>成员名称</span>

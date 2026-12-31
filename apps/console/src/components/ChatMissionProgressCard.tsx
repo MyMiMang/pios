@@ -3,6 +3,7 @@ import { findCatalogModel, type ChannelOption } from "../api/catalog.ts";
 import { resolveExecutionHealthBadge } from "../api/self-heal-format.ts";
 import type { MissionSupervisionSummary } from "../api/supervision-format.ts";
 import type { MissionProgressNote } from "../api/types.ts";
+import { RoleAvatar, type RoleAvatarStatusBadge } from "./RoleAvatar.tsx";
 import { ExecutionHealthTag, MissionSupervisionSection } from "./SupervisionStrip.tsx";
 
 const BOILERPLATE_UPDATES: readonly RegExp[] = [
@@ -37,6 +38,29 @@ function summarizeTaskCount(
     done: effective.filter(t => t.state === "passed").length,
     total: effective.length,
   };
+}
+
+function resolveMemberBadge(
+  roleId: RoleId,
+  supervision: MissionSupervisionSummary | null,
+  missionState: Mission["controlState"],
+): RoleAvatarStatusBadge | undefined {
+  if (missionState === "completed") return "done";
+  const roleSup = supervision?.roles[roleId];
+  if (!roleSup) return undefined;
+  if (roleSup.activeIncidents.length > 0) return "error";
+  if (roleSup.latestHeartbeat) {
+    const ph = roleSup.latestHeartbeat.phase;
+    if (ph === "waiting_approval" || ph === "draining") return "warn";
+    return "working";
+  }
+  const activeTask = roleSup.activeTask;
+  if (!activeTask) return roleSup.tasks.some(t => t.state === "passed") ? "done" : undefined;
+  if (activeTask.state === "running" || activeTask.state === "queued") return "working";
+  if (activeTask.state === "review") return "review";
+  if (activeTask.state === "returned" || activeTask.state === "failed") return "warn";
+  if (activeTask.state === "passed") return "done";
+  return undefined;
 }
 
 interface ChatMissionProgressCardProps {
@@ -196,9 +220,19 @@ export function ChatMissionProgressCard({
 
       {dept && (
         <div className="pc-team">
-          <span className="pc-lead-name">{dept.head.profile.title}</span>
+          <span className="pc-lead-wrap">
+            <RoleAvatar
+              roleId={dept.head.id}
+              roleKind="head"
+              departmentId={dept.id}
+              indexInDept={0}
+              size="xs"
+              statusBadge={resolveMemberBadge(dept.head.id, supervision, mission.controlState)}
+            />
+            <span className="pc-lead-name">{dept.head.profile.title}</span>
+          </span>
           <span className="pc-team-sep" aria-hidden="true">→</span>
-          {dept.specialists.map(sp => {
+          {dept.specialists.map((sp, spIdx) => {
             const spModel = findCatalogModel(channels, sp.profile.modelRoute.provider, sp.profile.modelRoute.model).model.shortName;
             return (
               <button
@@ -207,6 +241,14 @@ export function ChatMissionProgressCard({
                 className="pc-member"
                 onClick={() => onPeekSpecialist(sp.id)}
               >
+                <RoleAvatar
+                  roleId={sp.id}
+                  roleKind="specialist"
+                  departmentId={dept.id}
+                  indexInDept={spIdx + 1}
+                  size="xs"
+                  statusBadge={resolveMemberBadge(sp.id, supervision, mission.controlState)}
+                />
                 {sp.profile.title} <span>{spModel}</span>
               </button>
             );

@@ -10,7 +10,7 @@ import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { DepartmentAgentChat } from "./DepartmentAgentChat.tsx";
-import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+import { RoleAvatar } from "./RoleAvatar.tsx";
 
 interface AgentTabPaneProps {
   readonly mode: "brain" | "role";
@@ -79,8 +79,10 @@ export function AgentTabPane({
     <>
       <div className="orca-subbar">
         <div className="orca-subbar-left">
-          <PixelCatAvatar
-            variant={isBrain ? "pios" : (role.kind === "head" ? "lead" : "member")}
+          <RoleAvatar
+            roleId={role.id}
+            roleKind={isBrain ? "executive" : role.kind}
+            departmentId={dept?.id}
             size="sm"
           />
           <span className="orca-subbar-title">{displayName}</span>

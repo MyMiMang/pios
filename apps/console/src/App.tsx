@@ -8,6 +8,7 @@ import { collectActiveRoleOptions, deriveWorkbenchMetrics } from "./api/workbenc
 import { collectDepartmentRoleIds, findDefaultActiveDepartmentRole, findRoleInDepartments, MAIN_CHAT_TAB } from "./api/workbench-tab-state.ts";
 import { ChannelDirectory } from "./components/ChannelDirectory.ts";
 import { ChatMediaProvider } from "./components/ChatMediaContext.tsx";
+import { RoleAvatarProvider } from "./components/RoleAvatarContext.tsx";
 import type { ModelsTopSegment } from "./components/SettingsModelsPanel.tsx";
 import { useConsoleApp } from "./state/useConsoleApp.ts";
 import { useOrcaWorkbenchLayout } from "./state/useOrcaWorkbenchLayout.ts";
@@ -26,6 +27,7 @@ const SettingsWorkbench = lazy(() => import("./components/SettingsWorkbench.tsx"
 const DepartmentManageDialogs = lazy(() => import("./components/DepartmentManageDialogs.tsx").then(m => ({ default: m.DepartmentManageDialogs })));
 const FilesView = lazy(() => import("./components/FilesView.tsx").then(m => ({ default: m.FilesView })));
 const GrowthView = lazy(() => import("./components/GrowthView.tsx").then(m => ({ default: m.GrowthView })));
+const MissionKanbanView = lazy(() => import("./components/MissionKanbanView.tsx").then(m => ({ default: m.MissionKanbanView })));
 const OnboardingView = lazy(() => import("./components/OnboardingView.tsx").then(m => ({ default: m.OnboardingView })));
 const ProactiveRemindersSection = lazy(() => import("./components/ProactiveRemindersSection.tsx").then(m => ({ default: m.ProactiveRemindersSection })));
 const RoutinesSection = lazy(() => import("./components/RoutinesSection.tsx").then(m => ({ default: m.RoutinesSection })));
@@ -54,10 +56,7 @@ export function App() {
   const openRoleTab = useCallback((roleId: RoleId) => {
     const entry = findRoleInDepartments(departments, roleId);
     app.setSelectedRoleId(roleId);
-    ws.openTab({
-      id: `role:${roleId}`, kind: "role", roleId,
-      title: entry ? `${entry.dept.name} · ${entry.role.profile.title}` : "小组成员",
-    });
+    ws.openTab({ id: `role:${roleId}`, kind: "role", roleId, title: entry ? `${entry.dept.name} · ${entry.role.profile.title}` : "小组成员" });
     if (!isDemoMode) void app.refreshScenes();
   }, [departments, isDemoMode, app.setSelectedRoleId, app.refreshScenes, ws.openTab]);
 
@@ -170,11 +169,7 @@ export function App() {
     return (
       <>
         <Suspense fallback={VIEW_FALLBACK}>
-          <OnboardingView
-            runtimeView={data.runtimeView} cliStatus={app.modelWorkbench.cliStatus}
-            resolvedTheme={app.resolvedTheme} onToggleTheme={app.toggleLightDark}
-            modelActions={app.modelWorkbench} onInitialize={setup => app.initializeCompany(setup)}
-          />
+          <OnboardingView runtimeView={data.runtimeView} cliStatus={app.modelWorkbench.cliStatus} resolvedTheme={app.resolvedTheme} onToggleTheme={app.toggleLightDark} modelActions={app.modelWorkbench} onInitialize={setup => app.initializeCompany(setup)} />
         </Suspense>
         {toastNode}
       </>
@@ -193,6 +188,7 @@ export function App() {
   const brainModelLabel = formatFullModelDisplay(brainPick, app.executiveChannels);
   const findRoleEntry = (roleId: RoleId) => findRoleInDepartments(data.snapshot.departments, roleId);
 
+  const openBoardTab = () => { ws.openTab({ id: "view:board", kind: "board", title: "任务看板" }); if (!isDemo) void app.refreshProjection(); };
   const openAutomationTab = () => ws.openTab({ id: "view:automation", kind: "automation", title: "定时与自动化" });
   const openGrowthTab = () => { ws.openTab({ id: "view:growth", kind: "growth", title: "记忆与成长" }); if (!isDemo) void app.refreshProjection(); };
   const openFilesTab = () => { ws.openInspectorTab("files"); if (!isDemo) void app.refreshProjection(); };
@@ -246,13 +242,8 @@ export function App() {
 
   return (
     <ChannelDirectory.Provider value={data.runtimeView ? { channels: data.runtimeView.channels, accounts: data.runtimeView.accounts } : null}>
-      <ChatMediaProvider
-        isDemo={isDemo} cacheScopeKey={data.snapshot.company.id}
-        readImportChunk={app.toolsAdmin.readImportChunk} readImport={app.toolsAdmin.readImportPreview}
-        normalizeImportBatch={app.toolsAdmin.normalizeImportBatch}
-        onPreviewImport={handleOpenImportSplit}
-        onOpenMediaInStage={handleOpenMediaInStage}
-      >
+      <ChatMediaProvider isDemo={isDemo} cacheScopeKey={data.snapshot.company.id} readImportChunk={app.toolsAdmin.readImportChunk} readImport={app.toolsAdmin.readImportPreview} normalizeImportBatch={app.toolsAdmin.normalizeImportBatch} onPreviewImport={handleOpenImportSplit} onOpenMediaInStage={handleOpenMediaInStage}>
+        <RoleAvatarProvider departments={data.snapshot.departments} executiveId={data.snapshot.executive.id} overrides={app.piSettings.roleAvatars} busyRoleId={app.piSettings.avatarBusyRoleId} onSetRoleAvatar={app.piSettings.setRoleAvatar}>
         {app.settingsOpen ? (
           <Suspense fallback={VIEW_FALLBACK}>
             <SettingsWorkbench
@@ -289,7 +280,7 @@ export function App() {
                 pendingCount={totalPending} awaitingTakeoverCount={awaitingTakeoverCount}
                 onToggleSidebar={ws.toggleSidebar} onBack={ws.goBack} onForward={ws.goForward}
                 onSelectTab={ws.selectTab} onCloseTab={ws.closeTab} onTabContextMenu={ctx.openTabMenu}
-                onOpenBrain={openBrainTab} onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
+                onOpenBrain={openBrainTab} onOpenBoard={openBoardTab} onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
                 onOpenAutomation={openAutomationTab} onOpenGrowth={openGrowthTab} onOpenFiles={openFilesTab}
                 onToggleInspector={ws.toggleInspector} remoteSession={remoteSession}
                 onRunDemoScenario={isDemo ? sc => {
@@ -315,7 +306,7 @@ export function App() {
                     pendingCount={totalPending} routinesCount={app.phase3.routines.filter(r => r.enabled).length}
                     pendingLearnCount={pendingLearnCount} quotaRefreshing={app.modelWorkbench.quotaRefreshing}
                     onSelectMain={() => ws.openTab(MAIN_CHAT_TAB)} onSelectBrain={openBrainTab} onSelectRole={openRoleTab}
-                    onOpenPending={ws.openPendingInbox}
+                    onOpenPending={ws.openPendingInbox} onOpenBoard={openBoardTab}
                     onOpenAutomation={openAutomationTab} onOpenGrowth={openGrowthTab} onOpenFiles={openFilesTab}
                     onOpenArtifactSplit={handleOpenArtifactSplit} onOpenImportSplit={handleOpenImportSplit}
                     onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
@@ -395,17 +386,18 @@ export function App() {
                     </Suspense>
                   )}
 
+                  {activeTab.kind === "board" && (
+                    <Suspense fallback={VIEW_FALLBACK}>
+                      <MissionKanbanView isDemo={isDemo} data={data} onSelectRole={openRoleTab} onPauseMission={id => void app.pauseMission(id)} onResumeMission={id => void app.resumeMission(id)} onRestoreMission={id => void app.restoreMission(id)} onGoFiles={handleOpenMissionFiles} />
+                    </Suspense>
+                  )}
+
                   {activeTab.kind === "automation" && (
                     <Suspense fallback={VIEW_FALLBACK}>
-                      <div className="orca-special-scroll scroller">
-                        <div className="orca-special-inner">
-                          <ProactiveRemindersSection phase3={app.phase3} />
-                          <RoutinesSection
-                            phase3={app.phase3} roleOptions={roleOptions}
-                            onOpenExtChannels={() => openSettings("models", "channels")}
-                          />
-                        </div>
-                      </div>
+                      <div className="orca-special-scroll scroller"><div className="orca-special-inner">
+                        <ProactiveRemindersSection phase3={app.phase3} />
+                        <RoutinesSection phase3={app.phase3} roleOptions={roleOptions} onOpenExtChannels={() => openSettings("models", "channels")} />
+                      </div></div>
                     </Suspense>
                   )}
 
@@ -489,7 +481,7 @@ export function App() {
                     escalationBusyId={app.coordination.escalationBusyId}
                     browserBusyRunId={app.browserBusyRunId} browserReleaseNotice={app.browserReleaseNotice}
                     onSelectRole={openRoleTab} onOpenArtifactSplit={handleOpenArtifactSplit}
-                    onOpenImportSplit={handleOpenImportSplit} onOpenAllFiles={openFilesTab}
+                    onOpenImportSplit={handleOpenImportSplit} onOpenAllFiles={openFilesTab} onOpenBoard={openBoardTab}
                     onImportLocalFile={app.toolsAdmin.importLocalFile} importBusyKey={app.toolsAdmin.busyKey}
                     onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
                     headDecisionBusyId={app.headDecisionBusyId} onRespondHeadDecision={app.respondHeadDecision}
@@ -559,6 +551,7 @@ export function App() {
           </Suspense>
         )}
         {toastNode}
+        </RoleAvatarProvider>
       </ChatMediaProvider>
     </ChannelDirectory.Provider>
   );

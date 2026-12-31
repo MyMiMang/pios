@@ -21,7 +21,7 @@ import { captureChatMemory, captureMissionMemory, deferMemory, distillExperience
 import { createBrainSupplements, isBrainSupplement } from "./brain-supplement.ts";
 import { briefing } from "./brief.ts";
 import { cliProjectThreadKey, directProjectThreadKey } from "./prompt-layout.ts";
-import { contextFailureOptions, resolveContinuationContext } from "./context-handoff.ts";
+import { failureContextOptions, resolveContinuationContext } from "./context-handoff.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
@@ -312,7 +312,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const supplements = !chat && role.kind !== "specialist" ? store.missionSupplementsForRun(r.id) : null;
       const continuation = resolveContinuationContext(store, r, piServices.worktrees), gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools,
         () => currentProxy, phase => supervisor.toolHeartbeat(r, phase), piServices.worktrees, piServices.missionWorkspaces, scheduleRoot, () => session?.budget(),
-        () => session?.diagnostics().toolConclusions ?? []);
+        () => session?.settledToolConclusions() ?? []);
       const brief = briefing(store, r, role, names, runtime, staffToolNames, kit, learning, piSkills, {
         ...(piServices.prompts ? { piPrompts: piServices.prompts } : {}),
         ...(piServices.sessions ? { piSessions: piServices.sessions } : {}),
@@ -337,6 +337,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       let managedReminder = false;
       for (;;) {
         session = retry.session(binding);
+        live.diagnostics = session.diagnostics;
         const route = session.context.modelRoute;
         currentProxy = session.fixedEgress();
         if (kit && projectOperator) {
@@ -415,7 +416,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         const cancelled = userAborted.delete(r.id);
         if (!cancelled && !(chat && isVoiceClient(chat.clientId)) && !live.pending.size && state === "running" && !live.controller.signal.aborted &&
           (failover ?? attemptFailover(runtime, r, !chat)).settleCapacityFailure(store, role.title, error)) scheduleRoot(r.missionId!);
-        else supervisor.fail(r, { error, cancelled, pending: live.pending.size, ...contextFailureOptions(store, r, error, session?.diagnostics(), piServices.worktrees) });
+        else supervisor.fail(r, { error, cancelled, pending: live.pending.size, ...failureContextOptions(store, r, error, session?.diagnostics(), piServices.worktrees) });
       }
     } finally {
       userAborted.delete(r.id);

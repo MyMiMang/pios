@@ -80,7 +80,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - name: Windows Node targeted regression
-        run: node --import ./scripts/test-workspaces.mjs --test --test-concurrency=1 --test-timeout=60000 test/windows-host-and-voice.test.ts test/windows-cli-probe-resilience.test.ts test/windows-hardening-and-parity.test.ts test/hindsight-mirror-and-diagnostics.test.ts test/docker-helper.test.ts test/console-docker-setup.test.ts test/tailscale-helper.test.ts test/console-tailscale-and-win-desktop.test.ts test/host-risk-policy.test.ts test/host-open-url.test.ts test/voice-mode-v2-closed-loop.test.ts test/console-windows-adaptation.test.ts test/console-voice-v2-and-local-asr.test.ts test/product.test.ts test/storage.test.ts test/company-lifecycle.test.ts test/company-storage.test.ts
+        run: node --import ./scripts/test-workspaces.mjs --test --test-concurrency=1 --test-timeout=60000 test/windows-host-and-voice.test.ts test/windows-cli-probe-resilience.test.ts test/windows-hardening-and-parity.test.ts test/hindsight-mirror-and-diagnostics.test.ts test/docker-helper.test.ts test/console-docker-setup.test.ts test/tailscale-helper.test.ts test/console-tailscale-and-win-desktop.test.ts test/host-risk-policy.test.ts test/host-open-url.test.ts test/voice-mode-v2-closed-loop.test.ts test/console-windows-adaptation.test.ts test/console-voice-v2-and-local-asr.test.ts test/role-avatars-and-interrupted-resume.test.ts test/console-avatars-and-mission-board.test.ts test/product.test.ts test/storage.test.ts test/company-lifecycle.test.ts test/company-storage.test.ts
       - run: cargo check --locked
         working-directory: apps/desktop/src-tauri
       - run: cargo test --locked

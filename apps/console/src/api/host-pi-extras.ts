@@ -1,7 +1,7 @@
 import type {
   ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId, DepartmentWorkspaceEntry,
   PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PromptTemplateInput,
-  PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId, RunTextControlInput, SegmentId,
+  PromptTemplateRemoveResult, PromptTemplateView, RoleId, RunControlResult, RunId, RunTextControlInput, SegmentId,
   SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
   SkillFilesResult, SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
@@ -251,6 +251,17 @@ export function createHostPiExtras(deps: {
         compareToId ? { kind: "artifact.diff", id, compareToId } : { kind: "artifact.diff", id },
         "artifact_read",
       );
+    },
+
+    async listRoleAvatars(): Promise<Readonly<Record<string, string>>> {
+      return deps.callBusiness({ kind: "role.avatar.list" }, "general");
+    },
+
+    async setRoleAvatar(
+      roleId: RoleId,
+      avatarId: string | null,
+    ): Promise<Readonly<{ roleId: RoleId; avatarId: string | null }>> {
+      return deps.callBusiness({ kind: "role.avatar.set", roleId, avatarId }, "general");
     },
   };
 }

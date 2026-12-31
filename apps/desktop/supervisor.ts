@@ -2,7 +2,7 @@ import { CompanyError, type CompanyStore } from "../../packages/company/src/inde
 import type { MissionId, MissionTree, Run, RunId, RunPhase } from "../../packages/contracts/src/index.ts";
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
 import { ToolError } from "../../packages/tools/src/index.ts";
-import type { buildContextDiagnosticsDetail } from "./context-handoff.ts";
+import { type buildContextDiagnosticsDetail, interruptedContextOptions } from "./context-handoff.ts";
 import { incidentInbox, ready } from "./dispatch.ts";
 import { BlockerReportedError, type ActiveAttempt } from "./gateway.ts";
 import { redactTraceText } from "./tool-trace.ts";
@@ -151,6 +151,9 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     const key = r.target.kind === "chat" && cause === "unknown_channel" ? "model_unavailable" : cause;
     const violation = key === "tool_denied" || key === "forged_identity" || key === "protected_path";
     const seal = r.missionId !== null && r.missionEpoch !== null;
+    if (!options.cancelled && !(options.pending && key === "context_too_long") &&
+        r.target.kind === "task" && current.state === "running" && current.checkpoint?.kind !== "handoff" && options.fallbackCheckpoint)
+      store.saveCheckpoint(r.id, options.fallbackCheckpoint);
     if (options.pending && seal) {
       store.openIncident(r.id, { kind: "unknown_effects", severity: "critical", failureKey: key,
         escalatedTo: "owner", detail: { count: options.pending } });
@@ -195,8 +198,6 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
       return;
     }
     const overflow = key === "context_too_long";
-    if (overflow && r.target.kind === "task" && current.state === "running" && current.checkpoint?.kind !== "handoff" && options.fallbackCheckpoint)
-      store.saveCheckpoint(r.id, options.fallbackCheckpoint);
     const reason = overflow ? "上下文已满，本次尝试已停止。" : safeFailureReason(options.error);
     const detail = overflow && options.contextDiagnostics ? { detail: options.contextDiagnostics } : reason ? { detail: { reason } } : {};
     activeDurations.delete(r.id);
@@ -267,11 +268,13 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
         if (extraMs) sleepCredits.set(r.id, { beatAt: beat.lastHeartbeatAt, creditMs });
         if (at - beat.lastHeartbeatAt - (fromTimer ? creditMs : 0) >= stallLimitMs(r, beat.phase)) {
           const live = active.get(r.execSessionId);
-          fail(r, { stalled: true, pending: live?.pending.size ?? 0 });
+          fail(r, { stalled: true, pending: live?.pending.size ?? 0,
+            ...interruptedContextOptions(r, "stalled", live?.diagnostics?.()) });
           live?.controller.abort();
         } else if (((r.target.kind === "task" && r.missionId !== null) || r.target.kind === "chat") && activeMs >= taskMaxRunMs) {
           const live = active.get(r.execSessionId);
-          fail(r, { budgetExceeded: true, pending: live?.pending.size ?? 0 });
+          fail(r, { budgetExceeded: true, pending: live?.pending.size ?? 0,
+            ...interruptedContextOptions(r, "run_budget_exceeded", live?.diagnostics?.()) });
           live?.controller.abort();
         }
       }

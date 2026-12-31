@@ -1,4 +1,4 @@
-import type { ArtifactId, DepartmentId, MessageId, RunId, SegmentId, UtcMillis } from "./organization.ts";
+import type { ArtifactId, DepartmentId, MessageId, RoleId, RunId, SegmentId, UtcMillis } from "./organization.ts";
 import type { ImportedFileRef } from "./tools-admin.ts";
 
 export type SkillBundleFile = Readonly<{
@@ -98,6 +98,8 @@ export type ArtifactDiff = Readonly<{
 }>;
 
 export type PiFeaturesCommand = Readonly<
+  | { kind: "role.avatar.list" }
+  | { kind: "role.avatar.set"; roleId: RoleId; avatarId: string | null }
   | ({ kind: "skills.import.bundle" } & SkillBundleImportInput)
   | ({ kind: "skills.import.zip" } & SkillZipImportInput)
   | { kind: "skills.files"; name: string }
@@ -128,6 +130,8 @@ export type PiFeaturesCommand = Readonly<
 >;
 
 export type PiFeaturesReplies = {
+  "role.avatar.list": Readonly<Record<string, string>>;
+  "role.avatar.set": Readonly<{ roleId: RoleId; avatarId: string | null }>;
   "skills.import.bundle": SkillDirectoryImportResult;
   "skills.import.zip": SkillDirectoryImportResult;
   "skills.files": SkillFilesResult;
@@ -159,5 +163,5 @@ export type PiFeaturesReplies = {
 
 export function isPiAdminCommandName(name: string) {
   const normalized = name.normalize("NFKC").replaceAll("__", ".").toLowerCase();
-  return /^(?:workspace\.dir|department\.workspace|chat\.approval(?:s)?|prompts|segment|run)(?:\.|$)|^artifact\.diff(?:\.|$)|^mcp\.stdio(?:\.|$)/.test(normalized);
+  return /^(?:role\.avatar|workspace\.dir|department\.workspace|chat\.approval(?:s)?|prompts|segment|run)(?:\.|$)|^artifact\.diff(?:\.|$)|^mcp\.stdio(?:\.|$)/.test(normalized);
 }
