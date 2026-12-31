@@ -12,6 +12,8 @@ mod macos_perms;
 mod macos_witness;
 mod native_ui;
 mod native_notify;
+mod ipc_policy;
+mod ipc_transport;
 mod protocol;
 mod session;
 mod sidecar;

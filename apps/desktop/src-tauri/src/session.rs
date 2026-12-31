@@ -1,3 +1,4 @@
+use crate::ipc_policy::IPC_RESTARTING;
 use crate::{protocol::Identity, sidecar::Sidecar, sidecar_log::Diagnostics, voice_local::{Mirror, StartTicket}};
 use serde_json::Value;
 use std::{
@@ -183,7 +184,7 @@ impl Session {
                 if state.stopping { return Err(UNAVAILABLE); }
                 match &state.slot {
                     Slot::Failed(_, previous) => previous.clone(),
-                    Slot::Starting | Slot::Recovering => return Err(UNAVAILABLE),
+                    Slot::Starting | Slot::Recovering => return Err(IPC_RESTARTING),
                     Slot::Online(sidecar, boot_id) => {
                         let (sidecar, boot_id) = (Arc::clone(sidecar), boot_id.clone());
                         drop(state);
@@ -236,6 +237,7 @@ impl Shared {
         let state = self.state.lock().map_err(|_| UNAVAILABLE)?;
         match &state.slot {
             Slot::Online(sidecar, boot_id) if !state.stopping => Ok((Arc::clone(sidecar), boot_id.clone())),
+            Slot::Starting | Slot::Recovering if !state.stopping => Err(IPC_RESTARTING),
             Slot::Failed(code, _) => Err(code),
             _ => Err(UNAVAILABLE),
         }
@@ -245,10 +247,11 @@ impl Shared {
         let state = self.state.lock().map_err(|_| UNAVAILABLE)?;
         let time_left = deadline.saturating_duration_since(Instant::now());
         let (state, _) = self.changed.wait_timeout_while(state, time_left, |state| {
-            !state.stopping && matches!(state.slot, Slot::Recovering)
+            !state.stopping && matches!(state.slot, Slot::Starting | Slot::Recovering)
         }).map_err(|_| UNAVAILABLE)?;
         match &state.slot {
             Slot::Online(current, boot_id) if !state.stopping => Ok((Arc::clone(current), boot_id.clone())),
+            Slot::Starting | Slot::Recovering if !state.stopping => Err(IPC_RESTARTING),
             Slot::Failed(code, _) => Err(code),
             _ => Err(UNAVAILABLE),
         }
@@ -267,6 +270,7 @@ impl Shared {
         match &state.slot {
             Slot::Online(current, boot_id) if !state.stopping && !Arc::ptr_eq(first, current)
                 && Instant::now() < deadline => Ok((Arc::clone(current), boot_id.clone())),
+            Slot::Starting | Slot::Recovering if !state.stopping => Err(IPC_RESTARTING),
             Slot::Failed(code, _) => Err(code),
             _ => Err(UNAVAILABLE),
         }
@@ -409,7 +413,7 @@ mod tests {
     #[test]
     fn restores_the_same_instance_after_a_child_crash_without_ui_calls() {
         let home = TestHome::new();
-        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+        let runtime = crate::sidecar::tests::runtime();
         let (owner, rx) = Supervisor::start(Arc::default(), None, move |diag, deadline, prev| {
             Sidecar::start_at(&runtime, Some(home.path()), diag, deadline, prev)
         }).unwrap();
@@ -519,7 +523,7 @@ mod tests {
     #[test]
     fn supervisor_stops_after_three_unsuccessful_relaunches() {
         let home = Arc::new(TestHome::new());
-        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+        let runtime = crate::sidecar::tests::runtime();
         let (worker_home, worker_runtime) = (Arc::clone(&home), runtime.clone());
         let (attempted, attempts) = mpsc::channel();
         let session = Session::default();
@@ -556,7 +560,7 @@ mod tests {
                 Sidecar::start_at(&runtime, Some(home.path()), diag, deadline, prev)
             }));
             pending.recv_timeout(Duration::from_secs(5)).unwrap();
-            assert!(matches!(session.verify_with(|_, _, _| panic!("concurrent launch")), Err(UNAVAILABLE)));
+            assert!(matches!(session.verify_with(|_, _, _| panic!("concurrent launch")), Err(IPC_RESTARTING)));
             release.send(()).unwrap();
             assert!(retry.join().unwrap().unwrap().replaces(&identity));
         });

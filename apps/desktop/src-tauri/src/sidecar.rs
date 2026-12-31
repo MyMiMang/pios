@@ -1,5 +1,5 @@
 use crate::{
-    protocol::{self, CommandFailure, Bootstrap, Identity, WITNESS_BIND},
+    ipc_transport::IpcTransport, protocol::{self, CommandFailure, Identity, WITNESS_BIND},
     sidecar_log::{self, Diagnostics, LogTarget},
     witness_bridge::WitnessBridge,
 };
@@ -25,7 +25,7 @@ fn normalize_runtime_dir(dir: &Path) -> PathBuf {
 }
 pub struct Sidecar {
     child: Mutex<Option<OwnedChild>>,
-    boot: Bootstrap,
+    transport: std::sync::Arc<IpcTransport>,
 }
 
 struct OwnedChild {
@@ -64,10 +64,9 @@ impl Sidecar {
     }
 
     fn bind_witness(&self, deadline: Instant) -> Option<WitnessBridge> {
-        let bridge = WitnessBridge::start(self.boot.witness_auth().ok()?, deadline).ok()?;
+        let bridge = WitnessBridge::start(self.transport.boot.witness_auth().ok()?, deadline).ok()?;
         let command = serde_json::json!({"kind": WITNESS_BIND, "port": bridge.port()});
-        let reply = self.boot.dispatch_until(&command, || self.is_alive(), Some(deadline));
-        // Any failure (including an older Node's signed bad_request) drops the listener.
+        let reply = self.transport.dispatch_until(&command, || self.is_alive(), Some(deadline));
         // Do not retry a bind whose outcome may be ambiguous, or break verified chat.
         match reply {
             Ok(ack) if ack["ok"] == true && Instant::now() < deadline => Some(bridge),
@@ -157,7 +156,7 @@ impl Sidecar {
         owned.child.stdin.as_mut().ok_or(FAILED)?.write_all(hello.as_bytes()).map_err(|_| FAILED)?;
         let frame = rx.recv_timeout(remaining(deadline, handshake)?).map_err(|_| FAILED)??;
         let boot = frame.verify(&p, &nonce)?;
-        Ok(Self { child: Mutex::new(Some(owned)), boot })
+        Ok(Self { child: Mutex::new(Some(owned)), transport: std::sync::Arc::new(IpcTransport::new(boot)?) })
     }
 
     pub fn is_alive(&self) -> bool {
@@ -174,9 +173,9 @@ impl Sidecar {
     }
 
     #[cfg(test)]
-    fn connection(&mut self) -> Result<&Bootstrap, &'static str> {
+    fn connection(&mut self) -> Result<&IpcTransport, &'static str> {
         if !self.is_alive() { return Err(FAILED); }
-        Ok(&self.boot)
+        Ok(&self.transport)
     }
 
     pub fn verify(&self) -> Result<Identity, &'static str> {
@@ -185,14 +184,15 @@ impl Sidecar {
 
     fn verify_before(&self, deadline: Instant) -> Result<Identity, &'static str> {
         if !self.is_alive() { return Err(FAILED); }
-        let identity = self.boot.verify_with_timeout(remaining(deadline, Duration::from_secs(3))?)?;
-        if !self.is_alive() || Instant::now() >= deadline { return Err(FAILED); }
+        let identity = self.transport.verify(remaining(deadline, Duration::from_secs(3))?)?;
+        if !self.is_alive() { return Err(FAILED); }
+        if Instant::now() >= deadline { return Err(crate::ipc_policy::IPC_TIMEOUT); }
         Ok(identity)
     }
 
     pub fn command(&self, command: &serde_json::Value) -> Result<serde_json::Value, CommandFailure> {
         if !self.is_alive() { return Err(CommandFailure { code: FAILED, unsent: true }); }
-        self.boot.dispatch(command, || self.is_alive())
+        self.transport.dispatch_until(command, || self.is_alive(), None)
     }
 }
 
@@ -308,8 +308,11 @@ pub(super) mod tests {
         assert!(!child.wait().unwrap().success());
     }
 
+    pub(crate) fn runtime() -> PathBuf {
+        option_env!("PIOS_TEST_RUNTIME").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime"))
+    }
     fn launch(home: &TestHome) -> Result<Sidecar, &'static str> {
-        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime").canonicalize().unwrap();
+        let runtime = crate::sidecar::tests::runtime().canonicalize().unwrap();
         Sidecar::launch_with_home(&runtime, Some(home.path()))
     }
 
@@ -318,10 +321,7 @@ pub(super) mod tests {
     }
 
     fn command(sidecar: &mut Sidecar, request: Value) -> Value {
-        let reply = sidecar
-            .connection()
-            .unwrap()
-            .command(request)
+        let reply = sidecar.connection().unwrap().command(request)
             .expect("signed response");
         assert_eq!(reply["ok"], true, "command failed: {}", reply["code"]);
         reply["value"].clone()
@@ -332,7 +332,7 @@ pub(super) mod tests {
         use std::{net::{Ipv4Addr, TcpListener, TcpStream}, time::Duration};
 
         let home = TestHome::new();
-        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime").canonicalize().unwrap();
+        let runtime = crate::sidecar::tests::runtime().canonicalize().unwrap();
         let (sidecar, _) = Sidecar::start_at(&runtime, Some(home.path()), &Diagnostics::disabled(),
             Instant::now() + Duration::from_secs(if cfg!(windows) { 35 } else { 10 }), None).expect("verified startup");
         let port = sidecar.child.lock().unwrap().as_ref().unwrap().bridge.as_ref().map(|bridge| bridge.port());

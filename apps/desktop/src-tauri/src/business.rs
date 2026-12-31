@@ -1,108 +1,12 @@
-use super::{bytes, product, Bootstrap, Client, Policy, Product, Read, Result, MISMATCH, UNAVAILABLE};
+use crate::{ipc_policy::*,ipc_transport::{self,IpcTransport}};
+use super::{bytes, product, Bootstrap, Product, Read, Result, MISMATCH, UNAVAILABLE};
 use ring::{digest, hmac};
 use serde_json::Value;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub(crate) const WITNESS_BIND: &str = "internal.host_witness.bind";
-
-const DEFAULT_INPUT_LIMIT: usize = 2_097_152;
 // Keep the existing signed-response ceiling; it covers read chunks (at most 6 MiB of JSON)
 // and bounded video frame replies without permitting an unbounded read.
 const RESULT_LIMIT: u64 = 32 * 1024 * 1024;
-
-pub(crate) fn is_voice_mode(kind: &str) -> bool {
-    matches!(kind, "voice.mode.start" | "voice.mode.keepalive" | "voice.mode.capture"
-        | "voice.mode.transcribe" | "voice.mode.submit" | "voice.mode.stop" | "voice.mode.status")
-}
-
-fn requires_verification(kind: &str) -> bool {
-    is_voice_mode(kind)
-        || kind.starts_with("desktop.")
-        || kind.starts_with("permissions.")
-        || kind.starts_with("chat.approval.") || kind == "decision.respond"
-        || kind.starts_with("memory.hindsight.")
-        || kind.starts_with("remote.")
-        || kind.starts_with("peer.")
-        || matches!(kind,
-            "account.put" | "channel.update" | "channel.models.discover" | "channel.test" | "runtime.quota.refresh"
-            | "channel.failover.set" | "account.cooldown.clear"
-            | "mcp.put" | "mcp.test" | "import.put"
-            | "import.upload.begin" | "import.upload.chunk" | "import.upload.commit"
-            | "import.batch_normalize" | "import.video_frames"
-            | "skills.import.bundle" | "skills.import.zip" | "skills.remove"
-            | "workspace.dir.set" | "department.workspace.set" | "department.update" | "mcp.stdio.put" | "mcp.stdio.remove"
-            | "task.owner.retry" | "incident.owner.resolve"
-            | "routine.put" | "routine.remove" | "routine.run_now"
-            | "voice.tts.status" | "voice.tts.install" | "voice.tts.cancel" | "voice.tts.uninstall"
-            | "voice.kws.status" | "voice.kws.install" | "voice.kws.cancel" | "voice.kws.uninstall"
-            | "voice.asr.status" | "voice.asr.install" | "voice.asr.cancel" | "voice.asr.uninstall"
-            | "voice.config.set" | "voice.speak" | "voice.stop" | "voice.transcribe"
-            | "ext.channels.put" | "ext.channels.remove" | "ext.channels.test" | "ext.channels.send"
-            | "ext.channels.weixin.qr_start" | "ext.channels.weixin.qr_poll"
-            | "evolution.reflect"
-            | "host.driver.status" | "host.driver.install" | "host.driver.cancel"
-            | "host.driver.uninstall" | WITNESS_BIND)
-}
-
-fn input_limit(kind: &str) -> usize {
-    match kind {
-        // JSON/Base64 wire envelopes, not business limits. The 50 MB attachment limit
-        // lives in @pios/contracts: 50 MiB encodes to 69,905,068 bytes before JSON framing.
-        "import.put" => 70 * 1024 * 1024,
-        "import.upload.chunk" => 8 * 1024 * 1024, // 4 MiB chunk plus Base64 and JSON overhead.
-        "desktop.files.push" => 18 * 1024 * 1024,
-        "voice.transcribe" => 18 * 1024 * 1024,
-        "voice.mode.transcribe" => 6 * 1024 * 1024,
-        "skills.import.bundle" | "skills.import.zip" => 16 * 1024 * 1024,
-        _ => DEFAULT_INPUT_LIMIT,
-    }
-}
-
-fn command_timeout(kind: &str) -> Duration {
-    if is_voice_mode(kind) {
-        return if kind == "voice.mode.transcribe" { Duration::from_secs(15) }
-            else { Duration::from_millis(2_000) };
-    }
-    let limit = match kind {
-        "import.put" | "import.upload.commit" | "import.batch_normalize" | "import.video_frames" => 120,
-        "peer.ask" => 130,
-        "peer.connect" | "remote.tailscale.status" | "remote.tailscale.install"
-        | "remote.tailscale.cancel" | "remote.tailscale.login" => 35,
-        "peer.ping" | "remote.configure" | "remote.pair.create" | "peer.pair.create" => 20,
-        "import.upload.begin" | "import.upload.chunk" | "import.read_chunk" => 45,
-        "account.select" => 310,
-        "desktop.runtime.status" | "desktop.runtime.install" | "desktop.runtime.cancel" | "desktop.runtime.open" => 30,
-        "desktop.control" => 65,
-        "desktop.view" => 15,
-        "desktop.files.list" | "desktop.files.push" | "desktop.files.pull" | "desktop.files.remove" => 45,
-        "desktop.status" | "desktop.start" | "desktop.stop" | "desktop.reset" | "desktop.remove" | "desktop.cancel" => 180,
-        "memory.hindsight.start" => 240,
-        "memory.hindsight.install" | "memory.hindsight.status" => 30,
-        "memory.hindsight.stop" | "memory.hindsight.configure"
-        | "memory.hindsight.cancel" | "memory.hindsight.rebuild" | "memory.hindsight.consolidate" => 180,
-        "runtime.quota.refresh" => 90,
-        "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
-        "mcp.test" | "host.driver.cancel" | "host.driver.uninstall" => 20,
-        "voice.asr.install" | "voice.asr.uninstall" | "voice.tts.install" | "voice.tts.uninstall"
-        | "voice.kws.install" | "voice.kws.uninstall" => 30,
-        "voice.speak" => 185,
-        "ext.channels.weixin.qr_poll" => 45,
-        "skills.import.bundle" | "skills.import.zip" | "mcp.stdio.test"
-        | "routine.put" | "routine.remove" | "routine.run_now"
-        | "voice.config.set" | "voice.transcribe"
-        | "ext.channels.put" | "ext.channels.remove" | "ext.channels.test" | "ext.channels.send"
-        | "ext.channels.weixin.qr_start"
-        | "evolution.reflect" => 30,
-        // Takeover can drain a 30s page operation before the 30s handoff. Neither waits on the user.
-        "browser.takeover" => 65,
-        "browser.release" => 35,
-        "events.after" | "stream.after" => 30,
-        "voice.stop" | "segment.rename" | "segment.remove" => 10,
-        WITNESS_BIND => 5,
-        _ => 10,
-    };
-    Duration::from_secs(limit)
-}
 
 // Requests and replies are authenticated over their actual wire bytes, not reserialized JSON.
 struct Exchange<'a> {
@@ -146,31 +50,20 @@ pub(crate) struct CommandFailure {
     pub unsent: bool,
 }
 
-impl Bootstrap {
-    pub(crate) fn dispatch(
-        &self, command: &Value, alive: impl Fn() -> bool,
-    ) -> std::result::Result<Value, CommandFailure> {
-        self.dispatch_until(command, alive, None)
+impl IpcTransport {
+    #[cfg(test)]
+    pub fn command(&self, command: Value) -> Result<Value> {
+        self.dispatch_until(&command, || true, None).map_err(|err| err.code)
     }
 
     pub(crate) fn dispatch_until(
         &self, command: &Value, alive: impl Fn() -> bool, deadline: Option<Instant>,
     ) -> std::result::Result<Value, CommandFailure> {
-        let mut unsent = true;
-        self.exchange(command, deadline, || {
-            if !alive() { return Err(UNAVAILABLE); }
-            // Once handed to HTTP, even a timeout or invalid reply is ambiguous.
-            unsent = false;
-            Ok(())
-        }).map_err(|code| CommandFailure { code, unsent: unsent && code == UNAVAILABLE })
+        let mut unsent = false;
+        self.exchange(command, deadline, alive, &mut unsent).map_err(|code| CommandFailure { code, unsent })
     }
 
-    #[cfg(test)]
-    pub fn command(&self, command: Value) -> Result<Value> {
-        self.exchange(&command, None, || Ok(()))
-    }
-
-    fn exchange(&self, command: &Value, deadline: Option<Instant>, before_send: impl FnOnce() -> Result<()>) -> Result<Value> {
+    fn exchange(&self, command: &Value, deadline: Option<Instant>, alive: impl Fn() -> bool, unsent: &mut bool) -> Result<Value> {
         let kind = command.get("kind").and_then(Value::as_str).ok_or("bad_request")?;
         let deadline = if is_voice_mode(kind) {
             let at = Instant::now() + command_timeout(kind);
@@ -178,24 +71,22 @@ impl Bootstrap {
         } else { deadline };
         let within = |max: Duration| {
             let timeout = deadline.map_or(max, |at| max.min(at.saturating_duration_since(Instant::now())));
-            if timeout.is_zero() { Err(UNAVAILABLE) } else { Ok(timeout) }
+            if timeout.is_zero() { Err(IPC_TIMEOUT) } else { Ok(timeout) }
         };
         let p = product();
-        self.validate(&p)?;
+        self.boot.validate(&p)?;
+        let _permit = self.admission.enter(lane(kind))?;
         let body = serde_json::to_vec(command).map_err(|_| "bad_request")?;
         if body.len() > input_limit(kind) { return Err("bad_request"); }
         if requires_verification(kind) {
-            self.verify_with_timeout(within(Duration::from_secs(3))?)?;
+            self.verify(within(Duration::from_secs(3))?)?;
         }
         let origin = if cfg!(windows) { &p.windows_origin } else { &p.desktop_origin };
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| UNAVAILABLE)?.as_millis().to_string();
         let (_, nonce) = p.hello()?;
-        let exchange = Exchange { boot: self, product: &p, origin, nonce, stamp };
-        let url = format!("http://{}:{}{}", p.host, self.port, p.command_path);
-        let client = Client::builder()
-            .connect_timeout(within(Duration::from_secs(3))?).no_proxy().redirect(Policy::none())
-            .retry(reqwest::retry::never())
-            .build().map_err(|_| UNAVAILABLE)?;
+        let exchange = Exchange { boot: &self.boot, product: &p, origin, nonce, stamp };
+        let url = format!("http://{}:{}{}", p.host, self.boot.port, p.command_path);
+        let client = &self.client;
         let mut request = client.post(url);
         if body.len() > DEFAULT_INPUT_LIMIT {
             let envelope = format!("import.put:{}", body.len());
@@ -208,8 +99,12 @@ impl Bootstrap {
             .header("X-Pios-Challenge", exchange.nonce.as_str())
             .header("X-Pios-Time", exchange.stamp.as_str())
             .timeout(within(command_timeout(kind))?).body(body).build().map_err(|_| UNAVAILABLE)?;
-        before_send()?;
-        let res = client.execute(res).map_err(|_| UNAVAILABLE)?;
+        if !alive() { *unsent = true; return Err(UNAVAILABLE); }
+        let res = client.execute(res).map_err(|err| {
+            *unsent = err.is_connect() && !err.is_timeout() && !alive();
+            ipc_transport::classify(err)
+        })?;
+        let res = ipc_transport::check_busy(res)?;
         if res.status().as_u16() != 200 ||
             res.headers().get("content-type").and_then(|v| v.to_str().ok()) != Some("application/json") ||
             res.headers().get_all("x-pios-proof").iter().count() != 1 {
@@ -217,10 +112,10 @@ impl Bootstrap {
         }
         let proof = res.headers().get("x-pios-proof").and_then(|v| v.to_str().ok()).ok_or(MISMATCH)?.to_owned();
         let mut data = Vec::new();
-        res.take(RESULT_LIMIT + 1).read_to_end(&mut data).map_err(|_| UNAVAILABLE)?;
+        res.take(RESULT_LIMIT + 1).read_to_end(&mut data).map_err(ipc_transport::read_error)?;
         if data.len() as u64 > RESULT_LIMIT { return Err(MISMATCH); }
         let reply = exchange.accept(kind, &data, &proof)?;
-        if is_voice_mode(kind) && deadline.is_some_and(|at| Instant::now() >= at) { return Err(UNAVAILABLE); }
+        if is_voice_mode(kind) && deadline.is_some_and(|at| Instant::now() >= at) { return Err(IPC_TIMEOUT); }
         Ok(reply)
     }
 }
@@ -261,7 +156,7 @@ mod tests {
 
     #[test]
     fn only_mode_transcribe_gets_the_larger_bounded_envelope_and_deadline() {
-        let boot = super::super::tests::sample();
+        let boot = IpcTransport::new(super::super::tests::sample()).unwrap();
         assert!(command_timeout("voice.speak").as_secs() >= 45);
         for kind in ["voice.tts.install", "voice.tts.uninstall", "voice.tts.status", "voice.tts.cancel",
                      "voice.kws.install", "voice.kws.uninstall", "voice.kws.status", "voice.kws.cancel",
@@ -280,9 +175,9 @@ mod tests {
             let overhead = serde_json::to_vec(&command).unwrap().len();
             // Expired by construction: exactly the limit passes size validation but
             // cannot reach verification or HTTP; one extra byte fails size validation.
-            for (length, expected) in [(size, UNAVAILABLE), (size + 1, "bad_request")] {
+            for (length, expected) in [(size, IPC_TIMEOUT), (size + 1, "bad_request")] {
                 command["padding"] = "A".repeat(length - overhead).into();
-                assert_eq!(boot.exchange(&command, Some(Instant::now()), || panic!("offline")), Err(expected));
+                assert_eq!(boot.exchange(&command, Some(Instant::now()), || panic!("offline"), &mut false), Err(expected));
             }
         }
         assert_eq!(input_limit("voice.mode.transcribe.extra"), DEFAULT_INPUT_LIMIT);
@@ -308,7 +203,8 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         boot.port = listener.local_addr().unwrap().port();
         let command = serde_json::json!({"kind": "runtime.view"});
-        match boot.dispatch(&command, || false) {
+        let transport = IpcTransport::new(boot).unwrap();
+        match transport.dispatch_until(&command, || false, None) {
             Err(failure) => assert!(failure.unsent),
             Ok(_) => panic!("command sent to an offline generation"),
         }
@@ -334,7 +230,7 @@ mod tests {
                 received.store(true, Ordering::Relaxed);
                 let _ = stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             });
-            match boot.dispatch(&command, || true) {
+            match transport.dispatch_until(&command, || true, None) {
                 Err(failure) => assert!(!failure.unsent),
                 Ok(_) => panic!("unsigned result accepted"),
             }

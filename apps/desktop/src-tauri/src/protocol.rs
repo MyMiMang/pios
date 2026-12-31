@@ -1,4 +1,4 @@
-use reqwest::{blocking::Client, redirect::Policy};
+use reqwest::blocking::Client;
 use ring::{hmac, rand::{SecureRandom, SystemRandom}};
 use serde::{Deserialize, Serialize};
 use std::{io::Read, time::Duration};
@@ -196,7 +196,7 @@ impl Bootstrap {
         Ok(identity)
     }
 
-    pub(crate) fn verify_with_timeout(&self, timeout: Duration) -> Result<Identity> {
+    pub(crate) fn verify_with_timeout(&self, client: &Client, timeout: Duration) -> Result<Identity> {
         let p = product();
         self.validate(&p)?;
         let origin = if cfg!(windows) { &p.windows_origin } else { &p.desktop_origin };
@@ -205,17 +205,16 @@ impl Bootstrap {
         let challenge = hex::encode(nonce);
         let mac = self.authorization(origin, &challenge)?;
         let url = format!("http://{}:{}{}", p.host, self.port, p.handshake_path);
-        let client = Client::builder().timeout(timeout)
-            .redirect(Policy::none()).no_proxy().retry(reqwest::retry::never()).build().map_err(|_| UNAVAILABLE)?;
         let res = client.post(url).header("Origin", origin.as_str())
             .header("Authorization", format!("Pios-HMAC {mac}"))
-            .header("X-Pios-Challenge", challenge.as_str()).body("").send().map_err(|_| UNAVAILABLE)?;
+            .header("X-Pios-Challenge", challenge.as_str()).body("").timeout(timeout).send().map_err(crate::ipc_transport::classify)?;
+        let res = crate::ipc_transport::check_busy(res)?;
         if res.status().as_u16() != 200 ||
             res.headers().get("content-type").and_then(|h| h.to_str().ok()) != Some("application/json") {
             return Err(MISMATCH);
         }
         let mut data = Vec::new();
-        res.take(4097).read_to_end(&mut data).map_err(|_| UNAVAILABLE)?;
+        res.take(4097).read_to_end(&mut data).map_err(crate::ipc_transport::read_error)?;
         if data.len() > 4096 { return Err(MISMATCH); }
         self.accept(origin, &challenge, &data)
     }
@@ -223,8 +222,18 @@ impl Bootstrap {
 
 #[path = "business.rs"]
 mod business;
-pub(crate) use business::is_voice_mode;
-pub(crate) use business::{CommandFailure, WITNESS_BIND};
+pub(crate) use crate::ipc_policy::{is_voice_mode, WITNESS_BIND};
+pub(crate) use business::CommandFailure;
+
+#[cfg(test)]
+impl Bootstrap {
+    pub(crate) fn for_listener(port: u16, id: &str) -> Self {
+        let mut boot = tests::sample();
+        boot.identity.boot_id = id.repeat(32);
+        boot.port = port;
+        boot
+    }
+}
 
 #[cfg(test)]
 mod tests {
