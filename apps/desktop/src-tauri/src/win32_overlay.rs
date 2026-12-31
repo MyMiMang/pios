@@ -1,5 +1,7 @@
 //! Native status and pointer surfaces. Only the message thread owns GDI and HWND lifetimes.
-use crate::win32_ffi::{overlay::*, to_wide};
+use crate::host_overlay::{windows_origin, WindowsPlacement};
+use crate::win32_ffi::{capture::{GetWindowRect, Rect as WindowRect}, input::{GetCursorPos, GetSystemMetrics, InputPoint}, overlay::*, to_wide};
+use std::cell::Cell;
 use std::ptr::{null, null_mut};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -10,6 +12,33 @@ const HEIGHT: i32 = 44;
 const CYAN: u32 = 0xff35daff;
 const LIFE: Duration = Duration::from_millis(3400);
 const RING: Duration = Duration::from_millis(360);
+
+const DRAG_TIMER: usize = 2;
+#[link(name = "user32")]
+extern "system" {
+    fn SetCapture(hwnd: isize) -> isize;
+    fn ReleaseCapture() -> i32;
+    fn GetCapture() -> isize;
+    fn GetAsyncKeyState(key: i32) -> i16;
+    fn MonitorFromPoint(point: Point, flags: u32) -> isize;
+    fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BarButton { Stop, Approval }
+
+#[derive(Clone, Copy)]
+struct Drag { offset: Point, last: Point, physical_button: i32 }
+
+#[derive(Clone, Copy)]
+struct Placement { origin: Point, monitor: isize, id: u32 }
+
+// These are accessed only by the HWND owner, with no borrowed state across Win32 calls.
+thread_local! {
+    static PLACEMENT: Cell<Option<Placement>> = const { Cell::new(None) };
+    static DRAG: Cell<Option<Drag>> = const { Cell::new(None) };
+    static BUTTON: Cell<Option<BarButton>> = const { Cell::new(None) };
+}
 
 #[derive(Clone, Copy)]
 struct Cursor { x: i32, y: i32, start: Instant, ripple: bool }
@@ -120,6 +149,71 @@ unsafe fn run() {
     GdiplusShutdown(token);
 }
 
+fn button_at(l: isize, phase: i32) -> Option<BarButton> {
+    let x = i32::from(l as i16);
+    let y = i32::from((l >> 16) as i16);
+    if !(6..38).contains(&y) { return None; }
+    if (398..458).contains(&x) { Some(BarButton::Stop) }
+    else if phase == 5 && (282..354).contains(&x) { Some(BarButton::Approval) }
+    else { None }
+}
+
+fn bar_origin() -> Option<Point> {
+    use crate::win32_capture::monitor_work_area;
+    let mut area = Rect::default();
+    if unsafe { SystemParametersInfoW(0x30, 0, (&mut area as *mut Rect).cast(), 0) } == 0 { return None; }
+    let primary = [area.left, area.top, area.right, area.bottom];
+    let saved = PLACEMENT.get();
+    let custom: Option<WindowsPlacement> = saved.and_then(|p| {
+        let (current, area) = monitor_work_area(p.monitor)?;
+        (p.id == current).then_some(([p.origin.x, p.origin.y], area))
+    });
+    let [x, y] = windows_origin([WIDTH, HEIGHT], primary, custom);
+    let origin = Point { x, y };
+    PLACEMENT.set(saved.filter(|_| custom.is_some()).map(|p| Placement { origin, ..p }));
+    Some(origin)
+}
+
+unsafe fn start_drag(hwnd: isize) {
+    let mut start = InputPoint::default();
+    let mut frame = WindowRect::default();
+    if GetCursorPos(&mut start) == 0 || GetWindowRect(hwnd, &mut frame) == 0 { return; }
+    let offset = Point { x: start.x.saturating_sub(frame.left), y: start.y.saturating_sub(frame.top) };
+    SetCapture(hwnd);
+    // Background mouse capture alone can lose moves over another process's window.
+    // A short timer samples the physical left button and cursor only during this drag.
+    if SetTimer(hwnd, DRAG_TIMER, 16, None) == 0 {
+        if GetCapture() == hwnd { ReleaseCapture(); }
+        return;
+    }
+    // GetAsyncKeyState reports the physical button, unlike WM_LBUTTONDOWN.
+    let physical_button = if GetSystemMetrics(23) != 0 { 2 } else { 1 }; // SM_SWAPBUTTON
+    DRAG.set(Some(Drag { offset, last: Point { x: start.x, y: start.y }, physical_button }));
+}
+
+unsafe fn end_drag(hwnd: isize) {
+    DRAG.set(None);
+    KillTimer(hwnd, DRAG_TIMER);
+    if GetCapture() == hwnd { ReleaseCapture(); }
+}
+
+unsafe fn move_drag(hwnd: isize) {
+    let Some(drag) = DRAG.get() else { return; };
+    if GetAsyncKeyState(drag.physical_button) >= 0 { end_drag(hwnd); return; }
+    let mut cursor = InputPoint::default();
+    if GetCursorPos(&mut cursor) == 0 || (cursor.x == drag.last.x && cursor.y == drag.last.y) { return; }
+    let last = Point { x: cursor.x, y: cursor.y };
+    DRAG.set(Some(Drag { last, ..drag }));
+    let monitor = MonitorFromPoint(last, 2); // MONITOR_DEFAULTTONEAREST
+    if let Some((id, _)) = crate::win32_capture::monitor_work_area(monitor) {
+        let pos = Point { x: cursor.x.saturating_sub(drag.offset.x), y: cursor.y.saturating_sub(drag.offset.y) };
+        let previous = PLACEMENT.replace(Some(Placement { origin: pos, monitor, id }));
+        if bar_origin().is_none_or(|p| SetWindowPos(hwnd, 0, p.x, p.y, 0, 0, 0x0015) == 0) {
+            PLACEMENT.set(previous);
+        }
+    }
+}
+
 unsafe extern "system" fn window_proc(hwnd: isize, msg: u32, w: usize, l: isize) -> isize {
     match msg {
         0x21 => return 3, // WM_MOUSEACTIVATE -> MA_NOACTIVATE
@@ -129,19 +223,43 @@ unsafe extern "system" fn window_proc(hwnd: isize, msg: u32, w: usize, l: isize)
             state().cursor_dirty = true;
             refresh();
         }
-        0x202 => { // WM_LBUTTONUP
+        0x007e | 0x001a if state().windows[0] == hwnd => { // WM_DISPLAYCHANGE / WM_SETTINGCHANGE
+            state().bar_dirty = true;
+            refresh();
+        }
+        0x0201 => { // WM_LBUTTONDOWN
             let s = state();
             if s.windows[0] != hwnd || s.displayed != Some(s.revision) { return 0; }
-            let (phase, main) = (s.phase, s.main);
+            let button = button_at(l, s.phase);
             drop(s);
-            let x = l as i16 as i32;
-            let y = (l >> 16) as i16 as i32;
-            if !(6..38).contains(&y) { return 0; }
-            if (398..458).contains(&x) {
-                crate::host_native::stop_from_native(2);
-            } else if phase == 5 && (282..354).contains(&x) && main != 0 {
-                ShowWindow(main, 9); // SW_RESTORE
-                SetForegroundWindow(main);
+            BUTTON.set(button);
+            if button.is_none() { start_drag(hwnd); }
+        }
+        0x0200 if state().windows[0] == hwnd => move_drag(hwnd), // WM_MOUSEMOVE
+        0x0113 if w == DRAG_TIMER => move_drag(hwnd),
+        0x0215 if state().windows[0] == hwnd => { // WM_CAPTURECHANGED
+            DRAG.set(None);
+            KillTimer(hwnd, DRAG_TIMER);
+        }
+        0x001f if state().windows[0] == hwnd => { // WM_CANCELMODE
+            BUTTON.set(None);
+            end_drag(hwnd);
+        }
+        0x0202 => { // WM_LBUTTONUP
+            let s = state();
+            if s.windows[0] != hwnd { return 0; }
+            let (phase, main, current) = (s.phase, s.main, s.displayed == Some(s.revision));
+            drop(s);
+            end_drag(hwnd);
+            let pressed = BUTTON.take();
+            if !current || pressed != button_at(l, phase) { return 0; }
+            match pressed {
+                Some(BarButton::Stop) => crate::host_native::stop_from_native(2),
+                Some(BarButton::Approval) if main != 0 => {
+                    ShowWindow(main, 9); // SW_RESTORE
+                    SetForegroundWindow(main);
+                }
+                _ => {}
             }
         }
         _ => return DefWindowProcW(hwnd, msg, w, l),
@@ -158,10 +276,10 @@ unsafe fn refresh() {
     s.cursor_dirty = false;
     drop(s);
     if let Some((revision, phase, text)) = status {
-        let mut area = Rect::default();
-        let ok = phase != 0 && SystemParametersInfoW(0x30, 0, (&mut area as *mut Rect).cast(), 0) != 0
-            && paint(bar, Point { x: area.left + (area.right - area.left - WIDTH) / 2, y: area.top + 12 },
-                WIDTH, HEIGHT, |g| draw_bar(g, phase, &text));
+        let origin = bar_origin();
+        let ok = phase != 0 && origin.is_some_and(|pos| paint(bar, pos,
+            WIDTH, HEIGHT, |g| draw_bar(g, phase, &text)));
+        if !ok { BUTTON.set(None); end_drag(bar); }
         state().displayed = ok.then_some(revision);
         ShowWindow(bar, if ok { 4 } else { 0 }); // SW_SHOWNOACTIVATE / SW_HIDE
     }

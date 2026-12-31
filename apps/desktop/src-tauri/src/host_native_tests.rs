@@ -198,6 +198,21 @@ fn macos_display_geometry() {
     assert!(monitors.iter().all(|d| d.pixel_width > 0 && d.pixel_height > 0));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires an unlocked macOS desktop, non-sensitive foreground window and Screen Recording permission"]
+fn live_capture_selects_the_real_foreground_display() {
+    let snap = witness(true).expect("unlocked, non-sensitive foreground");
+    let window = snap.frontmost_window_id.expect("foreground window ID");
+    let expected = platform::display_for_window(window).expect("foreground intersects an active display");
+    let reply = dispatch(br#"{"op":"capture","maxEdge":320}"#, Instant::now() + Duration::from_secs(5));
+    // Do not print images, window titles or desktop contents, even on failure.
+    assert_eq!(reply["ok"].as_bool(), Some(true), "capture failed: {:?}", reply["code"].as_str());
+    assert_eq!(reply["displayId"].as_u64(), Some(u64::from(expected)));
+    assert!(reply["displays"].as_array().unwrap().iter().any(|d| d["displayId"] == expected));
+    assert!(reply["imageBase64"].as_str().unwrap().starts_with("/9j/"));
+}
+
 #[test]
 fn offscreen_production_jpeg() {
     let jpeg = native(3, &Value::Null, 0).unwrap();
@@ -229,7 +244,10 @@ fn capture_reply_includes_same_generation_foreground_metadata() {
     let expected_gen = snap.focus_generation.clone();
     assert!(!expected_gen.is_empty());
     let mut reply = json!({ "ok": true, "width": 1280, "height": 720, "mimeType": "image/jpeg" });
-    attach_capture_metadata(&mut reply, &display, &snap, "cap-1");
+    let entries = json!([{ "displayId": 1, "index": 0, "isPrimary": true },
+        { "displayId": 7, "index": 1, "isPrimary": false, "scale": 2.0 }]);
+    attach_capture_metadata(&mut reply, &display, &snap, "cap-1", entries.clone());
+    assert_eq!(reply["displays"], entries);
     assert_eq!(reply["displayId"], 7);
     assert_eq!(reply["scale"], 2.0);
     assert_eq!(reply["focusGeneration"], expected_gen);
@@ -238,6 +256,36 @@ fn capture_reply_includes_same_generation_foreground_metadata() {
     assert_eq!(reply["frontmostTitle"], "Search");
     assert_eq!(reply["frontmostPid"], 4242);
     assert_eq!(reply["frontmostWindowId"], 9001);
+}
+
+#[test]
+fn capture_display_respects_explicit_and_frontmost_selection() {
+    let display = |id, primary| Display { display_id: id, is_primary: primary,
+        logical_bounds: Bounds { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }, pixel_width: 1, pixel_height: 1 };
+    let displays = [display(2, false), display(1, true)];
+    let selected = |requested, auto: fn() -> Option<u32>| capture_display(&displays, requested, auto).map(|d| d.display_id);
+    fn no_lookup() -> Option<u32> { panic!("explicit id must not probe the foreground") }
+    assert_eq!(selected(Some(1), no_lookup), Ok(1));
+    assert_eq!(selected(Some(3), no_lookup), Err("display_unavailable"));
+    assert_eq!(selected(None, || Some(2)), Ok(2));
+    assert_eq!(selected(None, || Some(3)), Ok(1));
+    assert_eq!(selected(None, || None), Ok(1));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn cross_screen_window_chooses_the_largest_positive_intersection() {
+    #[repr(C)]
+    struct Rect { origin: [f64; 2], size: [f64; 2] }
+    extern "C" {
+        fn pios_host_largest_intersection(window: Rect, screens: *const Rect, count: u32) -> u32;
+    }
+    let rect = |x, w| Rect { origin: [x, 0.0], size: [w, 80.0] };
+    let screens = [rect(0.0, 100.0), rect(-100.0, 100.0)];
+    let pick = |window| unsafe { pios_host_largest_intersection(window, screens.as_ptr(), 2) };
+    assert_eq!(pick(rect(-60.0, 80.0)), 1);
+    assert_eq!(pick(rect(-20.0, 80.0)), 0);
+    assert_eq!(pick(rect(100.0, 80.0)), u32::MAX);
 }
 
 #[test]

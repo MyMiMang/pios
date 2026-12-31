@@ -214,6 +214,77 @@ void pios_overlay_cursor(double global_x, double global_y, bool ripple) {
 
 uint32_t pios_overlay_window(void) { return atomic_load(&number); }
 
+static BOOL customOrigin;
+static NSPoint savedTopLeft;
+static NSNumber *savedScreen;
+
+static void positionCapsule(void) {
+    if (!panel) return;
+    NSScreen *target = nil;
+    if (customOrigin) {
+        for (NSScreen *screen in NSScreen.screens) {
+            if ([screen.deviceDescription[@"NSScreenNumber"] isEqual:savedScreen]) { target = screen; break; }
+        }
+        if (!target) { customOrigin = NO; savedScreen = nil; }
+    }
+    target = target ?: NSScreen.screens.firstObject; // Menu bar display, not the key window's display.
+    if (!target) return;
+    NSRect area = target.visibleFrame;
+    NSPoint origin = savedTopLeft;
+    pios_overlay_origin(&origin.x, &origin.y, panel.frame.size.width, panel.frame.size.height,
+        NSMinX(area), NSMaxY(area), NSMaxX(area), NSMinY(area), customOrigin);
+    if (customOrigin) savedTopLeft = origin;
+    [panel setFrameTopLeftPoint:origin];
+}
+
+static NSScreen *nearestScreen(NSPoint point) {
+    NSScreen *best = nil;
+    double distance = INFINITY;
+    for (NSScreen *screen in NSScreen.screens) {
+        NSRect frame = screen.frame;
+        double dx = MAX(0, MAX(NSMinX(frame) - point.x, point.x - NSMaxX(frame)));
+        double dy = MAX(0, MAX(NSMinY(frame) - point.y, point.y - NSMaxY(frame)));
+        double squared = dx * dx + dy * dy;
+        if (squared < distance) { best = screen; distance = squared; }
+    }
+    return best;
+}
+
+@interface PIOSCapsuleSurface : NSVisualEffectView
+@end
+@implementation PIOSCapsuleSurface {
+    BOOL dragging;
+    NSPoint offset;
+}
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    for (NSView *view = hit; view && view != self; view = view.superview) {
+        if ([view isKindOfClass:NSButton.class]) return hit;
+    }
+    return hit ? self : nil;
+}
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint point = [panel convertPointToScreen:event.locationInWindow];
+    NSRect frame = panel.frame;
+    offset = NSMakePoint(point.x - NSMinX(frame), point.y - NSMaxY(frame));
+    dragging = YES;
+}
+- (void)mouseDragged:(NSEvent *)event {
+    (void)event;
+    if (!dragging || !panel.isVisible) return;
+    NSPoint point = NSEvent.mouseLocation;
+    NSScreen *screen = nearestScreen(point);
+    if (!screen) return;
+    savedTopLeft = NSMakePoint(point.x - offset.x, point.y - offset.y);
+    savedScreen = screen.deviceDescription[@"NSScreenNumber"];
+    customOrigin = YES;
+    positionCapsule();
+}
+- (void)mouseUp:(NSEvent *)event { (void)event; dragging = NO; }
+@end
+
 static void build(void) {
     NSRect frame = NSMakeRect(0, 0, 460, 38);
     panel = [[PIOSHostPanel alloc] initWithContentRect:frame
@@ -227,7 +298,13 @@ static void build(void) {
     panel.opaque = NO;
     panel.backgroundColor = NSColor.clearColor;
     panel.releasedWhenClosed = NO;
-    NSVisualEffectView *surface = [[NSVisualEffectView alloc] initWithFrame:frame];
+    NSVisualEffectView *surface = [[PIOSCapsuleSurface alloc] initWithFrame:frame];
+    // Process-lifetime panel: neither status refresh nor display changes recreate it.
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notice) {
+        (void)notice;
+        positionCapsule();
+    }];
     if (@available(macOS 10.14, *)) surface.material = NSVisualEffectMaterialHUDWindow;
     surface.blendingMode = NSVisualEffectBlendingModeBehindWindow;
     surface.state = NSVisualEffectStateActive;
@@ -278,12 +355,7 @@ void pios_overlay_apply(uint64_t version, int state, const char *utf8) {
         message.frame = NSMakeRect(32, 10, state == 5 ? 244 : 322, 18);
         dot.layer.backgroundColor = (state == 4 || state == 5 ? NSColor.systemOrangeColor :
             state == 3 ? NSColor.systemBlueColor : NSColor.systemGreenColor).CGColor;
-        NSScreen *screen = NSScreen.mainScreen;
-        if (screen) {
-            NSRect visible = screen.visibleFrame;
-            [panel setFrameTopLeftPoint:NSMakePoint(NSMidX(visible) - panel.frame.size.width / 2,
-                NSMaxY(visible) - 10)];
-        }
+        positionCapsule();
         [panel orderFrontRegardless];
     });
 }

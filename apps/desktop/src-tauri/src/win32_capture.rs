@@ -37,19 +37,46 @@ fn dpi(monitor: isize) -> u32 {
     }
 }
 
-extern "system" fn add_monitor(handle: isize, _: isize, _: *mut Rect, data: isize) -> i32 {
-    // EnumDisplayMonitors calls this synchronously on the enumerating thread.
-    let monitors = unsafe { &mut *(data as *mut Vec<Monitor>) };
+#[link(name = "user32")]
+extern "system" {
+    fn MonitorFromWindow(hwnd: isize, flags: u32) -> isize;
+}
+
+fn monitor_info(handle: isize) -> Option<MonitorInfo> {
     let mut info = MonitorInfo { size: size_of::<MonitorInfo>() as u32, ..Default::default() };
-    if monitors.len() == 128 || unsafe { GetMonitorInfoW(handle, &mut info) } == 0 { return 0; }
-    let bounds = info.bounds;
-    let width = bounds.right.saturating_sub(bounds.left);
-    let height = bounds.bottom.saturating_sub(bounds.top);
-    if width <= 0 || height <= 0 || info.device[0] == 0 { return 0; }
+    (handle != 0 && unsafe { GetMonitorInfoW(handle, &mut info) } != 0).then_some(info)
+}
+
+fn display_id(info: &MonitorInfo) -> Option<u32> {
     // Hash the device name, not the enumeration order or the transient HMONITOR.
     let id = info.device.iter().take_while(|&&c| c != 0)
         .fold(2166136261_u32, |h, &c| (h ^ u32::from(c)).wrapping_mul(16777619));
-    if id == 0 || monitors.iter().any(|m| m.id == id) { return 0; }
+    (info.device[0] != 0 && id != 0).then_some(id)
+}
+
+pub(super) fn monitor_work_area(handle: isize) -> Option<(u32, [i32; 4])> {
+    let info = monitor_info(handle)?;
+    let Rect { left, top, right, bottom } = info.work;
+    Some((display_id(&info)?, [left, top, right, bottom]))
+}
+
+pub(super) fn display_for_window(hwnd: u64) -> Option<u32> {
+    let hwnd = usize::try_from(hwnd).ok()? as isize;
+    if hwnd == 0 || unsafe { IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 } { return None; }
+    // MONITOR_DEFAULTTONULL; Win32 chooses the largest positive intersection.
+    display_id(&monitor_info(unsafe { MonitorFromWindow(hwnd, 0) })?)
+}
+
+extern "system" fn add_monitor(handle: isize, _: isize, _: *mut Rect, data: isize) -> i32 {
+    // EnumDisplayMonitors calls this synchronously on the enumerating thread.
+    let monitors = unsafe { &mut *(data as *mut Vec<Monitor>) };
+    if monitors.len() == 128 { return 0; }
+    let Some(info) = monitor_info(handle) else { return 0; };
+    let Some(id) = display_id(&info) else { return 0; };
+    let bounds = info.bounds;
+    let width = bounds.right.saturating_sub(bounds.left);
+    let height = bounds.bottom.saturating_sub(bounds.top);
+    if width <= 0 || height <= 0 || monitors.iter().any(|m| m.id == id) { return 0; }
     monitors.push(Monitor { id, primary: info.flags & 1 != 0, bounds, width, height, dpi: dpi(handle) });
     1
 }

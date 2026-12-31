@@ -13,6 +13,37 @@ pub(crate) enum Phase { Hidden, Listening, Looking, Acting, Stopped, AwaitingApp
 #[path = "host_overlay_tests.rs"]
 mod tests;
 
+// Coordinates here increase right and down. A lost saved display falls back to primary.
+fn capsule_origin(size: [f64; 2], primary: [f64; 4], custom: Option<([f64; 2], [f64; 4])>, margin: f64) -> [f64; 2] {
+    let (pos, [left, top, right, bottom]) = custom.unwrap_or_else(|| {
+        let [left, top, right, _] = primary;
+        ([(left + right - size[0]) / 2.0, top + margin], primary)
+    });
+    [pos[0].clamp(left, (right - size[0]).max(left)), pos[1].clamp(top, (bottom - size[1]).max(top))]
+}
+
+#[cfg(windows)]
+pub(crate) type WindowsPlacement = ([i32; 2], [i32; 4]);
+
+#[cfg(windows)]
+pub(crate) fn windows_origin(size: [i32; 2], primary: [i32; 4], custom: Option<WindowsPlacement>) -> [i32; 2] {
+    capsule_origin(size.map(f64::from), primary.map(f64::from),
+        custom.map(|(pos, area)| (pos.map(f64::from), area.map(f64::from))), 12.0).map(|v| v.floor() as i32)
+}
+
+#[cfg(target_os = "macos")]
+#[no_mangle]
+extern "C" fn pios_overlay_origin(x: *mut f64, y: *mut f64, width: f64, height: f64,
+    left: f64, top: f64, right: f64, bottom: f64, custom: bool) {
+    // AppKit supplies two distinct, initialized CGFloat locals (f64 on both targets).
+    unsafe {
+        let area = [left, -top, right, -bottom];
+        let [new_x, new_y] = capsule_origin([width, height], area, custom.then_some(([*x, -*y], area)), 10.0);
+        *x = new_x;
+        *y = -new_y;
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Overlay { revision: u64, visible: bool }
 

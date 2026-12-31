@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "macos", windows))]
+use crate::voice_hotkey_parse::Shortcut;
 use serde_json::Value;
 #[cfg(any(target_os = "macos", windows))]
 use serde_json::json;
@@ -19,13 +21,13 @@ fn notify(app: &tauri::AppHandle) {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use std::{cell::RefCell, ffi::c_void, ptr::null_mut};
+    use crate::voice_hotkey_parse::{switch, Shortcut, UNAVAILABLE};
+    use std::{cell::{Cell, RefCell}, ffi::c_void, ptr::null_mut};
     type Handle = *mut c_void;
-    pub const SHORTCUT: &str = "Option+Space";
     #[repr(C)]
     #[derive(PartialEq, Eq)]
     struct Pair(u32, u32);
-    const ID: Pair = Pair(u32::from_be_bytes(*b"PiOS"), 1);
+    const SIGNATURE: u32 = u32::from_be_bytes(*b"PiOS");
     #[link(name = "Carbon", kind = "framework")]
     extern "C" {
         fn GetApplicationEventTarget() -> Handle;
@@ -39,19 +41,23 @@ mod platform {
             size: u32, used: *mut u32, value: *mut Pair) -> i32;
     }
     // Carbon dispatch and all handle access are confined to the main thread.
+    type RegisteredKey = (Shortcut, (Handle, u32));
+    struct Registration { active: Option<RegisteredKey>, handler: Handle, app: tauri::AppHandle }
     thread_local! {
-        static ACTIVE: RefCell<Option<(Handle, Handle, tauri::AppHandle)>> = const { RefCell::new(None) };
+        static ACTIVE: RefCell<Option<Registration>> = const { RefCell::new(None) };
+        static SERIAL: Cell<u32> = const { Cell::new(0) };
     }
     extern "C" fn pressed(_: Handle, event: Handle, _: Handle) -> i32 {
         let mut id = Pair(0, 0);
         let status = unsafe { GetEventParameter(event, u32::from_be_bytes(*b"----"),
             u32::from_be_bytes(*b"hkid"), null_mut(), 8, null_mut(), &mut id) };
-        if status != 0 || id != ID {
-            return -9874;
-        }
-        if let Some(app) = ACTIVE.with_borrow(|s| s.as_ref().map(|v| v.2.clone())) {
-            super::notify(&app);
-        }
+        if status != 0 || id.0 != SIGNATURE { return -9874; }
+        let app = ACTIVE.with_borrow(|s| {
+            let current = s.as_ref()?;
+            let (_, (_, serial)) = current.active?;
+            (serial == id.1).then(|| current.app.clone())
+        });
+        if let Some(app) = app { super::notify(&app); }
         0
     }
     #[derive(Default)]
@@ -61,107 +67,137 @@ mod platform {
     }
     impl HotkeyState {
         pub fn stop(&self) {
-            if unsafe { pthread_main_np() } != 0 {
-                Self::remove();
-            } else if let Some(app) = self.app.get() {
-                let _ = app.run_on_main_thread(Self::remove);
+            let Some(app) = self.app.get() else { return; };
+            if unsafe { pthread_main_np() } != 0 { let _ = Self::configure(app, None, true); }
+            else {
+                let cloned = app.clone();
+                let _ = app.run_on_main_thread(move || { let _ = Self::configure(&cloned, None, true); });
             }
         }
-        fn remove() {
-            if let Some((key, handler, _)) = ACTIVE.take() {
-                unsafe {
-                    UnregisterEventHotKey(key);
-                    RemoveEventHandler(handler);
-                }
-            }
-        }
-        pub(super) fn start(&self, app: tauri::AppHandle) -> Result<(), &'static str> {
+        pub(super) fn set(&self, app: tauri::AppHandle, key: Option<Shortcut>) -> Result<(), &'static str> {
             self.app.get_or_init(|| app.clone());
-            if unsafe { pthread_main_np() } != 0 { return Self::install(app); }
+            if unsafe { pthread_main_np() } != 0 { return Self::configure(&app, key, false); }
             let (tx, rx) = std::sync::mpsc::channel();
             app.clone().run_on_main_thread(move || {
-                let _ = tx.send(Self::install(app));
+                let _ = tx.send(Self::configure(&app, key, false));
             }).map_err(|_| "hotkey-dispatch-failed")?;
             rx.recv().map_err(|_| "hotkey-dispatch-failed")?
         }
-        fn install(app: tauri::AppHandle) -> Result<(), &'static str> {
-            if ACTIVE.with_borrow(Option::is_some) {
-                return Ok(());
-            }
-            let (mut key, mut handler) = (null_mut(), null_mut());
-            let event = Pair(u32::from_be_bytes(*b"keyb"), 5);
-            unsafe {
-                let target = GetApplicationEventTarget();
-                if InstallEventHandler(target, pressed, 1, &event, null_mut(), &mut handler) != 0 {
-                    return Err("hotkey-handler-failed");
+        fn configure(app: &tauri::AppHandle, key: Option<Shortcut>, force_disarm: bool) -> Result<(), &'static str> {
+            let target = unsafe { GetApplicationEventTarget() };
+            ACTIVE.with_borrow_mut(|slot| {
+                if slot.is_none() && key.is_some() {
+                    let mut handler = null_mut();
+                    let event = Pair(u32::from_be_bytes(*b"keyb"), 5);
+                    if unsafe { InstallEventHandler(target, pressed, 1, &event, null_mut(), &mut handler) } != 0 {
+                        return Err(UNAVAILABLE);
+                    }
+                    *slot = Some(Registration { active: None, handler, app: app.clone() });
                 }
-                if RegisterEventHotKey(49, 0x0800, ID, target, 0, &mut key) != 0 {
-                    RemoveEventHandler(handler);
-                    return Err("hotkey-unavailable");
-                }
-            }
-            ACTIVE.set(Some((key, handler, app)));
-            Ok(())
+                let Some(current) = slot.as_mut() else { return Ok(()); };
+                let previous = current.active;
+                let result = switch(&mut current.active, key, |key| {
+                    let (code, mask) = key.carbon();
+                    let id = SERIAL.get().wrapping_add(1);
+                    SERIAL.set(id);
+                    let mut handle = null_mut();
+                    // Carbon reports already-occupied exclusive combinations.
+                    (unsafe { RegisterEventHotKey(code, mask, Pair(SIGNATURE, id), target, 1, &mut handle) } == 0)
+                        .then_some((handle, id))
+                }, |(handle, _)| unsafe { UnregisterEventHotKey(handle) == 0 });
+                super::set_listening(app, current.active.is_some() && !force_disarm, current.active != previous);
+                if current.active.is_none() && unsafe { RemoveEventHandler(current.handler) } == 0 { *slot = None; }
+                result
+            })
         }
     }
 }
 
 #[cfg(windows)]
 mod platform {
+    use crate::voice_hotkey_parse::{switch, Shortcut, UNAVAILABLE};
     use crate::win32_ffi::input::{GetCurrentThreadId, InputMessage, MsgWaitForMultipleObjects,
         PeekMessageW, PostThreadMessageW};
-    use std::{sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex}, thread, time::Duration};
-    pub const SHORTCUT: &str = "Ctrl+Shift+Space";
+    use std::{sync::{mpsc, Mutex}, thread};
     const WM_QUIT: u32 = 0x12;
     const WM_HOTKEY: u32 = 0x312;
+    const WM_CONFIGURE: u32 = 0x8001;
     #[link(name = "user32")]
     extern "system" {
         fn RegisterHotKey(hwnd: isize, id: i32, modifiers: u32, key: u32) -> i32;
         fn UnregisterHotKey(hwnd: isize, id: i32) -> i32;
     }
-    struct Worker {
-        tid: u32,
-        running: Arc<AtomicBool>,
-        thread: thread::JoinHandle<()>,
-    }
+    type Reply = mpsc::Sender<(Result<(), &'static str>, bool)>;
+    enum Command { Set(Option<Shortcut>, Reply), Stop }
+    struct Worker { tid: u32, tx: mpsc::Sender<Command>, thread: thread::JoinHandle<()> }
     #[derive(Default)]
     pub struct HotkeyState(Mutex<Option<Worker>>);
     impl HotkeyState {
         pub fn stop(&self) {
             if let Some(worker) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                worker.running.store(false, Ordering::Release);
-                if !worker.thread.is_finished() {
-                    unsafe { PostThreadMessageW(worker.tid, WM_QUIT, 0, 0); }
-                }
+                let _ = worker.tx.send(Command::Stop);
+                unsafe { PostThreadMessageW(worker.tid, WM_CONFIGURE, 0, 0); }
+                let _ = worker.thread.join();
             }
         }
-        pub(super) fn start(&self, app: tauri::AppHandle) -> Result<(), &'static str> {
+        pub(super) fn set(&self, app: tauri::AppHandle, key: Option<Shortcut>) -> Result<(), &'static str> {
             let mut slot = self.0.lock().map_err(|_| "hotkey-state-failed")?;
-            if slot.as_ref().is_some_and(|w| !w.thread.is_finished()) { return Ok(()); }
-            let (ready, rx) = mpsc::channel();
-            let running = Arc::new(AtomicBool::new(true));
-            let active = running.clone();
-            let thread = thread::Builder::new().name("voice-hotkey".into()).spawn(move || unsafe {
-                let mut msg: InputMessage = std::mem::zeroed();
-                PeekMessageW(&mut msg, 0, 0, 0, 0);
-                if RegisterHotKey(0, 1, 0x4006, 0x20) == 0 { return; }
-                if ready.send(GetCurrentThreadId()).is_ok() {
-                    while active.load(Ordering::Acquire) {
-                        if PeekMessageW(&mut msg, 0, 0, 0, 1) == 0 {
-                            // A finite wait also covers a failed quit post (queue quota).
-                            if MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 500, 0x04ff) == u32::MAX { break; }
-                        } else if msg.msg == WM_QUIT { break; }
-                        else if msg.msg == WM_HOTKEY && msg.w == 1 { super::notify(&app); }
+            if slot.as_ref().is_some_and(|w| w.thread.is_finished()) { *slot = None; }
+            if slot.is_none() && key.is_some() {
+                let (ready, tid_rx) = mpsc::channel();
+                let (tx, rx) = mpsc::channel();
+                let thread = thread::Builder::new().name("voice-hotkey".into())
+                    .spawn(move || run(&app, &rx, ready)).map_err(|_| UNAVAILABLE)?;
+                let tid = tid_rx.recv().map_err(|_| UNAVAILABLE)?;
+                *slot = Some(Worker { tid, tx, thread });
+            }
+            let Some(worker) = slot.as_ref() else { return Ok(()); };
+            let (tx, rx) = mpsc::channel();
+            worker.tx.send(Command::Set(key, tx)).map_err(|_| UNAVAILABLE)?;
+            unsafe { PostThreadMessageW(worker.tid, WM_CONFIGURE, 0, 0); }
+            let (result, active) = rx.recv().map_err(|_| UNAVAILABLE)?;
+            let idle = if !active { slot.take() } else { None };
+            if let Some(worker) = idle { let _ = worker.thread.join(); }
+            result
+        }
+    }
+
+    fn run(app: &tauri::AppHandle, rx: &mpsc::Receiver<Command>, ready: mpsc::Sender<u32>) {
+        unsafe {
+            let mut msg: InputMessage = std::mem::zeroed();
+            PeekMessageW(&mut msg, 0, 0, 0, 0);
+            if ready.send(GetCurrentThreadId()).is_err() { return; }
+            let mut active: Option<(Shortcut, i32)> = None;
+            let mut serial = 0;
+            'events: loop {
+                loop {
+                    match rx.try_recv() {
+                        Ok(Command::Set(key, reply)) => {
+                            let previous = active;
+                            let result = switch(&mut active, key, |key| {
+                                serial = (serial % 0xbfff) + 1;
+                                let (code, mask) = key.win32();
+                                (RegisterHotKey(0, serial, mask, code) != 0).then_some(serial)
+                            }, |id| UnregisterHotKey(0, id) != 0);
+                            super::set_listening(app, active.is_some(), previous != active);
+                            let registered = active.is_some();
+                            let _ = reply.send((result, registered));
+                            if !registered { return; }
+                        }
+                        Ok(Command::Stop) | Err(mpsc::TryRecvError::Disconnected) => break 'events,
+                        Err(mpsc::TryRecvError::Empty) => break,
                     }
                 }
-                UnregisterHotKey(0, 1);
-            }).map_err(|_| "hotkey-thread-failed")?;
-            let tid = rx.recv_timeout(Duration::from_millis(500)).map_err(|_| {
-                running.store(false, Ordering::Release);
-                "hotkey-unavailable"
-            })?;
-            *slot = Some(Worker { tid, running, thread });
-            Ok(())
+                if PeekMessageW(&mut msg, 0, 0, 0, 1) == 0 {
+                    // A finite wait covers a failed wake post (queue quota).
+                    if MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 500, 0x04ff) == u32::MAX { break; }
+                } else if msg.msg == WM_QUIT { break; }
+                else if msg.msg == WM_HOTKEY && active.is_some_and(|(_, id)| msg.w == id as usize) {
+                    super::notify(app);
+                }
+            }
+            if let Some((_, id)) = active { UnregisterHotKey(0, id); }
+            super::set_listening(app, false, true);
         }
     }
 }
@@ -232,14 +268,16 @@ impl HotkeyState {
         }
         self.stop();
     }
-    #[cfg(any(target_os = "macos", windows))]
-    fn start(&self, app: tauri::AppHandle) -> Result<(), &'static str> {
-        self.registration.start(app)?;
-        let mut e = self.hub.events.lock().map_err(|_| "hotkey-state-failed")?;
-        e.closed = false;
-        e.listening = true;
-        Ok(())
-    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn set_listening(app: &tauri::AppHandle, enabled: bool, changed: bool) {
+    use tauri::Manager;
+    let state = app.state::<HotkeyState>();
+    let mut e = state.hub.events.lock().unwrap_or_else(|err| err.into_inner());
+    if enabled { e.closed = false; }
+    e.listening = enabled;
+    if changed || !enabled { e.trigger = None; }
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -271,18 +309,24 @@ pub async fn voice_hotkey_wait(window: tauri::WebviewWindow, after_seq: Option<u
 }
 
 #[tauri::command]
-pub fn voice_hotkey_set(window: tauri::WebviewWindow, enabled: bool, state: tauri::State<'_, HotkeyState>)
+pub fn voice_hotkey_set(window: tauri::WebviewWindow, enabled: bool, shortcut: Option<String>, state: tauri::State<'_, HotkeyState>)
     -> Result<Value, &'static str> {
     crate::require_local(&window)?;
     #[cfg(any(target_os = "macos", windows))]
     {
         use tauri::Manager;
-        if enabled { state.start(window.app_handle().clone())?; } else { state.stop(); }
-        Ok(json!({"enabled":enabled,"shortcut":platform::SHORTCUT}))
+        let windows = cfg!(windows);
+        let key = shortcut.as_deref().map(Shortcut::parse).transpose()?.unwrap_or_else(|| Shortcut::default_for(windows));
+        state.registration.set(window.app_handle().clone(), enabled.then_some(key))?;
+        if !enabled {
+            // Also clear any trigger granted by the other native voice entry.
+            state.hub.events.lock().map_err(|_| "hotkey-state-failed")?.trigger = None;
+        }
+        Ok(json!({"enabled":enabled,"shortcut":key.canonical(windows)}))
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (enabled, state);
+        let _ = (enabled, shortcut, state);
         Err("unsupported")
     }
 }

@@ -134,6 +134,35 @@ static NSDictionary *displays(void) {
     return @{@"ok": @YES, @"displays": result};
 }
 
+// Select only a positive intersection. Equal areas retain the first active display.
+uint32_t pios_host_largest_intersection(CGRect window, const CGRect *screens, uint32_t count) {
+    uint32_t best = UINT32_MAX;
+    double area = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        CGRect hit = CGRectIntersection(window, screens[i]);
+        if (CGRectIsEmpty(hit)) continue;
+        double size = hit.size.width * hit.size.height;
+        if (size > area) { area = size; best = i; }
+    }
+    return best;
+}
+
+static CGDirectDisplayID displayForWindow(CGWindowID target) {
+    if (!target) return 0;
+    CGRect window = CGRectNull;
+    for (NSDictionary *info in pios_host_windows()) {
+        if ([info[(id)kCGWindowNumber] isEqual:@(target)]) { window = pios_host_window_rect(info); break; }
+    }
+    if (CGRectIsEmpty(window)) return 0;
+    CGDirectDisplayID ids[128];
+    uint32_t count = 0;
+    if (CGGetActiveDisplayList(128, ids, &count) != kCGErrorSuccess) return 0;
+    CGRect bounds[128];
+    for (uint32_t i = 0; i < count; ++i) bounds[i] = CGDisplayBounds(ids[i]);
+    uint32_t index = pios_host_largest_intersection(window, bounds, count);
+    return index < count ? ids[index] : 0;
+}
+
 static id ax(AXUIElementRef element, CFStringRef key) {
     CFTypeRef value = NULL;
     if (element) AXUIElementCopyAttributeValue(element, key, &value);
@@ -378,6 +407,7 @@ char *pios_host_call(int command, const uint8_t *json, size_t len, uint64_t budg
             case 1: response = capture([request[@"displayId"] unsignedIntValue], [request[@"maxEdge"] unsignedIntValue], [request[@"quality"] doubleValue], budget); break;
             case 2: response = pios_host_input_action(request[@"action"], [request[@"pid"] intValue], [request[@"window"] unsignedIntValue], [request[@"operation"] unsignedLongLongValue], [request[@"approved"] boolValue], budget); break;
             case 3: response = sampleJPEG(); break; // No bridge op; production codec self-test.
+            case 8: response = @{@"ok": @YES, @"displayId": @(displayForWindow([request[@"window"] unsignedIntValue]))}; break;
             default: response = pios_host_failure(@"bad_request"); break;
         }
         NSData *data = [NSJSONSerialization dataWithJSONObject:response options:0 error:NULL];
