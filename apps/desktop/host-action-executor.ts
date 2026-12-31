@@ -391,7 +391,8 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
                 application: captured.frontmostApp,
                 title: captured.frontmostTitle,
                 display: String(captured.displayId),
-                isPrimary: captured.logicalBounds.x === 0 && captured.logicalBounds.y === 0,
+                isPrimary: captured.displays?.find(d => d.displayId === captured.displayId)?.isPrimary ??
+                  (captured.logicalBounds.x === 0 && captured.logicalBounds.y === 0),
                 generation: captured.focusGeneration,
                 captureGeneration: captured.captureGeneration,
                 scale: captured.scale,
@@ -449,8 +450,9 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
       }
 
       if (name === "pi.host.input") {
-        const action: InputAction = parseInput(args, { allowScroll: true, allowClipboard: source !== "fast" });
-        if (action.kind === "clipboard") throw new HostGuardrailError("disallowed_tool");
+        const explicitDisplay = args.display !== undefined;
+        const parsed = parseInput(args, { allowScroll: true, allowClipboard: source !== "fast" });
+        if (parsed.kind === "clipboard") throw new HostGuardrailError("disallowed_tool");
         const stopState = await nativeBackend.emergencyStopState(signal);
         assertEmergencyClear(stopState);
         const cached = nativeBackend.lastCapture();
@@ -462,8 +464,13 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
           baseline.focusGeneration !== expectedGeneration && baseline.captureGeneration !== expectedGeneration) {
           throw new HostGuardrailError("focus_changed");
         }
+        const action = !explicitDisplay && "display" in parsed ? { ...parsed, display: String(baseline.displayId) } : parsed;
         if ("display" in action) await nativeBackend.displays(signal);
         const nativeAction = nativeBackend.toNativeAction(action);
+        if ("coordSpace" in nativeAction && nativeAction.coordSpace === "image" &&
+          nativeAction.displayId !== undefined && nativeAction.displayId !== baseline.displayId) {
+          throw new HostGuardrailError("focus_changed");
+        }
         const risk = classifyWithCapture(action, baseline, stopState, ctx.userIntent);
         return await dispatchNativeAction(nativeBackend, action, nativeAction, baseline, risk, inputSummary(action), res => {
           if (res.confirmed) recordInput(action, baseline.frontmostApp, baseline.frontmostTitle);

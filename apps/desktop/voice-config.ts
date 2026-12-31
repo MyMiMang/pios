@@ -7,6 +7,7 @@ import type { ModelPick, ModelRef } from "../../packages/contracts/src/organizat
 import type {
   VoiceCloudTtsProvider, VoiceCloudSttProvider, LocalAsrModelId, LocalTtsModelId, LocalTtsSpeakerId, VoiceConfigPatch, VoiceConfigView, VoiceSttMode, VoiceTtsMode, WakeWordPhrase,
 } from "../../packages/contracts/src/phase3.ts";
+import { normalizeVoiceHotkeyShortcut } from "../../packages/contracts/src/voice-hotkey.ts";
 import { assertWriter, createSecretBox, verifyChain, type Writer } from "../../packages/platform/src/index.ts";
 import { endpoint, type Runtime } from "../../packages/runtime/src/index.ts";
 
@@ -66,6 +67,7 @@ export type StoredVoiceConfig = {
   wakeWordEnabled: boolean;
   wakeWordPhrase: WakeWordPhrase;
   hotkeyEnabled: boolean;
+  hotkeyShortcut: string | null;
   sttMode: VoiceSttMode;
   localAsrModel: LocalAsrModelId;
   localLocale: "zh-CN" | "en-US";
@@ -90,6 +92,7 @@ function defaultConfig(platform: NodeJS.Platform): StoredVoiceConfig {
     wakeWordEnabled: false,
     wakeWordPhrase: "nihao_paisi",
     hotkeyEnabled: true,
+    hotkeyShortcut: null,
     sttMode: "off",
     localAsrModel: "sensevoice-small",
     localLocale: "zh-CN",
@@ -203,6 +206,7 @@ export function createVoiceConfig(writer: Writer, runtime: Runtime, deps: VoiceC
       wakeWordEnabled: typeof raw.wakeWordEnabled === "boolean" ? raw.wakeWordEnabled : base.wakeWordEnabled,
       wakeWordPhrase: validPhrase(raw.wakeWordPhrase) ? raw.wakeWordPhrase : base.wakeWordPhrase,
       hotkeyEnabled: typeof raw.hotkeyEnabled === "boolean" ? raw.hotkeyEnabled : base.hotkeyEnabled,
+      hotkeyShortcut: typeof raw.hotkeyShortcut === "string" ? normalizeVoiceHotkeyShortcut(raw.hotkeyShortcut, platform) : null,
       sttMode: raw.sttMode === "off" || raw.sttMode === "openai_compat" || raw.sttMode === "local_streaming" || raw.sttMode === "local_onnx" ? raw.sttMode : base.sttMode,
       localAsrModel: raw.localAsrModel === "paraformer-zh" || raw.localAsrModel === "sensevoice-small" ? raw.localAsrModel : base.localAsrModel,
       localLocale: raw.localLocale === "en-US" ? "en-US" : base.localLocale,
@@ -334,6 +338,15 @@ export function createVoiceConfig(writer: Writer, runtime: Runtime, deps: VoiceC
     if (patch.hotkeyEnabled !== undefined) {
       if (typeof patch.hotkeyEnabled !== "boolean") throw new CompanyError("bad_request", "Invalid hotkeyEnabled");
       next.hotkeyEnabled = patch.hotkeyEnabled;
+    }
+    const { hotkeyShortcut } = patch;
+    if (hotkeyShortcut === null || hotkeyShortcut === "") next.hotkeyShortcut = null;
+    else if (hotkeyShortcut !== undefined) {
+      const shortcut = typeof hotkeyShortcut === "string" ? normalizeVoiceHotkeyShortcut(hotkeyShortcut, platform) : null;
+      if (shortcut === null) throw new CompanyError("bad_request", "Invalid hotkeyShortcut", {
+        userDetail: "该快捷键不可用或与系统常用键冲突，请换一个组合键（需含修饰键，如 Option+Space 或 Cmd+Shift+V）。",
+      });
+      next.hotkeyShortcut = shortcut;
     }
     if (patch.localAsrModel !== undefined) {
       if (patch.localAsrModel !== "sensevoice-small" && patch.localAsrModel !== "paraformer-zh") throw new CompanyError("bad_request", "Invalid localAsrModel");

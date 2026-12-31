@@ -242,13 +242,13 @@ function parseBounds(value: unknown, code: string): HostBounds {
   return Object.freeze({ x, y, width, height });
 }
 
-function parseDisplay(value: unknown): HostNativeDisplay {
-  if (!isPlainObject(value)) fail("display_unavailable");
+function parseDisplay(value: unknown, code = "display_unavailable"): HostNativeDisplay {
+  if (!isPlainObject(value)) fail(code);
   const { displayId, index, isPrimary, logicalBounds, pixelWidth, pixelHeight, scale } = value;
   if (!validUint32(displayId) || !validUint32(index) || typeof isPrimary !== "boolean" ||
     !validPositiveInt(pixelWidth) || !validPositiveInt(pixelHeight) ||
-    typeof scale !== "number" || !Number.isFinite(scale) || scale <= 0 || scale > 10) fail("display_unavailable");
-  return Object.freeze({ displayId, index, isPrimary, logicalBounds: parseBounds(logicalBounds, "display_unavailable"),
+    typeof scale !== "number" || !Number.isFinite(scale) || scale <= 0 || scale > 10) fail(code);
+  return Object.freeze({ displayId, index, isPrimary, logicalBounds: parseBounds(logicalBounds, code),
     pixelWidth, pixelHeight, scale });
 }
 
@@ -275,8 +275,11 @@ function parseCapture(row: Record<string, unknown>): HostNativeCaptureResult {
     typeof frontmostTitle !== "string" || frontmostTitle.length > 4096 ||
     !(frontmostPid === null || validPositiveInt(frontmostPid)) ||
     !(frontmostWindowId === null || validPositiveInt(frontmostWindowId))) fail("capture_failed");
+  const { displays } = row;
+  if (displays !== undefined && (!Array.isArray(displays) || displays.length < 1 || displays.length > 16)) fail("capture_failed");
   return Object.freeze({
     displayId, scale, width, height, mimeType, imageBase64,
+    ...(displays === undefined ? {} : { displays: Object.freeze(displays.map(d => parseDisplay(d, "capture_failed"))) }),
     ax: Object.freeze(ax.map(parseAxElement)), axTruncated,
     logicalBounds: parseBounds(logicalBounds, "capture_failed"),
     focusGeneration, captureGeneration, frontmostApp, frontmostTitle, frontmostPid, frontmostWindowId,
@@ -384,7 +387,7 @@ export function createHostNativeClient(options: HostNativeClientOptions = {}) {
   async function displays(signal: AbortSignal): Promise<readonly HostNativeDisplay[]> {
     const reply = await call({ op: "displays" }, signal);
     if (!Array.isArray(reply.displays) || reply.displays.length < 1 || reply.displays.length > 128) fail("display_unavailable");
-    return Object.freeze(reply.displays.map(parseDisplay));
+    return Object.freeze(reply.displays.map(d => parseDisplay(d)));
   }
 
   async function capture(options: HostNativeCaptureOptions | undefined, signal: AbortSignal): Promise<HostNativeCaptureResult> {
