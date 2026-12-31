@@ -278,6 +278,7 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
     const forceConfirm = risk.tier === "force_confirm";
     let approval: HostApproval | undefined;
     if (forceConfirm || !bounded) {
+      if (forceConfirm) await pushOverlay({ phase: "awaiting_approval", text: "请确认高危操作" });
       const outcome = await requestApproval(forceConfirm);
       if (outcome === "expired") return { value: { ok: false, denied: true, reason: "approval_expired" } };
       if (!outcome) return { value: { ok: false, denied: true, reason: "owner_denied" } };
@@ -366,6 +367,7 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
           const stopState = await nativeBackend.emergencyStopState(signal);
           assertEmergencyClear(stopState);
           let nativeLease: HostNativeLease | undefined;
+          let released = false;
           try {
             if (ctx.onOverlay) {
               nativeLease = await nativeBackend.acquireLease(run.id, NATIVE_LEASE_TTL_MS, signal);
@@ -373,6 +375,14 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
             }
             const captured = await nativeBackend.capture(undefined, signal);
             live();
+            if (nativeLease) {
+              try { await nativeBackend.releaseLease(nativeLease.leaseId, AbortSignal.timeout(1_500)); released = true; }
+              catch {
+                signal.throwIfAborted();
+                assertEmergencyClear(await nativeBackend.emergencyStopState(signal));
+              }
+              live();
+            }
             begin?.();
             const image = { mediaType: captured.mimeType, base64: captured.imageBase64, width: captured.width, height: captured.height };
             archive(history => history.recordScreen({ app: captured.frontmostApp, title: captured.frontmostTitle,
@@ -404,7 +414,7 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
               },
             };
           } finally {
-            if (nativeLease) {
+            if (nativeLease && !released) {
               try { await nativeBackend.releaseLease(nativeLease.leaseId, AbortSignal.timeout(1_500)); }
               catch { /* lease expires on TTL */ }
             }

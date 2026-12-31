@@ -1,3 +1,4 @@
+import { createHostOverlayCoordinator } from "./host-overlay-coordinator.ts";
 import { mirrorHeadDecisions } from "./head-decisions.ts";
 import { createRemoteGateway, type RemoteGateway } from "./remote-gateway.ts";
 import { createPeerTools } from "./peer-tools.ts";
@@ -81,6 +82,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   const witness = createHostWitness({ probe: bridge.probe });
   const nativeClient = createHostNativeClient();
   const nativeBackend = engines.host ? undefined : createNativeMacHostBackend({ client: nativeClient });
+  const hostOverlay = nativeBackend ? createHostOverlayCoordinator(nativeBackend) : undefined;
   const legacyFixture = !!(fixture && (engines.host || driverFixture) && !internal && process.env[product.envPrefix + "OFFLINE"] === "1");
   const guard = createHostActionGuard(witness, bridge.signal);
   try {
@@ -266,7 +268,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         onHeadResumed: controller.onHeadResumed,
       } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp, runtimeOps, repoQueue, stageCards, selfManage, legacyFixture ? undefined : {
         guard, onFrame: (run, callId, phase) => controller?.hostAction(run, callId, phase),
-      }, legacyFixture, nativeBackend, { peerTools: createPeerTools(store, approvals, remoteGateway) });
+      }, legacyFixture, nativeBackend, { ...(hostOverlay ? { hostOverlay } : {}), peerTools: createPeerTools(store, approvals, remoteGateway) });
 
     const localAsr = asrService = createLocalAsrService(writer, runtime);
     const localTts = ttsService = createLocalTtsService(writer, runtime, localAsr.installer);
@@ -278,7 +280,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     });
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
-      missionWorkspaces, vault: assistantVault, repoQueue, voice, ...(nativeBackend ? { nativeBackend } : {}),
+      missionWorkspaces, vault: assistantVault, repoQueue, voice, ...(hostOverlay ? { hostOverlay } : {}), ...(nativeBackend ? { nativeBackend } : {}),
     });
     localAsr.onChange(orchestrator.voiceAsrChanged);
     localTts.onChange(orchestrator.voiceTtsChanged);
