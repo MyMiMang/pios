@@ -125,6 +125,31 @@ test("mixed routes run in original order, never repeat a rejected earlier step, 
   assert.deepEqual(parseVerify('{"kind":"need_user","reason":"unclear"}'), { kind: "need_user", reason: "unclear" });
 });
 
+test("vision binds omitted display to the captured secondary screen without rewriting explicit display", async () => {
+  for (const explicit of [false, true]) for (const coordSpace of ["image", "logical", undefined]) {
+    const replies = [JSON.stringify({ status: "act", actions: [{ kind: "click", x: 10, y: 20, coordSpace,
+      ...(explicit ? { display: "primary" } : {}) }] }), done];
+    let seen = 0, dispatches = 0;
+    const result = runVoiceMode("点击搜索框", runtime(replies), pick, sig(), {
+      report() {}, async pios() { return assert.fail("unexpected PiOS step"); },
+      async host(name, args, _signal, generation) {
+        if (name === "pi.host.screen") return { value: { application: "Notes", title: "Work", display: "7", isPrimary: false,
+          generation: `focus-${++seen}`, captureGeneration: `capture-${seen}`, elements: [],
+          image: { mediaType: "image/png", base64: "dGVzdA==" },
+          ...(coordSpace === "logical" ? { logicalBounds: { x: 0, y: 0, width: 200, height: 100 } } : {}) } };
+        assert.equal(name, "pi.host.input");
+        assert.equal(generation, "focus-1");
+        assert.deepEqual(args, { kind: "click", x: 10, y: 20, ...(coordSpace ? { coordSpace } : {}), display: "7" });
+        dispatches++;
+        return { value: { confirmed: true } };
+      },
+    });
+    if (explicit) await assert.rejects(result, { reason: "need_user", effect: "none" });
+    else assert.equal((await result).effect, "confirmed");
+    assert.equal(dispatches, explicit ? 0 : 1);
+  }
+});
+
 test("voice routes use the full original single step and reject rewritten or ambiguous mixed text", () => {
   const host = "打开计算器并点按钮算出 6 加 9 等于多少，不要按回车。";
   const pios = "十分钟后提醒我整理笔记";
@@ -301,12 +326,13 @@ test("reserved voice IDs cannot be forged, stop cancels the exact queued run, an
   assert.ok(started && "modeId" in started);
   const scope = { modeId: started.modeId, generation: started.generation };
   await controller.command({ kind: "voice.mode.capture", ...scope, phase: "recognizing", utteranceId }, sig());
-  const command = { kind: "voice.mode.submit", ...scope, utteranceId, text: "帮我取消明天提醒" } as const;
-  for (const w of ["停", "取消", "取消，", "ＳＴＯＰ！", "Ｃａｎｃｅｌ；", "停下、"]) {
+  const command = { kind: "voice.mode.submit", ...scope, utteranceId, text: "<|zh|>[掌声] 帮我取消明天提醒【音乐】" } as const;
+  for (const w of ["停", "取消", "取消，", "ＳＴＯＰ！", "Ｃａｎｃｅｌ；", "停下、", "[噪音]  停止", "【音乐】感谢收看！"]) {
     await assert.rejects(controller.command({ ...command, text: w }, sig()), /无效/);
   }
   const accepted = await controller.command(command, sig()); assert.ok(accepted && "runId" in accepted && accepted.runId);
-  assert.deepEqual(await controller.command(command, sig()), accepted);
+  assert.deepEqual(await controller.command({ ...command, text: "帮我取消明天提醒" }, sig()), accepted);
+  assert.equal(store.getConsoleSnapshot().messages.find(m => m.id === accepted.messageId)?.content, "帮我取消明天提醒");
   await assert.rejects(controller.command({ ...command, text: "改成别的任务" }, sig()), /结束/);
   await controller.command({ kind: "voice.mode.stop", ...scope, why: "escape" }, sig());
   assert.equal(store.getRun(accepted.runId).state, "cancelled");

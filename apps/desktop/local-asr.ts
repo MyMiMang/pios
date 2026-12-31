@@ -9,6 +9,7 @@ import { assertWriter, createLocalAsrInstaller, type LocalAsrFixture, type Write
 import { windowsSystemRoot } from "../../packages/platform/src/local-asr-install.ts";
 import { privateDirectory } from "../../packages/platform/src/root.ts";
 import type { Runtime } from "../../packages/runtime/src/index.ts";
+import { cleanAsrText } from "./voice-asr-clean.ts";
 
 type Options = {
   fixture?: LocalAsrFixture;
@@ -24,7 +25,6 @@ export function binaryEnv(rt: { binPath: string; libDir: string }): Record<strin
 }
 export function resultText(log: string, path: string) {
   const lines = log.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const clean = (s: string) => s.replace(/<\|[^|>]+\|>/g, "").trim();
   const windows = /^[a-z]:[\\/]/i.test(path);
   const matches = (line: string) => windows ? win32.normalize(line).toLowerCase() === win32.normalize(path).toLowerCase() : line === path;
   for (const line of lines) {
@@ -32,12 +32,16 @@ export function resultText(log: string, path: string) {
     if (start < 0 || (start > 0 && !matches(line.slice(0, start).trim()))) continue;
     try {
       const row: unknown = JSON.parse(line.slice(start));
-      if (row && typeof row === "object" && "text" in row && typeof row.text === "string") return clean(row.text);
+      if (row && typeof row === "object" && "text" in row && typeof row.text === "string") return cleanAsrText(row.text);
     } catch { /* diagnostic line */ }
   }
   const i = lines.findIndex(matches), next = lines[i + 1];
   const diagnostic = /^(?:[\[{/\\]|[\w.-]+\s*[:=]|--|sherpa-onnx|real time factor|(?:error|warning|warn|info|debug|fatal|trace|loading|elapsed|duration|rtf)\b)/i;
-  if (i >= 0 && next && !diagnostic.test(next)) return clean(next);
+  if (i >= 0 && next) {
+    const text = cleanAsrText(next);
+    // The CLI may start a plain transcript with a recognized [event]. Keep other bracketed diagnostics excluded.
+    if (!diagnostic.test(next) || (next.startsWith("[") && !diagnostic.test(text))) return text;
+  }
   throw new CompanyError("unavailable", "本地识别没有返回有效结果");
 }
 export type LocalAsrService = ReturnType<typeof createLocalAsrService>;

@@ -122,7 +122,8 @@ export function classifyFastAction(action: Action, observation: Observation, use
 }
 
 function hasImageDisplay(action: Action, observation: Observation): boolean {
-  if (action.op !== "input" || !("display" in action.args) || action.args.coordSpace !== "image") return true;
+  if (action.op !== "input" || !("display" in action.args)) return true;
+  // A vision action must target the screen that supplied its evidence, even if it uses logical coordinates.
   return action.args.display === observation.display || (action.args.display === "primary" && observation.isPrimary === true);
 }
 
@@ -394,9 +395,10 @@ export async function runVoiceMode(text: string, runtime: Runtime, pick: ModelPi
       let fastPrompt = JSON.stringify(prompt);
       report({ phase: "thinking", step: "fast", round, action: 0 });
       const { imageSize, logicalBounds } = before;
-      const center = imageSize ? { x: Math.round(imageSize.width / 2), y: Math.round(imageSize.height / 2), coordSpace: "image" as const }
-        : logicalBounds && { x: logicalBounds.x + logicalBounds.width / 2, y: logicalBounds.y + logicalBounds.height / 2,
-          coordSpace: "logical" as const };
+      const center = { display: before.display, ...(imageSize
+        ? { x: Math.round(imageSize.width / 2), y: Math.round(imageSize.height / 2), coordSpace: "image" as const }
+        : logicalBounds ? { x: logicalBounds.x + logicalBounds.width / 2, y: logicalBounds.y + logicalBounds.height / 2,
+          coordSpace: "logical" as const } : {}) };
       const attempt = () => runFastRound((active, push) => stream(fast, "fast", visionSystem, fastPrompt, active,
         fastBudget, chunk => push(Buffer.from(chunk)), beforeImages, visionOptions(fastTurns, fastKey, beforeImages)), async (line, active) => {
         await checkNativeStop();
