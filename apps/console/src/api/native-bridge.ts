@@ -22,6 +22,7 @@ export interface VoiceWakePushReply {
 export interface VoiceHotkeyReply {
   readonly enabled: boolean;
   readonly shortcut: string;
+  readonly error?: string | null;
 }
 
 export interface VoiceLocalProbeReply {
@@ -415,30 +416,33 @@ export async function voiceWakeStop(): Promise<{ readonly ok: boolean }> {
   }
 }
 
-export async function voiceHotkeySet(enabled: boolean): Promise<VoiceHotkeyReply> {
+function extractBridgeError(err: unknown): string {
+  if (typeof err === "string") return err.trim();
+  if (err instanceof Error) return err.message.trim();
+  if (typeof err === "object" && err !== null && "message" in err && typeof err.message === "string") {
+    return err.message.trim();
+  }
+  return "";
+}
+
+export async function voiceHotkeySet(enabled: boolean, shortcut?: string | null): Promise<VoiceHotkeyReply> {
   const invoke = getTauriInvoke();
   if (!invoke) return { enabled: false, shortcut: "" };
   try {
-    const raw = await invoke("voice_hotkey_set", { enabled });
+    const raw = await invoke("voice_hotkey_set", shortcut === undefined ? { enabled } : { enabled, shortcut });
     const rec = asRecord(raw);
     return {
       enabled: rec?.enabled === true,
       shortcut: typeof rec?.shortcut === "string" ? rec.shortcut : "",
     };
-  } catch {
-    return { enabled: false, shortcut: "" };
+  } catch (err) {
+    const errMsg = extractBridgeError(err);
+    return { enabled: false, shortcut: "", error: errMsg || "hotkey-unavailable" };
   }
 }
 
 function isFatalVoiceHotkeyError(err: unknown): boolean {
-  const raw = typeof err === "string"
-    ? err
-    : err instanceof Error
-      ? err.message
-      : typeof err === "object" && err !== null && "message" in err && typeof err.message === "string"
-        ? err.message
-        : "";
-  const lower = raw.toLowerCase();
+  const lower = extractBridgeError(err).toLowerCase();
   return lower.includes("unsupported") || lower.includes("origin_denied") || lower.includes("not found");
 }
 

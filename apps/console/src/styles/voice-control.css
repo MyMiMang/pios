@@ -360,6 +360,19 @@
   flex-wrap: wrap;
 }
 
+.voice-hotkey-info {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.voice-hotkey-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
 .voice-asr-proxy {
   min-width: 170px;
   max-width: 240px;
