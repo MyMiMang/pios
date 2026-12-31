@@ -32,7 +32,7 @@ enum Request {
 #[serde(tag = "mode", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
 enum Authorization { DirectSafe, Approved { approval_id: String, action_digest: String } }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Display { display_id: u32, is_primary: bool, logical_bounds: Bounds, pixel_width: u32, pixel_height: u32 }
 struct Frame { display: Display, image: [u32; 2], witness: String, captured_at: Instant }
@@ -223,9 +223,21 @@ pub(crate) fn action_check(operation: u64) -> i32 {
     }).unwrap_or(1)
 }
 
-fn displays() -> Result<Vec<Display>> {
-    let reply = native(0, &Value::Null, 0)?;
-    serde_json::from_value(reply["displays"].clone()).map_err(|_| "display_unavailable")
+fn display_inventory() -> Result<(Vec<Display>, Value)> {
+    let mut reply = native(0, &Value::Null, 0)?;
+    let entries = reply["displays"].take();
+    let parsed = serde_json::from_value(entries.clone()).map_err(|_| "display_unavailable")?;
+    Ok((parsed, entries))
+}
+
+fn displays() -> Result<Vec<Display>> { display_inventory().map(|(parsed, _)| parsed) }
+
+fn capture_display(
+    list: &[Display], requested: Option<u32>, frontmost: impl FnOnce() -> Option<u32>,
+) -> Result<&Display> {
+    let find = |id| list.iter().find(|d| d.display_id == id);
+    if let Some(id) = requested { return find(id).ok_or("display_unavailable"); }
+    frontmost().and_then(find).or_else(|| list.iter().find(|d| d.is_primary)).ok_or("display_unavailable")
 }
 
 fn witness(capture: bool) -> Result<HostWitnessSnapshot> {
@@ -253,11 +265,12 @@ fn millis(end: Instant) -> Result<u64> {
     if n < 100 { Err("deadline_exceeded") } else { Ok(n) }
 }
 
-fn attach_capture_metadata(reply: &mut Value, display: &Display, snap: &HostWitnessSnapshot, capture_id: &str) {
+fn attach_capture_metadata(reply: &mut Value, display: &Display, snap: &HostWitnessSnapshot, capture_id: &str, entries: Value) {
     let scale = if display.logical_bounds.width > 0.0 {
         f64::from(display.pixel_width) / display.logical_bounds.width
     } else { 1.0 };
     reply["displayId"] = json!(display.display_id);
+    reply["displays"] = entries;
     if !cfg!(target_os = "windows") || reply["scale"].is_null() { reply["scale"] = json!(scale); }
     reply["focusGeneration"] = json!(snap.focus_generation);
     reply["captureGeneration"] = json!(capture_id);
@@ -274,23 +287,27 @@ fn capture(display: Option<u32>, edge: Option<u32>, quality: Option<f64>, end: I
     if !(320..=1920).contains(&edge) || !(0.1..=0.95).contains(&quality) { return Err("bad_request"); }
     platform::check_permissions(false)?;
     let snap = witness(true)?;
-    let before = displays()?.into_iter().find(|d| display.map_or(d.is_primary, |id| id == d.display_id)).ok_or("display_unavailable")?;
+    let inventory = displays()?;
+    let before = capture_display(&inventory, display, || snap.frontmost_window_id.and_then(platform::display_for_window))?;
     let budget = millis(end)?.checked_sub(850).filter(|ms| *ms > 100).ok_or("deadline_exceeded")?;
     let mut reply = native(1, &json!({"displayId":before.display_id,"maxEdge":edge,"quality":quality}), budget)?;
     if reply["ok"] != true { return Ok(reply); }
     let after = witness(true)?;
-    if snap.focus_generation != after.focus_generation || !displays()?.contains(&before) { return Err("focus_changed"); }
+    if snap.focus_generation != after.focus_generation { return Err("focus_changed"); }
+    // Reuse the post-capture validation inventory, retaining its native scale and index.
+    let (current, entries) = display_inventory()?;
+    if !current.contains(before) { return Err("focus_changed"); }
     let width = reply["width"].as_u64().and_then(|x| u32::try_from(x).ok()).filter(|w| (1..=edge).contains(w)).ok_or("capture_failed")?;
     let height = reply["height"].as_u64().and_then(|x| u32::try_from(x).ok()).filter(|h| (1..=edge).contains(h)).ok_or("capture_failed")?;
     let id = random_id()?;
-    attach_capture_metadata(&mut reply, &before, &snap, &id);
+    attach_capture_metadata(&mut reply, before, &snap, &id, entries);
     with_state(|state| {
         let now = Instant::now();
         state.frames.retain(|_, frame| now.duration_since(frame.captured_at) < Duration::from_secs(60));
         if state.frames.len() >= 32 {
             if let Some(oldest) = state.frames.iter().min_by_key(|(_, f)| f.captured_at).map(|(id, _)| id.clone()) { state.frames.remove(&oldest); }
         }
-        state.frames.insert(id, Frame { display: before, image: [width, height], witness: snap.focus_generation, captured_at: now });
+        state.frames.insert(id, Frame { display: before.clone(), image: [width, height], witness: snap.focus_generation, captured_at: now });
         Ok(reply)
     })
 }
@@ -409,6 +426,12 @@ mod platform {
     use super::*;
     use std::ffi::{c_char, c_void, CStr};
     pub(super) use crate::macos_witness::sample_idle;
+    pub(super) fn display_for_window(id: u64) -> Option<u32> {
+        let window = u32::try_from(id).ok().filter(|&id| id != 0)?;
+        let reply = call(8, &json!({"window": window}), 0).ok()?;
+        if reply["ok"] != true { return None; }
+        u32::try_from(reply["displayId"].as_u64()?).ok().filter(|&id| id != 0)
+    }
     pub fn idle() -> Option<u64> { u64::try_from(unsafe { pios_host_idle() }).ok() }
     pub fn tap_publish(ticket: u64) { unsafe { pios_host_tap_publish(ticket); } }
     pub fn tap(ticket: u64, seed: i64, ms: u64) -> bool { unsafe { pios_host_tap(ticket, seed, ms) } }
@@ -472,6 +495,7 @@ mod platform {
     use super::*;
     use crate::{win32_capture, win32_input, win32_witness};
     pub(crate) use win32_input::{idle, tap_publish, tap};
+    pub(super) use win32_capture::display_for_window;
     pub(super) use win32_witness::sample_idle;
     pub fn probe_witness(capture: bool) -> HostWitnessSnapshot {
         win32_witness::probe_native(if capture { 0 } else { 350 }, capture)

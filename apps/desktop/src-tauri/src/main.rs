@@ -21,6 +21,7 @@ mod sherpa_ffi;
 mod sherpa_voice;
 mod sherpa_assets;
 mod voice_hotkey;
+mod voice_hotkey_parse;
 #[cfg(any(target_os = "windows", test))]
 mod win32_witness;
 #[cfg(target_os = "windows")]
