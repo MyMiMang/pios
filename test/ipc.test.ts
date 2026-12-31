@@ -5,8 +5,8 @@ import { createServer, request, type Server } from "node:http";
 import { Server as NetServer, type AddressInfo } from "node:net";
 import {
   PRODUCT_MANIFEST as p, validPort, isHex32, type Identity, type PrivateBootstrap,
-} from "@pios/contracts";
-import { startIpc, verifySidecar } from "@pios/platform";
+} from "../packages/contracts/src/index.ts";
+import { startIpc, verifySidecar } from "../packages/platform/src/index.ts";
 import { proof, verifyReply } from "../packages/platform/src/proof.ts";
 import { legacy } from "./fixtures/legacy.ts";
 

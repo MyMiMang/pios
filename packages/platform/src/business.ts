@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { request, type IncomingMessage, type ServerResponse } from "node:http";
+import { Agent, request, type IncomingMessage, type ServerResponse } from "node:http";
 import {
   ATTACHMENT_IMPORT_RPC_MAX_BYTES, ATTACHMENT_UPLOAD_CHUNK_RPC_MAX_BYTES, BUSINESS_PATH, PRODUCT_MANIFEST as product, isHex32, type BusinessCommand, type BusinessReply,
   type ErrorCode, type IpcResult, type PrivateBootstrap,
@@ -55,6 +55,11 @@ function single(req: IncomingMessage, name: string) {
   return values?.length === 1 ? values[0] : undefined;
 }
 
+export function busy(res: ServerResponse) {
+  res.writeHead(503, { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "1", Connection: "close" });
+  res.end(JSON.stringify({ ok: false, code: "ipc_busy", retryAfterMs: 500 }));
+}
+
 export function commandRouter(handler: CommandHandler) {
   const used = new Map<string, number>();
   let lastTime = Date.now();
@@ -77,28 +82,37 @@ export function commandRouter(handler: CommandHandler) {
     if (size > maxInput && (used.has(nonce) || Math.abs(Math.max(Date.now(), lastTime) - Number(stamp)) > windowMs ||
       !equalProof(single(req, "x-pios-import-proof"), commandProof(boot, "command", origin, nonce, stamp, importEnvelope(size)))))
       return reject(400, "bad_request");
+    // Reserve authenticated imports at admission: uploads can outlast the stamp window.
+    function reserve() {
+      lastTime = Math.max(lastTime, Date.now());
+      if (Math.abs(lastTime - Number(stamp)) > windowMs) return reject(401, "unauthorized");
+      for (const [key, until] of used) {
+        if (until >= lastTime) break;
+        used.delete(key);
+      }
+      if (!nonce) return reject(401, "unauthorized");
+      if (used.has(nonce)) return reject(409, "replay");
+      if (used.size >= 16_384) return busy(res);
+      used.set(nonce, lastTime + windowMs * 2);
+      return true;
+    }
+    if (size > maxInput && !reserve()) return;
+    const receiveMs = size > maxInput ? 120_000 : 15_000;
+    req.socket.setTimeout(receiveMs);
+    const deadline = setTimeout(() => req.destroy(), receiveMs).unref();
     const chunks: Buffer[] = [];
     let length = 0;
-    for await (const chunk of req) {
-      if (!Buffer.isBuffer(chunk) || (length += chunk.length) > size) return reject(400, "bad_request");
-      chunks.push(chunk);
-    }
+    try {
+      for await (const chunk of req) {
+        if (!Buffer.isBuffer(chunk) || (length += chunk.length) > size) return reject(400, "bad_request");
+        chunks.push(chunk);
+      }
+    } finally { clearTimeout(deadline); }
     const body = Buffer.concat(chunks);
     if (length !== size || !req.complete ||
         !equalProof(authorization.slice(10), commandProof(boot, "command", origin, nonce, stamp, body)))
       return reject(401, "unauthorized");
-    const now = Date.now();
-    // A rolled-back clock must not make a previously evicted request valid.
-    lastTime = Math.max(lastTime, now);
-    if (Math.abs(lastTime - Number(stamp)) > windowMs) return reject(401, "unauthorized");
-    for (const [key, until] of used) {
-      if (until >= lastTime) break;
-      used.delete(key);
-    }
-    if (used.has(nonce)) return reject(409, "replay");
-    if (used.size >= 16_384) return reject(503, "unavailable");
-    used.set(nonce, lastTime + windowMs * 2);
-    req.socket.setTimeout(timeout);
+    if (size <= maxInput && !reserve()) return;
     const connection = new AbortController();
     const detached = () => connection.abort();
     res.once("close", detached);
@@ -119,6 +133,8 @@ export function commandRouter(handler: CommandHandler) {
           || (kind === "desktop.files.push" && size <= desktopPushLimit);
         if (!allowedLarge) throw new Error("bad_request");
       }
+      req.socket.setTimeout(size > maxInput || /^(import|memory|skills|voice|desktop|app|evolution|host)\./.test(kind)
+        ? timeout : kind === "events.after" || kind === "stream.after" ? 35_000 : 125_000);
       const signal = voiceTransfer(kind) ? AbortSignal.any([connection.signal, AbortSignal.timeout(30_000)])
         : kind.startsWith("voice.mode.") ? AbortSignal.any([connection.signal,
         AbortSignal.timeout(kind === "voice.mode.transcribe" ? voiceModeTranscribeTimeout : voiceModeTimeout)]) : connection.signal;
@@ -132,7 +148,7 @@ export function commandRouter(handler: CommandHandler) {
     const mac = commandProof(boot, "result", origin, nonce, stamp, output, 200);
     res.writeHead(200, {
       "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-      "Content-Length": output.byteLength, "X-Pios-Proof": mac, Connection: "close",
+      "Content-Length": output.byteLength, "X-Pios-Proof": mac, Connection: "keep-alive", "Keep-Alive": "timeout=15",
     });
     res.end(output);
   };
@@ -141,6 +157,8 @@ export function commandRouter(handler: CommandHandler) {
 /** Parent-only client. Neither a raw service credential nor the bootstrap is sent on the wire. */
 export function commandClient(boot: PrivateBootstrap, origin = product.desktopOrigin) {
   assertBootstrap(boot);
+  const agent = new Agent({ keepAlive: true, maxFreeSockets: 8, timeout: 12_000 });
+  let checking: ReturnType<typeof verifySidecar> | undefined;
   let verified = false;
   return async function call<C extends BusinessCommand>(command: C, signal?: AbortSignal): Promise<IpcResult<BusinessReply<C>>> {
     signal?.throwIfAborted();
@@ -154,7 +172,8 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
       "mcp.stdio.put", "mcp.stdio.remove", "routine.put", "routine.remove", "routine.run_now",
       "voice.config.set", "voice.speak", "voice.stop", "voice.transcribe", "ext.channels.put", "ext.channels.remove",
       "ext.channels.test", "ext.channels.send", "ext.channels.weixin.qr_start", "ext.channels.weixin.qr_poll", "evolution.reflect"].includes(command.kind)) {
-      await verifySidecar(boot, origin);
+      checking ??= verifySidecar(boot, origin, agent).finally(() => { checking = undefined; });
+      await checking;
       verified = true;
     }
     signal?.throwIfAborted();
@@ -173,7 +192,7 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
     return new Promise((resolve, reject) => {
       const req = request({
         host: product.host, port: boot.port, method: "POST", path: BUSINESS_PATH,
-        agent: false, signal: signal ? AbortSignal.any([deadline, signal]) : deadline, maxHeaderSize: 4096,
+        agent, signal: signal ? AbortSignal.any([deadline, signal]) : deadline, maxHeaderSize: 4096,
         headers: { Origin: origin, Authorization: "Pios-HMAC " + auth, "X-Pios-Challenge": nonce, "X-Pios-Time": time,
           ...(body.length > maxInput ? { "X-Pios-Import-Proof":
             commandProof(boot, "command", origin, nonce, time, importEnvelope(body.length)) } : {}),
@@ -187,7 +206,15 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
             chunks.push(chunk);
           }
           const data = Buffer.concat(chunks);
-          if (!response.complete || response.statusCode !== 200 || single(response, "content-type") !== "application/json" ||
+          if (!response.complete || single(response, "content-type") !== "application/json") throw new Error();
+          if (response.statusCode === 503 && data.length <= 256) {
+            const error: unknown = JSON.parse(data.toString("utf8"));
+            if (error && typeof error === "object" && "ok" in error && error.ok === false && "code" in error &&
+              error.code === "ipc_busy" && "retryAfterMs" in error && typeof error.retryAfterMs === "number" &&
+              Number.isSafeInteger(error.retryAfterMs) && error.retryAfterMs > 0)
+              return resolve({ ok: false, code: "ipc_busy", retryAfterMs: error.retryAfterMs });
+          }
+          if (response.statusCode !== 200 ||
             !equalProof(single(response, "x-pios-proof"), commandProof(boot, "result", origin, nonce, time, data, 200)))
             throw new Error();
           const value: unknown = JSON.parse(data.toString("utf8"));

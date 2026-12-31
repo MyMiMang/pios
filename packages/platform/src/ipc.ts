@@ -4,13 +4,13 @@ import {
   BUSINESS_PATH, isHex32, isIdentity, PRODUCT_MANIFEST as product, validPort, type ErrorCode, type HandshakeReply,
   type Identity, type PrivateBootstrap,
 } from "../../contracts/src/index.ts";
-import { commandRouter, type CommandHandler } from "./business.ts";
+import { busy, commandRouter, type CommandHandler } from "./business.ts";
 import { equalProof, permittedOrigin, proof } from "./proof.ts";
 
 function answer(res: ServerResponse, status: number, payload: HandshakeReply | { code: ErrorCode }) {
   res.writeHead(status, {
     "Content-Type": "application/json", "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff", "Connection": "close",
+    "X-Content-Type-Options": "nosniff", ...(status === 200 ? { Connection: "keep-alive", "Keep-Alive": "timeout=15" } : { Connection: "close" }),
   });
   res.end(JSON.stringify(payload));
 }
@@ -56,7 +56,10 @@ function listen(server: Server) {
 }
 
 /** Only the parent pipe may receive the returned bootstrap. No discovery port or descriptor file. */
-export async function startIpc(instanceId: string, bootId = randomBytes(32).toString("hex"), handler?: CommandHandler) {
+export async function startIpc(instanceId: string, bootId = randomBytes(32).toString("hex"), handler?: CommandHandler,
+  { maxInFlight = 112, maxConnections = 128 }: Readonly<{ maxInFlight?: number; maxConnections?: number }> = {}) {
+  if (![maxInFlight, maxConnections].every(n => Number.isSafeInteger(n) && n > 0)) throw new RangeError("Invalid IPC limits");
+  let active = 0;
   const commands = handler && commandRouter(handler);
   const identity: Identity = Object.freeze({
     productId: product.productId, instanceId, bootId, buildId: product.buildId, protocolVersion: product.protocolVersion,
@@ -65,16 +68,24 @@ export async function startIpc(instanceId: string, bootId = randomBytes(32).toSt
   for (let attempt = 0; attempt < 16; attempt++) {
     const used = new Set<string>();
     let boot: PrivateBootstrap | undefined;
-    const server = createServer({ maxHeaderSize: 4096, requestTimeout: 3000, headersTimeout: 3000 }, (req, res) => {
+    const server = createServer({ maxHeaderSize: 4096, requestTimeout: 0, headersTimeout: 16_000, keepAliveTimeout: 15_000 }, (req, res) => {
       if (!boot) return answer(res, 503, { code: "unavailable" });
       if (commands && req.method === "POST" && req.url === BUSINESS_PATH) {
+        if (active >= maxInFlight) return busy(res);
+        active++;
+        const release = () => {
+          res.off("finish", release).off("close", release);
+          active--;
+        };
+        res.once("finish", release).once("close", release);
         void commands(req, res, boot).catch(() => res.destroy());
         return;
       }
+      req.socket.setTimeout(3000);
       respond(req, res, boot, used);
     });
-    server.setTimeout(3000, socket => socket.destroy());
-    server.maxConnections = 64;
+    // net.Server drops excess TCP sockets before HTTP admission (no 503 possible).
+    server.maxConnections = maxConnections;
     server.on("checkContinue", (_req, res) => answer(res, 400, { code: "bad_request" }));
     const port = await listen(server);
     if (!validPort(port)) { await close(server); continue; }

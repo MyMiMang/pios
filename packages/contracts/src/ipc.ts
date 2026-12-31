@@ -17,7 +17,8 @@ export function isIdentity(value: unknown): value is Identity {
     row.protocolVersion === manifest.protocolVersion && isHex32(row.instanceId) && isHex32(row.bootId);
 }
 
-export type ErrorCode = "unauthorized" | "origin_denied" | "bad_request" | "not_found" | "replay"
+export type ErrorCode = "ipc_busy" | "ipc_restarting" | "ipc_timeout"
+  | "unauthorized" | "origin_denied" | "bad_request" | "not_found" | "replay"
   | "denied" | "cursor_expired" | "stale_version" | "unavailable" | "identity_mismatch" | "forbidden_port"
   | "conflict" | "paused" | "circuit_open" | "busy" | "integrity_error"
   | "proxy_unavailable" | "provider_rejected" | "transport_failed" | "request_timeout" | "model_unavailable" | "route_unavailable"
@@ -30,4 +31,4 @@ export type IpcErrorReason = "task_already_passed" | "task_already_cancelled" | 
   | "approval_already_settled" | "approval_expired" | "approval_task_passed" | "approval_task_cancelled"
   | "approval_mission_ended" | "approval_run_ended" | "approval_action_ended" | "approval_binding_changed" | "approval_policy_changed"
   | "owner_reconciliation_required" | "role_inactive" | "department_inactive";
-export type IpcResult<T> = Readonly<{ ok: true; value: T } | { ok: false; code: ErrorCode; reason?: IpcErrorReason; detail?: string }>;
+export type IpcResult<T> = Readonly<{ ok: true; value: T } | { ok: false; code: ErrorCode; retryAfterMs?: number; reason?: IpcErrorReason; detail?: string }>;
