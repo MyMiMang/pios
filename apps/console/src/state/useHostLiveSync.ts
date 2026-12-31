@@ -1,15 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import type {
-  CliChannelKind, CompanyEventEnvelope, Identity, RunId, StageCardFrame, StreamFrame, ToolTraceFrame, WorkFrame,
+  CliChannelKind, CompanyEventEnvelope, EventPage, Identity, RunId, StageCardFrame,
+  StreamFrame, ToolTraceFrame, WorkFrame,
 } from "@pios/contracts";
-import type { ActiveHostActionsByRun } from "../api/voice-control.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleTransport, StreamDraft } from "../api/types.ts";
+import type { ActiveHostActionsByRun } from "../api/voice-control.ts";
+import { createLiveSyncMachine, type LiveSyncMachine } from "./live-sync-machine.ts";
 import {
   emitVoiceModeStreamFrame, emitVoiceModeStreamLost, registerVoiceModeTransport,
 } from "./useVoiceModeFrames.ts";
 
 export type LiveResyncReason = "boot" | "reconnect" | "gap";
+
+export interface FullResyncMeta {
+  readonly bootChanged: boolean;
+  readonly outageDurationMs: number;
+  readonly initialized: boolean;
+}
+
+export interface IncrementalRecoveryMeta {
+  readonly outageDurationMs: number;
+  readonly events: readonly CompanyEventEnvelope[];
+}
 
 export function classifyStreamRecovery(opts: {
   readonly bootChanged: boolean;
@@ -22,14 +35,105 @@ export function classifyStreamRecovery(opts: {
   return null;
 }
 
+/**
+ * Only a genuine sidecar restart (`boot`) or stream cursor gap (`gap`) requires a staged full resync.
+ * A same-boot transient disconnect (`reconnect`) must never clear live drafts or trigger a full-resync storm.
+ */
+export function shouldRunFullResync(reason: LiveResyncReason | null): boolean {
+  return reason === "boot" || reason === "gap";
+}
+
+export interface StreamRecoveryExecutionParams {
+  readonly reason: LiveResyncReason;
+  readonly bootChanged: boolean;
+  readonly outageDurationMs: number;
+  readonly initialized: boolean;
+  readonly drafts: Map<string, StreamDraft>;
+  readonly flushDrafts: () => void;
+  readonly clearHostActions: () => void;
+  readonly emitStreamLost?: (reason: LiveResyncReason) => void;
+  readonly getEventCursor: () => number;
+  readonly setEventCursor: (nextCursor: number) => void;
+  readonly eventsAfter?: (cursor: number, waitMs?: number) => Promise<EventPage>;
+  readonly onReconcile: (events?: readonly CompanyEventEnvelope[]) => Promise<number>;
+  readonly onIncrementalRecover?: (meta: IncrementalRecoveryMeta) => Promise<number | void>;
+  readonly onFullResync?: (reason: LiveResyncReason, meta: FullResyncMeta) => Promise<number>;
+  readonly isCancelled?: () => boolean;
+}
+
+export interface StreamRecoveryOutcome {
+  readonly mode: "full" | "incremental";
+  readonly skipCurrentFrames: boolean;
+}
+
+/** Pure orchestration helper for stream recovery: staged full resync for boot/gap, incremental for same-boot reconnect. */
+export async function executeStreamRecovery(params: StreamRecoveryExecutionParams): Promise<StreamRecoveryOutcome> {
+  if (shouldRunFullResync(params.reason)) {
+    (params.emitStreamLost ?? emitVoiceModeStreamLost)(params.reason);
+    params.drafts.clear();
+    params.flushDrafts();
+    params.clearHostActions();
+    const meta: FullResyncMeta = {
+      bootChanged: params.bootChanged,
+      outageDurationMs: params.outageDurationMs,
+      initialized: params.initialized,
+    };
+    const nextCursor = params.onFullResync
+      ? await params.onFullResync(params.reason, meta)
+      : (params.initialized ? await params.onReconcile() : 0);
+    if (typeof nextCursor === "number" && nextCursor > 0) params.setEventCursor(nextCursor);
+    return { mode: "full", skipCurrentFrames: true };
+  }
+
+  // Same-boot transient reconnect: keep drafts intact and do incremental event catchup only.
+  const missedEvents: CompanyEventEnvelope[] = [];
+  if (params.initialized && params.eventsAfter) {
+    try {
+      let cursor = params.getEventCursor();
+      let page = await params.eventsAfter(cursor, 0);
+      if (!params.isCancelled?.()) {
+        cursor = page.nextCursor;
+        params.setEventCursor(cursor);
+        missedEvents.push(...page.events);
+        let guard = 0;
+        while (page.hasMore && !params.isCancelled?.() && guard < 16) {
+          guard += 1;
+          page = await params.eventsAfter(cursor, 0);
+          cursor = page.nextCursor;
+          params.setEventCursor(cursor);
+          missedEvents.push(...page.events);
+        }
+      }
+    } catch (err) {
+      if (isConsoleApiError(err) && err.code === "cursor_expired" && !params.isCancelled?.()) {
+        const syncedCursor = await params.onReconcile();
+        if (typeof syncedCursor === "number" && syncedCursor > 0) params.setEventCursor(syncedCursor);
+      }
+    }
+  }
+
+  if (!params.isCancelled?.()) {
+    if (params.onIncrementalRecover) {
+      const nextCursor = await params.onIncrementalRecover({ outageDurationMs: params.outageDurationMs, events: missedEvents });
+      if (typeof nextCursor === "number" && nextCursor > 0) params.setEventCursor(nextCursor);
+    } else if (missedEvents.length > 0 && params.initialized) {
+      const nextCursor = await params.onReconcile(missedEvents);
+      if (typeof nextCursor === "number" && nextCursor > 0) params.setEventCursor(nextCursor);
+    }
+  }
+  return { mode: "incremental", skipCurrentFrames: false };
+}
+
 interface HostLiveSyncParams {
   readonly transport: ConsoleTransport | null;
   readonly identity: Identity | null;
   readonly initialized: boolean;
   readonly initialCursor: number;
   readonly hasActiveMissions?: boolean;
+  readonly machine?: LiveSyncMachine;
   readonly onReconcile: (events?: readonly CompanyEventEnvelope[]) => Promise<number>;
-  readonly onFullResync?: (reason: LiveResyncReason) => Promise<number>;
+  readonly onIncrementalRecover?: (meta: IncrementalRecoveryMeta) => Promise<number | void>;
+  readonly onFullResync?: (reason: LiveResyncReason, meta?: FullResyncMeta) => Promise<number>;
   readonly onRefreshHeartbeats?: () => Promise<void>;
   readonly onCliChanged?: (channelKind: CliChannelKind | "all") => Promise<void>;
   readonly onDriverChanged?: () => Promise<void>;
@@ -47,17 +151,11 @@ interface HostLiveSyncParams {
   readonly onHostActionsChange?: (activeByRun: ActiveHostActionsByRun) => void;
 }
 
-export function applyHostActionFrame(
-  activeByRun: Map<RunId, Set<string>>,
-  frame: StreamFrame,
-): boolean {
+export function applyHostActionFrame(activeByRun: Map<RunId, Set<string>>, frame: StreamFrame): boolean {
   if (frame.kind === "host.action") {
     if (frame.phase === "started") {
       let set = activeByRun.get(frame.runId);
-      if (!set) {
-        set = new Set<string>();
-        activeByRun.set(frame.runId, set);
-      }
+      if (!set) { set = new Set<string>(); activeByRun.set(frame.runId, set); }
       if (set.has(frame.callId)) return false;
       set.add(frame.callId);
       return true;
@@ -67,15 +165,10 @@ export function applyHostActionFrame(
     if (existing.size === 0) activeByRun.delete(frame.runId);
     return true;
   }
-  if (frame.kind === "settled") {
-    return activeByRun.delete(frame.runId);
-  }
-  return false;
+  return frame.kind === "settled" ? activeByRun.delete(frame.runId) : false;
 }
 
-export function snapshotHostActions(
-  activeByRun: ReadonlyMap<RunId, ReadonlySet<string>>,
-): ActiveHostActionsByRun {
+export function snapshotHostActions(activeByRun: ReadonlyMap<RunId, ReadonlySet<string>>): ActiveHostActionsByRun {
   const out: Record<string, readonly string[]> = {};
   for (const [runId, calls] of activeByRun.entries()) {
     if (calls.size > 0) out[runId] = [...calls];
@@ -91,11 +184,7 @@ export function applyDraftStreamFrame(
   const key = `${frame.runId}:${frame.attempt}`;
   if (frame.kind === "started") {
     drafts.set(key, {
-      key,
-      runId: frame.runId,
-      attempt: frame.attempt,
-      messageId: frame.messageId,
-      missionId: frame.missionId,
+      key, runId: frame.runId, attempt: frame.attempt, messageId: frame.messageId, missionId: frame.missionId,
       ...(frame.roleId ? { roleId: frame.roleId } : {}),
       ...(frame.roleTitle ? { roleTitle: frame.roleTitle } : {}),
       ...(frame.segmentId !== undefined ? { segmentId: frame.segmentId } : {}),
@@ -111,9 +200,7 @@ export function applyDraftStreamFrame(
     const segmentId = frame.segmentId !== undefined ? frame.segmentId : prev?.segmentId;
     const chatLane = frame.chatLane ?? prev?.chatLane;
     drafts.set(key, {
-      key,
-      runId: frame.runId,
-      attempt: frame.attempt,
+      key, runId: frame.runId, attempt: frame.attempt,
       messageId: frame.messageId ?? prev?.messageId ?? null,
       missionId: frame.missionId ?? prev?.missionId ?? null,
       ...(roleId ? { roleId } : {}),
@@ -131,108 +218,51 @@ export function applyDraftStreamFrame(
 const LONG_POLL_MS = 4000;
 const HEARTBEAT_POLL_MS = 3000;
 
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => { window.setTimeout(resolve, ms); });
-}
+export const isHeadDecisionFrame = (frame: StreamFrame): boolean => frame.kind === "head.decision.changed";
+export const isSceneTriggerEvent = (kind: string): boolean =>
+  kind.startsWith("tool.") || kind.startsWith("browser.")
+  || kind === "tools.policy.changed" || kind === "artifact.revision_requested";
+export const isLearningTriggerEvent = (ev: CompanyEventEnvelope): boolean =>
+  ev.entityType === "memory" || ev.entityType === "proposal" || ev.kind === "approval.cancelled"
+  || ev.kind.startsWith("rule.") || ev.kind.startsWith("memory.") || ev.kind.startsWith("evolution.");
 
-export function isHeadDecisionFrame(frame: StreamFrame): boolean {
-  return frame.kind === "head.decision.changed";
-}
-
-export function isSceneTriggerEvent(kind: string): boolean {
-  return kind.startsWith("tool.")
-    || kind.startsWith("browser.")
-    || kind === "tools.policy.changed"
-    || kind === "artifact.revision_requested";
-}
-
-export function isLearningTriggerEvent(ev: CompanyEventEnvelope): boolean {
-  return ev.entityType === "memory"
-    || ev.entityType === "proposal"
-    || ev.kind === "approval.cancelled"
-    || ev.kind.startsWith("rule.")
-    || ev.kind.startsWith("memory.")
-    || ev.kind.startsWith("evolution.");
-}
-
-export function useHostLiveSync({
-  transport,
-  identity,
-  initialized,
-  initialCursor,
-  hasActiveMissions = false,
-  onReconcile,
-  onFullResync,
-  onRefreshHeartbeats,
-  onCliChanged,
-  onDriverChanged,
-  onRuntimeChanged,
-  onHindsightChanged,
-  onVoiceAsrChanged,
-  onVoiceTtsChanged,
-  onVoiceKwsChanged,
-  onDesktopChanged,
-  onPermissionsChanged,
-  onChatApproval,
-  onToolTrace,
-  onWorkProgress,
-  onStageCard,
-  onHostActionsChange,
-}: HostLiveSyncParams): readonly StreamDraft[] {
+export function useHostLiveSync(params: HostLiveSyncParams): readonly StreamDraft[] {
+  const { transport, identity, initialized, initialCursor, hasActiveMissions = false, machine } = params;
   const [streams, setStreams] = useState<readonly StreamDraft[]>([]);
-  const reconcileRef = useRef(onReconcile);
-  reconcileRef.current = onReconcile;
-  const fullResyncRef = useRef(onFullResync);
-  fullResyncRef.current = onFullResync;
   const eventCursorRef = useRef(initialCursor);
-  const cliChangedRef = useRef(onCliChanged);
-  cliChangedRef.current = onCliChanged;
-  const driverChangedRef = useRef(onDriverChanged);
-  driverChangedRef.current = onDriverChanged;
-  const runtimeChangedRef = useRef(onRuntimeChanged);
-  runtimeChangedRef.current = onRuntimeChanged;
-  const hindsightChangedRef = useRef(onHindsightChanged);
-  hindsightChangedRef.current = onHindsightChanged;
-  const voiceAsrChangedRef = useRef(onVoiceAsrChanged);
-  voiceAsrChangedRef.current = onVoiceAsrChanged;
-  const voiceTtsChangedRef = useRef(onVoiceTtsChanged);
-  voiceTtsChangedRef.current = onVoiceTtsChanged;
-  const voiceKwsChangedRef = useRef(onVoiceKwsChanged);
-  voiceKwsChangedRef.current = onVoiceKwsChanged;
-  const chatApprovalRef = useRef(onChatApproval);
-  chatApprovalRef.current = onChatApproval;
-  const toolTraceRef = useRef(onToolTrace);
-  toolTraceRef.current = onToolTrace;
-  const workProgressRef = useRef(onWorkProgress);
-  workProgressRef.current = onWorkProgress;
-  const stageCardRef = useRef(onStageCard);
-  stageCardRef.current = onStageCard;
-  const hostActionsChangeRef = useRef(onHostActionsChange);
-  hostActionsChangeRef.current = onHostActionsChange;
-  const heartbeatRefreshRef = useRef(onRefreshHeartbeats);
-  heartbeatRefreshRef.current = onRefreshHeartbeats;
   const initCursorRef = useRef(initialCursor);
   initCursorRef.current = initialCursor;
   const initializedRef = useRef(initialized);
   initializedRef.current = initialized;
+  const cbRef = useRef(params);
+  cbRef.current = params;
+  const stageCardRef = useRef(params.onStageCard);
+  stageCardRef.current = params.onStageCard;
 
+  const ownedMachineRef = useRef<LiveSyncMachine | null>(null);
+  if (!machine && !ownedMachineRef.current) ownedMachineRef.current = createLiveSyncMachine();
+  const activeMachine = machine ?? ownedMachineRef.current!;
+
+  useEffect(() => () => { ownedMachineRef.current?.dispose(); ownedMachineRef.current = null; }, []);
   useEffect(() => registerVoiceModeTransport(transport?.phase3 ?? null), [transport]);
 
-  // Durable company event loop: runs only after company initialization.
+  // Durable company event loop: pauses automatically during disconnect while stream loop drives backoff.
   useEffect(() => {
-    if (!transport || transport.mode !== "host" || !initialized || !transport.eventsAfter) {
-      return;
-    }
+    if (!transport || transport.mode !== "host" || !initialized || !transport.eventsAfter) return;
     const eventsAfter = transport.eventsAfter;
+    const hasStreamLoop = Boolean(transport.streamAfter);
     let cancelled = false;
-    // Keep events.after cursor shared with stream recovery so sidecar restarts reset stale cursors.
     eventCursorRef.current = initCursorRef.current;
 
     async function runEventLoop() {
       while (!cancelled) {
+        if (hasStreamLoop && activeMachine.shouldPauseBackgroundLoops()) {
+          if (!(await activeMachine.waitUntilConnected()) || cancelled) return;
+        }
         try {
           let page = await eventsAfter(eventCursorRef.current, LONG_POLL_MS);
           if (cancelled) return;
+          if (!hasStreamLoop) activeMachine.recordSuccess();
           const batch: CompanyEventEnvelope[] = [...page.events];
           eventCursorRef.current = page.nextCursor;
           while (page.hasMore && !cancelled) {
@@ -241,70 +271,58 @@ export function useHostLiveSync({
             eventCursorRef.current = page.nextCursor;
             batch.push(...page.events);
           }
-          if (batch.length > 0 && !cancelled) {
-            await reconcileRef.current(batch);
-          }
+          if (batch.length > 0 && !cancelled) await cbRef.current.onReconcile(batch);
         } catch (err) {
           if (cancelled) return;
           if (isConsoleApiError(err) && err.code === "cursor_expired") {
             try {
-              eventCursorRef.current = await reconcileRef.current();
-            } catch {
-              await sleep(1000);
+              const nextCursor = await cbRef.current.onReconcile();
+              if (typeof nextCursor === "number" && nextCursor > 0) eventCursorRef.current = nextCursor;
+            } catch (recErr) {
+              if (!(await activeMachine.waitForBackoff(activeMachine.recordFailure(recErr))) || cancelled) return;
             }
-          } else {
-            await sleep(900);
+          } else if (!(await activeMachine.waitForBackoff(activeMachine.recordFailure(err))) || cancelled) {
+            return;
           }
         }
       }
     }
 
     void runEventLoop();
-    return () => {
-      cancelled = true;
-    };
-  }, [transport, identity, initialized]);
+    return () => { cancelled = true; };
+  }, [transport, identity, initialized, activeMachine]);
 
-  // Lightweight heartbeat & scene refresh while missions are actively running.
+  // Lightweight heartbeat & scene refresh: strictly paused while disconnected/restarting/offline.
   useEffect(() => {
-    if (!transport || transport.mode !== "host" || !initialized || !hasActiveMissions) {
-      return;
-    }
+    if (!transport || transport.mode !== "host" || !initialized || !hasActiveMissions) return;
     let inFlight = false;
     const timer = window.setInterval(() => {
-      if (inFlight || !heartbeatRefreshRef.current) return;
+      if (inFlight || !cbRef.current.onRefreshHeartbeats || activeMachine.shouldPauseBackgroundLoops()) return;
       inFlight = true;
-      void heartbeatRefreshRef.current().finally(() => {
-        inFlight = false;
-      });
+      void cbRef.current.onRefreshHeartbeats().finally(() => { inFlight = false; });
     }, HEARTBEAT_POLL_MS);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [transport, identity, initialized, hasActiveMissions]);
+    return () => { window.clearInterval(timer); };
+  }, [transport, identity, initialized, hasActiveMissions, activeMachine]);
 
-  // Ephemeral stream loop: runs in host mode BEFORE and AFTER initialization so cli.changed works during onboarding.
+  // Ephemeral stream loop: primary liveness probe, Full-Jitter backoff, and surgical recovery.
   useEffect(() => {
     if (!transport || transport.mode !== "host" || !transport.streamAfter) {
       setStreams([]);
-      hostActionsChangeRef.current?.({});
+      cbRef.current.onHostActionsChange?.({});
       return;
     }
     const streamAfter = transport.streamAfter;
+    const eventsAfter = transport.eventsAfter;
     let cancelled = false;
 
     async function runStreamLoop() {
       let bootId = identity?.bootId;
       let streamCursor = 0;
-      let disconnected = false;
       const drafts = new Map<string, StreamDraft>();
       const activeHostActions = new Map<RunId, Set<string>>();
-
-      const flush = () => {
-        if (!cancelled) setStreams([...drafts.values()]);
-      };
+      const flush = () => { if (!cancelled) setStreams([...drafts.values()]); };
       const flushHostActions = () => {
-        if (!cancelled) hostActionsChangeRef.current?.(snapshotHostActions(activeHostActions));
+        if (!cancelled) cbRef.current.onHostActionsChange?.(snapshotHostActions(activeHostActions));
       };
       const clearHostActions = () => {
         if (activeHostActions.size === 0) return;
@@ -316,125 +334,52 @@ export function useHostLiveSync({
         try {
           const page = await streamAfter(streamCursor, bootId, LONG_POLL_MS);
           if (cancelled) return;
-          const reconnected = disconnected;
-          disconnected = false;
+          const recovery = activeMachine.recordSuccess();
           const bootChanged = Boolean(bootId && page.bootId !== bootId);
-          const recoveryReason = classifyStreamRecovery({ bootChanged, reconnected, gap: page.gap });
-          if (recoveryReason) {
-            emitVoiceModeStreamLost(recoveryReason);
-            drafts.clear();
-            flush();
-            clearHostActions();
-            bootId = page.bootId;
-            streamCursor = page.nextCursor;
-            // Never let an unrelated failed or slow refresh swallow a permission notice.
-            void onDesktopChanged?.(bootChanged);
-            void onPermissionsChanged?.(bootChanged);
-            void chatApprovalRef.current?.();
-            await Promise.allSettled([
-              cliChangedRef.current?.("all"),
-              driverChangedRef.current?.(),
-              runtimeChangedRef.current?.(),
-              hindsightChangedRef.current?.(),
-              voiceAsrChangedRef.current?.(),
-              voiceTtsChangedRef.current?.(),
-              voiceKwsChangedRef.current?.(),
-              (async () => {
-                if (!initializedRef.current) return;
-                const nextCursor = fullResyncRef.current
-                  ? await fullResyncRef.current(recoveryReason)
-                  : await reconcileRef.current();
-                if (typeof nextCursor === "number" && nextCursor > 0) {
-                  eventCursorRef.current = nextCursor;
-                }
-              })(),
-            ]);
-            continue;
-          }
-
+          const recoveryReason = classifyStreamRecovery({ bootChanged, reconnected: recovery.wasDisconnected, gap: page.gap });
           bootId = page.bootId;
           streamCursor = page.nextCursor;
-          let sawSettled = false;
-          let sawHeadDecisionChanged = false;
-          let touchedDrafts = false;
-          let touchedHostActions = false;
-          let sawDriverChanged = false;
-          let sawRuntimeChanged = false;
-          let sawHindsightChanged = false;
-          let sawVoiceAsrChanged = false;
-          let sawVoiceTtsChanged = false;
-          let sawVoiceKwsChanged = false;
-          let sawDesktopChanged = false;
-          let sawPermissionsChanged = false;
-          let sawChatApproval = false;
+
+          if (recoveryReason) {
+            const outcome = await executeStreamRecovery({
+              reason: recoveryReason, bootChanged, outageDurationMs: recovery.outageDurationMs,
+              initialized: initializedRef.current, drafts, flushDrafts: flush, clearHostActions,
+              getEventCursor: () => eventCursorRef.current,
+              setEventCursor: nextCursor => { eventCursorRef.current = nextCursor; },
+              ...(eventsAfter ? { eventsAfter } : {}),
+              onReconcile: events => cbRef.current.onReconcile(events),
+              ...(cbRef.current.onIncrementalRecover ? { onIncrementalRecover: m => cbRef.current.onIncrementalRecover!(m) } : {}),
+              ...(cbRef.current.onFullResync ? { onFullResync: (r, m) => cbRef.current.onFullResync!(r, m) } : {}),
+              isCancelled: () => cancelled,
+            });
+            if (outcome.skipCurrentFrames) continue;
+          }
+
+          let sawSettled = false, sawHeadDecisionChanged = false, touchedDrafts = false, touchedHostActions = false;
+          let sawDriver = false, sawRuntime = false, sawHindsight = false, sawDesktop = false, sawPerms = false;
+          let sawVoiceAsr = false, sawVoiceTts = false, sawVoiceKws = false, sawChatApproval = false;
           const cliChangedKinds = new Set<CliChannelKind>();
 
           for (const frame of page.frames) {
-            if (frame.kind === "cli.changed") {
-              cliChangedKinds.add(frame.channelKind);
-              continue;
-            }
-            if (frame.kind === "driver.changed") {
-              sawDriverChanged = true;
-              continue;
-            }
-            if (frame.kind === "runtime.changed") {
-              sawRuntimeChanged = true;
-              continue;
-            }
-            // Engine status changes never become chat drafts or bubbles.
-            if (frame.kind === "hindsight.changed") {
-              sawHindsightChanged = true;
-              continue;
-            }
-            if (frame.kind === "voice.asr.changed") {
-              sawVoiceAsrChanged = true;
-              continue;
-            }
-            if (frame.kind === "voice.tts.changed") {
-              sawVoiceTtsChanged = true;
-              continue;
-            }
-            if (frame.kind === "voice.kws.changed") {
-              sawVoiceKwsChanged = true;
-              continue;
-            }
-            if (frame.kind === "desktop.changed") {
-              sawDesktopChanged = true;
-              continue;
-            }
-            if (frame.kind === "permissions.changed") {
-              sawPermissionsChanged = true;
-              continue;
-            }
-            if (frame.kind === "chat.approval") {
-              sawChatApproval = true;
-              continue;
-            }
-            if (frame.kind === "head.decision.changed") {
-              sawHeadDecisionChanged = true;
-              continue;
-            }
-            if (frame.kind === "work.progress") {
-              workProgressRef.current?.(frame);
-              continue;
-            }
-            if (frame.kind === "tool.start" || frame.kind === "tool.end") {
-              toolTraceRef.current?.(frame);
-              continue;
-            }
+            if (frame.kind === "cli.changed") { cliChangedKinds.add(frame.channelKind); continue; }
+            if (frame.kind === "driver.changed") { sawDriver = true; continue; }
+            if (frame.kind === "runtime.changed") { sawRuntime = true; continue; }
+            if (frame.kind === "hindsight.changed") { sawHindsight = true; continue; }
+            if (frame.kind === "voice.asr.changed") { sawVoiceAsr = true; continue; }
+            if (frame.kind === "voice.tts.changed") { sawVoiceTts = true; continue; }
+            if (frame.kind === "voice.kws.changed") { sawVoiceKws = true; continue; }
+            if (frame.kind === "desktop.changed") { sawDesktop = true; continue; }
+            if (frame.kind === "permissions.changed") { sawPerms = true; continue; }
+            if (frame.kind === "chat.approval") { sawChatApproval = true; continue; }
+            if (frame.kind === "head.decision.changed") { sawHeadDecisionChanged = true; continue; }
+            if (frame.kind === "work.progress") { cbRef.current.onWorkProgress?.(frame); continue; }
+            if (frame.kind === "tool.start" || frame.kind === "tool.end") { cbRef.current.onToolTrace?.(frame); continue; }
             if (frame.kind === "host.action") {
               if (applyHostActionFrame(activeHostActions, frame)) touchedHostActions = true;
               continue;
             }
-            if (frame.kind === "stage.card") {
-              stageCardRef.current?.(frame);
-              continue;
-            }
-            if (frame.kind === "voice.mode") {
-              emitVoiceModeStreamFrame(page.bootId, frame);
-              continue;
-            }
+            if (frame.kind === "stage.card") { stageCardRef.current?.(frame); continue; }
+            if (frame.kind === "voice.mode") { emitVoiceModeStreamFrame(page.bootId, frame); continue; }
             const draftKind = applyDraftStreamFrame(drafts, frame);
             if (draftKind) {
               touchedDrafts = true;
@@ -445,85 +390,45 @@ export function useHostLiveSync({
             }
           }
 
-          if (sawDesktopChanged) void onDesktopChanged?.();
-          if (sawPermissionsChanged) void onPermissionsChanged?.();
-          if (sawChatApproval) void chatApprovalRef.current?.();
+          if (sawDesktop) void cbRef.current.onDesktopChanged?.();
+          if (sawPerms) void cbRef.current.onPermissionsChanged?.();
+          if (sawChatApproval) void cbRef.current.onChatApproval?.();
           if (touchedDrafts) flush();
           if (touchedHostActions) flushHostActions();
+
+          const safeRun = async (fn: (() => Promise<void>) | undefined) => {
+            if (!fn || cancelled) return;
+            try { await fn(); } catch { /* Follow-up poll will recover. */ }
+          };
           if (cliChangedKinds.size > 0 && !cancelled) {
             const firstKind = cliChangedKinds.size === 1 ? [...cliChangedKinds][0]! : "all";
-            try {
-              await cliChangedRef.current?.(firstKind);
-            } catch {
-              // Follow-up poll will recover.
-            }
+            await safeRun(cbRef.current.onCliChanged ? () => cbRef.current.onCliChanged!(firstKind) : undefined);
           }
-          if (sawDriverChanged && !cancelled) {
-            try {
-              await driverChangedRef.current?.();
-            } catch {
-              // Follow-up poll will recover.
-            }
-          }
-          if (sawRuntimeChanged && !cancelled) {
-            try {
-              await runtimeChangedRef.current?.();
-            } catch {
-              // Follow-up poll will recover.
-            }
-          }
-          if (sawHindsightChanged && !cancelled) {
-            try {
-              await hindsightChangedRef.current?.();
-            } catch {
-              // Follow-up poll will recover.
-            }
-          }
-          if (sawVoiceAsrChanged && !cancelled) {
-            try {
-              await voiceAsrChangedRef.current?.();
-            } catch {
-              // Follow-up poll will recover.
-            }
-          }
-          if (sawVoiceTtsChanged && !cancelled) {
-            try {
-              await voiceTtsChangedRef.current?.();
-            } catch {
-              // Follow-up poll will recover.
-            }
-          }
-          if (sawVoiceKwsChanged && !cancelled) {
-            try {
-              await voiceKwsChangedRef.current?.();
-            } catch {
-              // Follow-up poll will recover.
-            }
-          }
+          if (sawDriver) await safeRun(cbRef.current.onDriverChanged);
+          if (sawRuntime) await safeRun(cbRef.current.onRuntimeChanged);
+          if (sawHindsight) await safeRun(cbRef.current.onHindsightChanged);
+          if (sawVoiceAsr) await safeRun(cbRef.current.onVoiceAsrChanged);
+          if (sawVoiceTts) await safeRun(cbRef.current.onVoiceTtsChanged);
+          if (sawVoiceKws) await safeRun(cbRef.current.onVoiceKwsChanged);
           if ((sawSettled || sawHeadDecisionChanged) && initializedRef.current && !cancelled) {
-            try {
-              await reconcileRef.current();
-            } catch {
-              // Event loop will also reconcile.
-            }
+            await safeRun(async () => { await cbRef.current.onReconcile(); });
           }
-        } catch {
+        } catch (err) {
           if (cancelled) return;
-          disconnected = true;
-          emitVoiceModeStreamLost("disconnected");
-          clearHostActions();
-          await sleep(900);
+          const delayMs = activeMachine.recordFailure(err);
+          const snap = activeMachine.getSnapshot();
+          if (snap.consecutiveFailures >= 2 || snap.phase === "restarting" || snap.phase === "offline") {
+            emitVoiceModeStreamLost("disconnected");
+            clearHostActions();
+          }
+          if (!(await activeMachine.waitForBackoff(delayMs)) || cancelled) return;
         }
       }
     }
 
     void runStreamLoop();
-    return () => {
-      cancelled = true;
-      setStreams([]);
-      hostActionsChangeRef.current?.({});
-    };
-  }, [transport, identity, onPermissionsChanged, onDesktopChanged]);
+    return () => { cancelled = true; setStreams([]); cbRef.current.onHostActionsChange?.({}); };
+  }, [transport, identity, activeMachine]);
 
   return streams;
 }

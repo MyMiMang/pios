@@ -120,6 +120,12 @@ export function runControlFallbackErrorText(
   code: ErrorCode | "transport_error",
 ): string {
   switch (code) {
+    case "ipc_busy":
+      return "本机服务正忙，消息未发出，请稍候片刻再试。";
+    case "ipc_restarting":
+      return "本机服务正在启动或恢复，稍后将自动重连，请稍候再试。";
+    case "ipc_timeout":
+      return "本机服务响应超时，原操作已保留，请稍后重试。";
     case "transport_error":
     case "unavailable":
     case "transport_failed":

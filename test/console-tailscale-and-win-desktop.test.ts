@@ -376,5 +376,6 @@ test("5. unavailable IPC error preserves backend peer connection userDetail inst
   assert.doesNotMatch(err.userMessage, /所选模型渠道/);
 
   const fallbackErr = new ConsoleApiError("unavailable", "general");
-  assert.match(fallbackErr.userMessage, /暂时连不上本机服务或所选模型渠道/);
+  assert.match(fallbackErr.userMessage, /暂时连不上本机服务/);
+  assert.doesNotMatch(fallbackErr.userMessage, /所选模型渠道|代理/);
 });

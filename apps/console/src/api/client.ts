@@ -1,32 +1,34 @@
 import type {
-  ApiDiscoveryInput, ApprovalId, ArtifactId, ArtifactSummary, BrowserLiveFrame, BrowserSessionView,
-  BrowserTarget, BusinessCommand, BusinessReply, ChannelTestResult, CliChannelKind, CliStatus,
-  CompanyCommand, CompanySetup, ConsoleSnapshot, DepartmentId, DiscoveryResult, EventPage,
-  EvolutionView, Identity, InboxMessage, MessageId, MessageInput, MessageResult, MissionId,
-  MissionTree, ModelPick, ModelRef, PageSummary, RoleId, RuleBook, RunId, RuntimeQuotaRefreshResult,
-  RuntimeView, SettingsChange, StreamPage, ToolPolicy, ToolSwitches, WorkerScene,
+  ApiDiscoveryInput, ApprovalId, ArtifactId, BrowserLiveFrame, BrowserSessionView, BrowserTarget,
+  BusinessCommand, BusinessReply, ChannelTestResult, CliChannelKind, CliStatus, CompanyCommand,
+  CompanySetup, ConsoleSnapshot, DepartmentId, DiscoveryResult, EventPage, Identity, InboxMessage,
+  MessageId, MessageInput, MessageResult, MissionId, ModelPick, ModelRef, PageSummary, RoleId,
+  RunId, RuntimeQuotaRefreshResult, RuntimeView, SettingsChange, StreamPage, ToolSwitches,
 } from "@pios/contracts";
 import { connect } from "../handshake.ts";
 import { createFastMessageSubmitter } from "./client-optimistic.ts";
 import { createHostCoordination } from "./coordination-client.ts";
 import { createHostDesktop } from "./host-desktop.ts";
 import { createHostHeadDecisions } from "./host-head-decisions.ts";
-import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
+import { classifyBusinessCommandLane, createHostAuxiliaryHydrator } from "./host-hydrate-aux.ts";
 import { createHostHindsight } from "./host-hindsight.ts";
 import { createHostLearning } from "./host-learning.ts";
 import { createHostPermissions } from "./host-permissions.ts";
 import { createHostPhase3 } from "./host-phase3.ts";
 import { createHostPiExtras } from "./host-pi-extras.ts";
+import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
 import { createHostRemote } from "./host-remote.ts";
-import { createSyncCoalescer, selectMessagesNeedingResult, type SyncOptions } from "./host-sync-coalescer.ts";
+import { createSyncCoalescer, type SyncOptions } from "./host-sync-coalescer.ts";
 import { createHostToolsAdmin } from "./host-tools-admin.ts";
-import { ConsoleApiError, parseIpcEnvelope, type CommandErrorContext } from "./ipc-errors.ts";
+import {
+  ConsoleApiError, parseIpcEnvelope, parseRawInvokeError, type CommandErrorContext,
+} from "./ipc-errors.ts";
 import { bootstrapRemoteWebHost, type RemoteWebInfo } from "./remote-web-client.ts";
-import { collectMissionLifecycleUpdates, collectMissionSelfHealSignals, type SelfHealSignal } from "./self-heal-format.ts";
+import { createPriorityChannelGate, type ClientTopology } from "./resync-scheduler.ts";
 import { createHostStageCards } from "./stage-cards-client.ts";
 import type {
-  ChannelUpdateChange, ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, HostGateStatus,
-  TakeoverState,
+  ChannelUpdateChange, ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput,
+  HostGateStatus, TakeoverState,
 } from "./types.ts";
 
 type HostCommandInvoke = (command: string, args?: Readonly<Record<string, unknown>>) => Promise<unknown>;
@@ -44,26 +46,68 @@ function resolveHostInvoke(): HostCommandInvoke | undefined {
   return undefined;
 }
 
+export interface HostTransportOptions {
+  readonly now?: () => number;
+  readonly lowFreqTtlMs?: number;
+  readonly topology?: ClientTopology;
+  readonly maxReadConcurrency?: number;
+}
+
 export function createHostTransport(
   invokeRaw: HostCommandInvoke,
-  options?: { readonly now?: () => number; readonly lowFreqTtlMs?: number },
+  options?: HostTransportOptions,
 ): ConsoleTransport {
+  const topology: ClientTopology = options?.topology ?? "desktop";
+  const channelGate = createPriorityChannelGate({
+    topology,
+    ...(options?.maxReadConcurrency !== undefined ? { maxReadConcurrency: options.maxReadConcurrency } : {}),
+  });
+
   let runtimeView: RuntimeView | null = null;
   let cliStatus: CliStatus | null = null;
-  let toolPolicy: ToolPolicy | null = null;
-  let ruleBook: RuleBook | null = null;
-  let evolution: EvolutionView | null = null;
-  let workerScenes: readonly WorkerScene[] = [];
   let initialized = false;
   let snapshot: ConsoleSnapshot = emptyHostSnapshot();
-  let artifacts: readonly ArtifactSummary[] = [];
-  let missionTrees: Record<string, MissionTree> = {};
-  const completedTrees: Record<string, MissionTree> = {};
-  const messageResults: Record<string, MessageResult> = {};
-  const releasedSummaries: Record<string, PageSummary> = {};
-  let selfHealSignals: Readonly<Record<string, SelfHealSignal>> = {};
-  let selfHealHydrated = false;
-  let missionLifecycleUpdates: Readonly<Record<string, string>> = {};
+
+  async function invokeBusinessRaw<C extends BusinessCommand>(
+    command: C,
+    context: CommandErrorContext,
+  ): Promise<BusinessReply<C>> {
+    let raw: unknown;
+    try {
+      raw = await invokeRaw("company_command", { command });
+    } catch (err) {
+      if (err instanceof ConsoleApiError) throw err;
+      const parsed = parseRawInvokeError(err);
+      throw new ConsoleApiError(parsed.code, context, parsed.reason, parsed.detail, parsed.retryAfterMs);
+    }
+    const envelope = parseIpcEnvelope<BusinessReply<C>>(raw);
+    if (!envelope) {
+      throw new ConsoleApiError("identity_mismatch", context);
+    }
+    if (!envelope.ok) {
+      throw new ConsoleApiError(envelope.code, context, envelope.reason, envelope.detail, envelope.retryAfterMs);
+    }
+    return envelope.value;
+  }
+
+  async function callBusiness<C extends BusinessCommand>(
+    command: C,
+    context: CommandErrorContext = "general",
+  ): Promise<BusinessReply<C>> {
+    const lane = classifyBusinessCommandLane(command);
+    if (lane === "throttled_read") {
+      return channelGate.runRead(() => invokeBusinessRaw(command, context));
+    }
+    if (lane === "vip_write") {
+      return channelGate.runVipWrite(() => invokeBusinessRaw(command, context));
+    }
+    return invokeBusinessRaw(command, context);
+  }
+
+  const aux = createHostAuxiliaryHydrator({
+    callBusiness,
+    isInitialized: () => initialized,
+  });
 
   function buildProjection(): ConsoleProjection {
     return projectHostSnapshot({
@@ -71,140 +115,31 @@ export function createHostTransport(
       snapshot,
       runtimeView,
       cliStatus,
-      toolPolicy,
+      toolPolicy: aux.state.toolPolicy,
       toolCapabilities: toolsAdmin.state.toolCapabilities,
       hostDriverStatus: toolsAdmin.state.hostDriverStatus,
       importedFiles: toolsAdmin.state.importedFiles,
       skills: toolsAdmin.state.skills,
       skillCatalog: toolsAdmin.state.skillCatalog,
       mcpExtensions: toolsAdmin.state.mcpExtensions,
-      ruleBook,
-      evolution,
-      workerScenes,
-      releasedSummaries,
-      artifacts,
-      missionTrees,
-      completedTrees,
-      messageResults,
-      selfHealSignals, missionLifecycleUpdates,
+      ruleBook: aux.state.ruleBook,
+      evolution: aux.state.evolution,
+      workerScenes: aux.state.workerScenes,
+      releasedSummaries: aux.state.releasedSummaries,
+      artifacts: aux.state.artifacts,
+      missionTrees: aux.state.missionTrees,
+      completedTrees: aux.state.completedTrees,
+      messageResults: aux.state.messageResults,
+      selfHealSignals: aux.state.selfHealSignals,
+      missionLifecycleUpdates: aux.state.missionLifecycleUpdates,
     });
-  }
-
-  async function callBusiness<C extends BusinessCommand>(
-    command: C,
-    context: CommandErrorContext = "general",
-  ): Promise<BusinessReply<C>> {
-    let raw: unknown;
-    try { raw = await invokeRaw("company_command", { command }); }
-    catch (err) { if (err instanceof ConsoleApiError) throw err; throw new ConsoleApiError("transport_error", context); }
-    const envelope = parseIpcEnvelope<BusinessReply<C>>(raw);
-    if (!envelope) {
-      throw new ConsoleApiError("identity_mismatch", context);
-    }
-    if (!envelope.ok) {
-      throw new ConsoleApiError(envelope.code, context, envelope.reason, envelope.detail);
-    }
-    return envelope.value;
-  }
-
-  async function fetchScenes(): Promise<void> {
-    try {
-      const list = await callBusiness({ kind: "scene.list" }, "browser_control");
-      workerScenes = list.scenes;
-      toolPolicy = list.policy;
-      for (const sc of list.scenes) {
-        if (sc.browser?.state === "takeover_requested" || sc.browser?.state === "human_control") {
-          delete releasedSummaries[sc.roleId];
-        }
-      }
-    } catch {
-      // Preserve last observed scenes if scene polling transiently fails.
-    }
-  }
-
-  async function fetchMissionTrees(): Promise<void> {
-    const nextTrees: Record<string, MissionTree> = {};
-    await Promise.allSettled(
-      snapshot.missions.map(async m => {
-        nextTrees[m.id] = await callBusiness({ kind: "mission.tree", missionId: m.id });
-        delete completedTrees[m.id];
-      }),
-    );
-    missionTrees = nextTrees;
-  }
-
-  async function hydrateAuxiliary(full = false): Promise<void> {
-    if (!initialized) return;
-
-    const repliedIds = new Set(snapshot.replies.map(r => r.messageId).filter((x): x is MessageId => x !== null));
-    const liveMsgIds = new Set(
-      snapshot.running
-        .filter(r => r.target.kind === "chat")
-        .map(r => (r.target.kind === "chat" ? r.target.messageId : null))
-        .filter((x): x is MessageId => x !== null),
-    );
-    const unreplied = selectMessagesNeedingResult(snapshot.messages, repliedIds, liveMsgIds, messageResults, full);
-
-    // Wave A: run all independent auxiliary lookups concurrently instead of serially.
-    const replaySelfHeal = (!selfHealHydrated || full) && snapshot.missions.length > 0
-      ? callBusiness({ kind: "events.after", cursor: Math.max(0, snapshot.cursor - 120), waitMs: 0 })
-        .then(page => {
-          selfHealSignals = collectMissionSelfHealSignals(page.events, full ? {} : selfHealSignals);
-          missionLifecycleUpdates = collectMissionLifecycleUpdates(page.events, full ? {} : missionLifecycleUpdates);
-          selfHealHydrated = true;
-        })
-        .catch(() => { /* ignore if replay cursor unavailable */ })
-      : Promise.resolve();
-    await Promise.allSettled([
-      fetchMissionTrees(),
-      replaySelfHeal,
-      callBusiness({ kind: "artifact.list" })
-        .then(list => { artifacts = list; })
-        .catch(() => { artifacts = snapshot.recent; }),
-      callBusiness({ kind: "rule.list" }, "learning_rule").then(v => { ruleBook = v; }),
-      callBusiness({ kind: "evolution.list" }, "learning_evolution").then(v => { evolution = v; }),
-      fetchScenes(),
-      ...unreplied.map(msg =>
-        callBusiness({ kind: "message.result", messageId: msg.id }).then(res => { messageResults[msg.id] = res; }),
-      ),
-    ]);
-
-    // Wave B: concurrently hydrate missing (or changed/full-forced) completed mission trees.
-    const completedRevById = new Map<MissionId, number>();
-    const deliverableMissions = new Set<MissionId>();
-    for (const art of snapshot.recent) deliverableMissions.add(art.missionId);
-    for (const art of artifacts) {
-      if (art.kind === "deliverable") deliverableMissions.add(art.missionId);
-    }
-    for (const m of snapshot.completedMissions ?? []) {
-      deliverableMissions.add(m.id);
-      completedRevById.set(m.id, m.rev);
-    }
-    for (const ev of evolution?.evidence ?? []) {
-      if (ev.missionId) deliverableMissions.add(ev.missionId);
-    }
-    const pendingCompletedIds = [...deliverableMissions].filter(mId => {
-      if (missionTrees[mId]) return false;
-      if (full) return true;
-      const cached = completedTrees[mId];
-      if (!cached) return true;
-      const latestRev = completedRevById.get(mId);
-      return latestRev !== undefined && cached.root.rev !== latestRev;
-    });
-    if (pendingCompletedIds.length > 0) {
-      await Promise.allSettled(
-        pendingCompletedIds.map(mId =>
-          callBusiness({ kind: "mission.tree", missionId: mId }).then(tree => { completedTrees[mId] = tree; }),
-        ),
-      );
-    }
   }
 
   async function executeSync(opts: { readonly full: boolean }): Promise<ConsoleProjection> {
     const [rtRes, , , , snapRes] = await Promise.allSettled([
       callBusiness({ kind: "runtime.view" }, "runtime_settings").then(v => { runtimeView = v; }),
       callBusiness({ kind: "cli.status" }, "cli_manage").then(v => { cliStatus = v; }),
-      callBusiness({ kind: "tools.policy.get" }, "tools_policy").then(v => { toolPolicy = v; }),
+      callBusiness({ kind: "tools.policy.get" }, "tools_policy").then(v => { aux.state.toolPolicy = v; }),
       toolsAdmin.hydrateAlways(opts.full),
       callBusiness({ kind: "console.snapshot" }, "onboarding"),
     ]);
@@ -214,20 +149,14 @@ export function createHostTransport(
       if (err instanceof ConsoleApiError && err.code === "not_found") {
         initialized = false;
         snapshot = emptyHostSnapshot();
-        ruleBook = null;
-        evolution = null;
-        workerScenes = [];
-        artifacts = [];
-        missionTrees = {};
-        selfHealSignals = {}; missionLifecycleUpdates = {};
-        selfHealHydrated = false;
+        aux.resetOnUninitialized();
         return buildProjection();
       }
       throw err;
     }
     snapshot = snapRes.value;
     initialized = true;
-    await hydrateAuxiliary(opts.full);
+    await aux.hydrateAuxiliary(snapshot, opts.full);
     return buildProjection();
   }
 
@@ -243,15 +172,9 @@ export function createHostTransport(
     ...(options?.lowFreqTtlMs !== undefined ? { lowFreqTtlMs: options.lowFreqTtlMs } : {}),
   });
 
-  function findRoleIdForRun(runId: RunId): RoleId | null {
-    const sc = workerScenes.find(s => s.runId === runId);
-    if (sc) return sc.roleId;
-    const run = snapshot.running.find(r => r.id === runId);
-    return run?.roleId ?? null;
-  }
-
   return {
     mode: "host",
+    topology,
     desktop: createHostDesktop(callBusiness),
     hindsight: createHostHindsight(callBusiness),
     permissions: createHostPermissions(callBusiness),
@@ -287,7 +210,7 @@ export function createHostTransport(
     },
     async refreshScenes() {
       if (!initialized) return buildProjection();
-      await Promise.allSettled([fetchScenes(), fetchMissionTrees()]);
+      await Promise.allSettled([aux.fetchScenes(), aux.fetchMissionTrees(snapshot)]);
       return buildProjection();
     },
     async initializeCompany(setup: CompanySetup) {
@@ -297,7 +220,11 @@ export function createHostTransport(
     async changeSettings(change: SettingsChange) {
       runtimeView = await callBusiness(
         change,
-        change.kind === "channel.remove" ? "channel_remove" : change.kind === "channel.update" ? "channel_update" : "runtime_settings",
+        change.kind === "channel.remove"
+          ? "channel_remove"
+          : change.kind === "channel.update"
+            ? "channel_update"
+            : "runtime_settings",
       );
       try {
         cliStatus = await callBusiness({ kind: "cli.status" }, "cli_manage");
@@ -386,7 +313,7 @@ export function createHostTransport(
       return cliStatus;
     },
     async setToolPolicy(expectedRev: number, patch: Partial<ToolSwitches>) {
-      toolPolicy = await callBusiness({ kind: "tools.policy.set", expectedRev, patch }, "tools_policy");
+      aux.state.toolPolicy = await callBusiness({ kind: "tools.policy.set", expectedRev, patch }, "tools_policy");
       toolsAdmin.invalidateLowFreq();
       if (initialized) return syncAll();
       return buildProjection();
@@ -404,8 +331,10 @@ export function createHostTransport(
     },
     submitMessageFast: createFastMessageSubmitter({
       submitBusiness: (message, ctx) => callBusiness({ kind: "message.submit", message }, ctx),
-      getSnapshot: () => snapshot, setSnapshot: next => { snapshot = next; },
-      buildProjection, triggerBackgroundSync: () => syncAll(),
+      getSnapshot: () => snapshot,
+      setSnapshot: next => { snapshot = next; },
+      buildProjection,
+      triggerBackgroundSync: () => syncAll(),
     }),
     async dispatch(command: CompanyCommand) {
       const ctx: CommandErrorContext = command.kind === "decision.respond"
@@ -418,13 +347,7 @@ export function createHostTransport(
     },
     async missionTree(missionId: MissionId) {
       const tree = await callBusiness({ kind: "mission.tree", missionId });
-      if (tree.root.controlState === "completed" || tree.root.controlState === "cancelled") {
-        completedTrees[missionId] = tree;
-        delete missionTrees[missionId];
-      } else {
-        missionTrees = { ...missionTrees, [missionId]: tree };
-        delete completedTrees[missionId];
-      }
+      aux.recordMissionTree(missionId, tree);
       return tree;
     },
     approvalAuditPage: cursor => callBusiness({ kind: "events.after", cursor, limit: 500, waitMs: 0 }),
@@ -434,11 +357,7 @@ export function createHostTransport(
         cursor,
         ...(waitMs !== undefined ? { waitMs } : {}),
       });
-      if (page.events.length > 0) {
-        selfHealSignals = collectMissionSelfHealSignals(page.events, selfHealSignals);
-        missionLifecycleUpdates = collectMissionLifecycleUpdates(page.events, missionLifecycleUpdates);
-        selfHealHydrated = true;
-      }
+      aux.recordEventsPage(page.events);
       return page;
     },
     async streamAfter(cursor: number, bootId?: string, waitMs?: number): Promise<StreamPage> {
@@ -451,7 +370,7 @@ export function createHostTransport(
     },
     async messageResult(messageId: MessageId): Promise<MessageResult> {
       const res = await callBusiness({ kind: "message.result", messageId });
-      messageResults[messageId] = res;
+      aux.state.messageResults[messageId] = res;
       return res;
     },
     async listArtifacts(missionId?: MissionId) {
@@ -459,7 +378,7 @@ export function createHostTransport(
         kind: "artifact.list",
         ...(missionId ? { missionId } : {}),
       });
-      if (!missionId) artifacts = list;
+      if (!missionId) aux.state.artifacts = list;
       return list;
     },
     async acceptArtifact(id: ArtifactId, note: string) {
@@ -478,25 +397,25 @@ export function createHostTransport(
       return { projection, receipt };
     },
     async takeoverBrowser(runId: RunId, missionId: MissionId, expectedEpoch: number) {
-      const roleId = findRoleIdForRun(runId);
+      const roleId = aux.findRoleIdForRun(snapshot, runId);
       const session: BrowserSessionView = await callBusiness(
         { kind: "browser.takeover", runId, missionId, expectedEpoch },
         "browser_control",
       );
       if (session.state === "human_control" && roleId) {
-        delete releasedSummaries[roleId];
+        delete aux.state.releasedSummaries[roleId];
       }
       const projection = await syncAll();
       return { projection, session };
     },
     async releaseBrowser(runId: RunId, missionId: MissionId, expectedEpoch: number) {
-      const roleId = findRoleIdForRun(runId);
+      const roleId = aux.findRoleIdForRun(snapshot, runId);
       const summary: PageSummary = await callBusiness(
         { kind: "browser.release", runId, missionId, expectedEpoch },
         "browser_release",
       );
       if (roleId) {
-        releasedSummaries[roleId] = summary;
+        aux.state.releasedSummaries[roleId] = summary;
       }
       const projection = await syncAll();
       return { projection, summary };
@@ -517,13 +436,13 @@ export function createHostTransport(
     },
     async restoreMission(missionId: MissionId, expectedEpoch: number, note?: string) {
       await callBusiness({ kind: "mission.restore", missionId, expectedEpoch, ...(note ? { note } : {}) });
-      selfHealHydrated = false;
+      aux.state.selfHealHydrated = false;
       return syncAll();
     },
     ...createHostLearning({
       callBusiness,
       syncAll,
-      setRuleBook: next => { ruleBook = next; },
+      setRuleBook: next => { aux.state.ruleBook = next; },
     }),
     async hireSpecialist(_input: HireInput) { return { projection: buildProjection(), newRoleId: snapshot.executive.id }; },
     async swapRoleModel(_roleId: RoleId, _model: ModelPick) { return buildProjection(); },
@@ -565,7 +484,9 @@ export function isDevDemoRequested(): boolean {
   }
 }
 
-export async function bootstrapConsoleHost(opts?: { readonly onRemoteUnauthorized?: (info: RemoteWebInfo) => void }): Promise<HostGateStatus> {
+export async function bootstrapConsoleHost(
+  opts?: { readonly onRemoteUnauthorized?: (info: RemoteWebInfo) => void },
+): Promise<HostGateStatus> {
   if (import.meta.env.DEV && isDevDemoRequested()) {
     const mod = await import("./demo-transport.ts");
     const scenario = new URLSearchParams(window.location.search).get("scenario");
@@ -573,10 +494,15 @@ export async function bootstrapConsoleHost(opts?: { readonly onRemoteUnauthorize
     return { state: "ready", identity: null, transport: mod.createDemoTransport(initial) };
   }
   const invoke = resolveHostInvoke();
-  if (!invoke) return bootstrapRemoteWebHost(createHostTransport, opts?.onRemoteUnauthorized);
+  if (!invoke) {
+    return bootstrapRemoteWebHost(
+      remoteInvoke => createHostTransport(remoteInvoke, { topology: "remote" }),
+      opts?.onRemoteUnauthorized,
+    );
+  }
   try {
     const identity: Identity = await connect(((cmd: "verify_sidecar") => invoke(cmd)) as Parameters<typeof connect>[0]);
-    return { state: "ready", identity, transport: createHostTransport(invoke) };
+    return { state: "ready", identity, transport: createHostTransport(invoke, { topology: "desktop" }) };
   } catch {
     return { state: "blocked" };
   }
