@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import type { LocalKwsStatusView, ProxyProfile, WakeWordPhrase } from "@pios/contracts";
+import {
+  defaultVoiceHotkeyShortcut, normalizeVoiceHotkeyShortcut,
+  type LocalKwsStatusView, type ProxyProfile, type WakeWordPhrase,
+} from "@pios/contracts";
 import { formatBytesMB } from "../api/model-presets.ts";
 import type { ConsolePlatform } from "../api/platform.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
@@ -11,10 +14,98 @@ const WAKE_PHRASES: readonly (readonly [WakeWordPhrase, string])[] = [
   ["hai_paisi", "嗨派司"],
 ];
 
+const MODIFIER_CODES = new Set([
+  "MetaLeft", "MetaRight", "OSLeft", "OSRight",
+  "ControlLeft", "ControlRight",
+  "AltLeft", "AltRight",
+  "ShiftLeft", "ShiftRight",
+]);
+
+const MODIFIER_KEYS = new Set(["Meta", "Control", "Alt", "Shift", "OS", "AltGraph"]);
+
+export interface VoiceHotkeyKeyEventLike {
+  readonly code: string;
+  readonly key?: string;
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly altKey: boolean;
+  readonly shiftKey: boolean;
+  readonly isComposing?: boolean;
+  readonly keyCode?: number;
+}
+
+export interface VoiceHotkeyCaptureResult {
+  readonly kind: "ignore" | "cancel" | "invalid" | "valid";
+  readonly shortcut?: string;
+  readonly message?: string;
+}
+
+function toHotkeyPlatform(platform: ConsolePlatform): "windows" | "darwin" {
+  return platform === "windows" ? "windows" : "darwin";
+}
+
+function mapPhysicalCodeToKey(code: string): string | null {
+  if (code === "Space") return "Space";
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^F(?:[1-9]|1[0-2])$/.test(code)) return code;
+  return null;
+}
+
+export function formatVoiceHotkeyDisplay(
+  shortcut: string | null | undefined,
+  platform: ConsolePlatform,
+): string {
+  const target = toHotkeyPlatform(platform);
+  const raw = shortcut?.trim();
+  const effective = (raw ? normalizeVoiceHotkeyShortcut(raw, target) : null) ?? defaultVoiceHotkeyShortcut(target);
+  return effective.replace(/\+/g, " + ");
+}
+
+export function captureVoiceHotkeyFromKeyEvent(
+  ev: VoiceHotkeyKeyEventLike,
+  platform: ConsolePlatform,
+): VoiceHotkeyCaptureResult {
+  if (ev.isComposing || ev.keyCode === 229 || ev.key === "Process") {
+    return { kind: "ignore" };
+  }
+  if (MODIFIER_CODES.has(ev.code) || (!ev.code && ev.key !== undefined && MODIFIER_KEYS.has(ev.key))) {
+    return { kind: "ignore" };
+  }
+  const hasAnyModifier = ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey;
+  if ((ev.code === "Escape" || ev.key === "Escape") && !hasAnyModifier) {
+    return { kind: "cancel" };
+  }
+  const mainKey = mapPhysicalCodeToKey(ev.code);
+  if (!mainKey) {
+    return { kind: "invalid", message: "请使用修饰键搭配空格、字母、数字或 F1–F12 键" };
+  }
+  if (!hasAnyModifier) {
+    return {
+      kind: "invalid",
+      message: platform === "windows"
+        ? "请至少搭配 Ctrl、Alt 或 Shift 中的一个修饰键一起按下"
+        : "请至少搭配 Command、Option、Control 或 Shift 中的一个修饰键一起按下",
+    };
+  }
+  const mods: string[] = [];
+  if (ev.metaKey) mods.push("Cmd");
+  if (ev.ctrlKey) mods.push("Ctrl");
+  if (ev.altKey) mods.push(platform === "windows" ? "Alt" : "Option");
+  if (ev.shiftKey) mods.push("Shift");
+  const normalized = normalizeVoiceHotkeyShortcut(`${mods.join("+")}+${mainKey}`, toHotkeyPlatform(platform));
+  if (!normalized) {
+    return { kind: "invalid", message: "该组合键与系统常用快捷键冲突或暂不支持，请换一组快捷键" };
+  }
+  return { kind: "valid", shortcut: normalized };
+}
+
 export interface VoiceWakeSectionProps {
   readonly platform: ConsolePlatform;
   readonly voiceEnabled: boolean;
   readonly hotkeyEnabled: boolean;
+  readonly hotkeyShortcut?: string | null | undefined;
+  readonly hotkeyError?: string | null | undefined;
   readonly wakeWordEnabled: boolean;
   readonly wakeWordPhrase: WakeWordPhrase;
   readonly status: LocalKwsStatusView | null;
@@ -23,6 +114,7 @@ export interface VoiceWakeSectionProps {
   readonly defaultProxyId: string | null;
   readonly proxies: readonly ProxyProfile[];
   readonly onToggleHotkey: (next: boolean) => void;
+  readonly onSaveHotkeyShortcut?: ((shortcut: string | null) => Promise<void> | void) | undefined;
   readonly onToggleWakeWord: (next: boolean) => void;
   readonly onSelectPhrase: (phrase: WakeWordPhrase) => void;
   readonly onInstallKws?: ((opts?: { readonly proxyId?: string | null }) => Promise<unknown>) | undefined;
@@ -34,6 +126,8 @@ export function VoiceWakeSection({
   platform,
   voiceEnabled,
   hotkeyEnabled,
+  hotkeyShortcut,
+  hotkeyError,
   wakeWordEnabled,
   wakeWordPhrase,
   status,
@@ -42,6 +136,7 @@ export function VoiceWakeSection({
   defaultProxyId,
   proxies,
   onToggleHotkey,
+  onSaveHotkeyShortcut,
   onToggleWakeWord,
   onSelectPhrase,
   onInstallKws,
@@ -49,9 +144,52 @@ export function VoiceWakeSection({
   onUninstallKws,
 }: VoiceWakeSectionProps) {
   const [proxyId, setProxyId] = useState<string | null>(defaultProxyId);
+  const [recording, setRecording] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
   useEffect(() => { setProxyId(defaultProxyId); }, [defaultProxyId]);
+  useEffect(() => { setLocalError(null); }, [hotkeyShortcut, hotkeyEnabled]);
+  useEffect(() => { if (configBusy) setRecording(false); }, [configBusy]);
+  useEffect(() => {
+    if (!recording || configBusy || !onSaveHotkeyShortcut || typeof window === "undefined") return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      const res = captureVoiceHotkeyFromKeyEvent(ev, platform);
+      if (res.kind === "ignore") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+      if (res.kind === "cancel") {
+        setRecording(false);
+        setLocalError(null);
+        return;
+      }
+      if (res.kind === "invalid" || !res.shortcut) {
+        setLocalError(res.message ?? "该组合键不可用，请换一组快捷键");
+        return;
+      }
+      setRecording(false);
+      setLocalError(null);
+      void onSaveHotkeyShortcut(res.shortcut);
+    };
+    const onBlur = () => {
+      setRecording(false);
+      setLocalError(null);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [recording, configBusy, platform, onSaveHotkeyShortcut]);
 
-  const shortcutLabel = platform === "macos" ? "Option + Space" : "Ctrl + Shift + Space";
+  const targetPlatform = toHotkeyPlatform(platform);
+  const defaultShortcut = defaultVoiceHotkeyShortcut(targetPlatform);
+  const normalizedCurrent = hotkeyShortcut?.trim()
+    ? normalizeVoiceHotkeyShortcut(hotkeyShortcut.trim(), targetPlatform)
+    : null;
+  const isCustomShortcut = Boolean(normalizedCurrent && normalizedCurrent !== defaultShortcut);
+  const shortcutLabel = formatVoiceHotkeyDisplay(hotkeyShortcut, platform);
+  const visibleHotkeyError = recording ? localError : (localError ?? hotkeyError ?? null);
   const supported = status?.supported ?? true;
   const isInstalling = status?.state === "installing";
   const isReady = Boolean(status?.state === "ready" && status.installed && status.runtimeInstalled);
@@ -91,7 +229,7 @@ export function VoiceWakeSection({
   return (
     <div className="voice-asr-section" data-voice-wake-section="true">
       <div className="set-row" data-voice-hotkey-row="true">
-        <div>
+        <div className="voice-hotkey-info">
           <div className="voice-asr-title-row">
             <span className="set-row-name">全局快捷键一键唤麦</span>
             <SettingHelpTip
@@ -101,6 +239,44 @@ export function VoiceWakeSection({
             <span className="tag" data-voice-hotkey-label="true">{shortcutLabel}</span>
           </div>
           <div className="set-row-desc">桌面端全局快速开关连续语音</div>
+          {onSaveHotkeyShortcut && (
+            <div className="voice-hotkey-actions">
+              <button
+                type="button"
+                className={`btn btn-sm ${recording ? "btn-primary" : "btn-soft"}`}
+                data-voice-hotkey-record="true"
+                aria-pressed={recording}
+                disabled={configBusy}
+                onKeyUp={recording ? ev => { if (ev.code === "Space") ev.preventDefault(); } : undefined}
+                onClick={() => {
+                  setLocalError(null);
+                  setRecording(prev => !prev);
+                }}
+              >
+                {recording ? "按组合键…（Esc 取消）" : "修改快捷键"}
+              </button>
+              {isCustomShortcut && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  data-voice-hotkey-reset="true"
+                  disabled={configBusy}
+                  onClick={() => {
+                    setRecording(false);
+                    setLocalError(null);
+                    void onSaveHotkeyShortcut(null);
+                  }}
+                >
+                  恢复默认
+                </button>
+              )}
+            </div>
+          )}
+          {visibleHotkeyError && (
+            <div className="set-row-desc vc-model-summary-hint" role="status" data-voice-hotkey-error="true">
+              {visibleHotkeyError}
+            </div>
+          )}
         </div>
         <button
           type="button"

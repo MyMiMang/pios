@@ -5,12 +5,14 @@ import type {
   VoiceSttMode, VoiceTtsMode, WakeWordPhrase,
 } from "@pios/contracts";
 import { channelName } from "../api/catalog.ts";
+import { hasNativeShell, voiceHotkeySet } from "../api/native-bridge.ts";
 import { detectConsolePlatform, type ConsolePlatform } from "../api/platform.ts";
 import {
   AZURE_REGION_RE, buildAzureSpeechEndpoint, isValidTtsVoiceName, resolveTtsReadiness,
   type VoiceSttPreset, type VoiceTtsPreset,
 } from "../api/voice-tts-presets.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
+import { applyVoiceHotkeyChange, formatVoiceHotkeyBridgeError } from "../state/useVoiceWakeAndHotkey.ts";
 import { useVoiceModePrefs } from "../state/voice-mode-prefs.ts";
 import { ChannelDirectory } from "./ChannelDirectory.ts";
 import { SettingHelpTip } from "./SettingHelpTip.tsx";
@@ -18,6 +20,8 @@ import { VoiceCloudConfigForm } from "./VoiceCloudConfigForm.tsx";
 import { VoiceLocalAsrSection } from "./VoiceLocalAsrSection.tsx";
 import { VoiceLocalTtsSection } from "./VoiceLocalTtsSection.tsx";
 import { VoiceWakeSection } from "./VoiceWakeSection.tsx";
+
+export { applyVoiceHotkeyChange, formatVoiceHotkeyBridgeError };
 
 interface VoiceSettingsCardProps {
   readonly phase3: Phase3Actions;
@@ -69,6 +73,8 @@ export function VoiceSettingsCard({
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [sttApiKeyDraft, setSttApiKeyDraft] = useState("");
   const [formErr, setFormErr] = useState<string | null>(null);
+  const [hotkeyError, setHotkeyError] = useState<string | null>(null);
+  const [hotkeySaving, setHotkeySaving] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(
     () => voiceConfig?.ttsMode === "openai_compat" || voiceConfig?.sttMode === "openai_compat",
   );
@@ -113,6 +119,7 @@ export function VoiceSettingsCard({
   const selectedTtsSpeaker: LocalTtsSpeakerId = voiceConfig?.localTtsSpeaker ?? "zf_078";
   const localTtsSpeed = voiceConfig?.localTtsSpeed ?? 1;
   const hotkeyEnabled = voiceConfig?.hotkeyEnabled ?? true;
+  const hotkeyShortcut = voiceConfig?.hotkeyShortcut ?? null;
   const wakeWordEnabled = voiceConfig?.wakeWordEnabled ?? false;
   const wakeWordPhrase: WakeWordPhrase = voiceConfig?.wakeWordPhrase ?? "nihao_paisi";
 
@@ -152,6 +159,26 @@ export function VoiceSettingsCard({
       ? `快/慢共用：${formatRef(effectiveFast)}（单视觉兼任）`
       : `快模型：${formatRef(effectiveFast)} ｜ 慢模型：${formatRef(effectiveSlow)}`)
     : "暂未选定可用的看图模型，请前往「模型与连接」启用或指定支持看图的模型。";
+
+  const handleSaveHotkeyShortcut = async (nextShortcut: string | null) => {
+    if (!voiceConfig || busy || hotkeySaving) return;
+    setHotkeyError(null);
+    setHotkeySaving(true);
+    try {
+      const outcome = await applyVoiceHotkeyChange({
+        nextShortcut,
+        prevShortcut: hotkeyShortcut,
+        hotkeyEnabled,
+        platform: resolvedPlatform,
+        nativeShell: hasNativeShell(),
+        setNativeHotkey: voiceHotkeySet,
+        saveConfig: phase3.saveVoiceConfig,
+      });
+      setHotkeyError(outcome.error);
+    } finally {
+      setHotkeySaving(false);
+    }
+  };
 
   const handleToggleEnabled = () => {
     if (!voiceConfig || busy) return;
@@ -492,10 +519,15 @@ export function VoiceSettingsCard({
 
       <VoiceWakeSection
         platform={resolvedPlatform} voiceEnabled={enabled} hotkeyEnabled={hotkeyEnabled}
+        hotkeyShortcut={hotkeyShortcut} hotkeyError={hotkeyError}
         wakeWordEnabled={wakeWordEnabled} wakeWordPhrase={wakeWordPhrase} status={localKwsStatus}
-        busyKey={phase3.localKwsBusy ?? null} configBusy={!voiceConfig || busy}
+        busyKey={phase3.localKwsBusy ?? null} configBusy={!voiceConfig || busy || hotkeySaving}
         defaultProxyId={voiceConfig?.proxyId ?? null} proxies={proxies}
-        onToggleHotkey={next => void phase3.saveVoiceConfig({ hotkeyEnabled: next }, next ? "已开启全局快捷键一键唤麦" : "已关闭全局快捷键一键唤麦")}
+        onToggleHotkey={next => {
+          setHotkeyError(null);
+          void phase3.saveVoiceConfig({ hotkeyEnabled: next }, next ? "已开启全局快捷键一键唤麦" : "已关闭全局快捷键一键唤麦");
+        }}
+        onSaveHotkeyShortcut={handleSaveHotkeyShortcut}
         onToggleWakeWord={next => void phase3.saveVoiceConfig({ wakeWordEnabled: next }, next ? "已开启离线语音唤醒待命" : "已关闭离线语音唤醒并释放麦克风")}
         onSelectPhrase={phrase => void phase3.saveVoiceConfig({ wakeWordPhrase: phrase }, phrase === "hai_paisi" ? "唤醒词已切换为「嗨派司」" : "唤醒词已切换为「你好派司」")}
         onInstallKws={phase3.installLocalKws} onCancelKws={phase3.cancelLocalKws} onUninstallKws={phase3.uninstallLocalKws}

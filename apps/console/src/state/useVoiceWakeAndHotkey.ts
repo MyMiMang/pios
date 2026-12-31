@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { LocalKwsStatusView, VoiceConfigView, WakeWordPhrase } from "@pios/contracts";
 import {
-  listenVoiceHotkey, voiceHotkeySet, voiceWakeProbe, voiceWakePush, voiceWakeStart, voiceWakeStop,
-  type VoiceWakeProbeReply, type VoiceWakePushReply,
+  defaultVoiceHotkeyShortcut, normalizeVoiceHotkeyShortcut,
+  type LocalKwsStatusView, type VoiceConfigPatch, type VoiceConfigView, type WakeWordPhrase,
+} from "@pios/contracts";
+import {
+  hasNativeShell, listenVoiceHotkey, voiceHotkeySet, voiceWakeProbe, voiceWakePush, voiceWakeStart, voiceWakeStop,
+  type VoiceHotkeyReply, type VoiceWakeProbeReply, type VoiceWakePushReply,
 } from "../api/native-bridge.ts";
+import type { ConsolePlatform } from "../api/platform.ts";
 import {
   bytesToBase64, downsampleTo16kPcm16Le, int16ToPcmLeBytes, stopStreamTracks,
 } from "../api/voice-mode-audio.ts";
@@ -11,6 +15,7 @@ import {
   isVoiceModeCurrentlyActive, requestVoiceModeTrigger, subscribeVoiceModeActive,
   type VoiceModeTriggerAction,
 } from "./useVoiceModeFrames.ts";
+import type { ActionResult } from "./usePiSettingsActions.ts";
 
 export interface WakeStandbyDeps {
   readonly wakeProbe?: () => Promise<VoiceWakeProbeReply>;
@@ -206,6 +211,56 @@ export function createWakeWordStandbyController(opts: {
   };
 }
 
+export function formatVoiceHotkeySyncWarning(error: string | null | undefined): string | null {
+  const clean = error?.trim() ?? "";
+  if (!clean || clean.toLowerCase() === "unsupported") return null;
+  return "当前全局快捷键注册失败，可能与其他应用冲突，可在语音设置中更换";
+}
+
+export function formatVoiceHotkeyBridgeError(error: string | null | undefined): string {
+  const code = error?.trim().toLowerCase() ?? "";
+  if (code === "hotkey-unavailable") return "该快捷键已被系统或其他应用占用，已保留原快捷键";
+  if (code === "invalid-hotkey") return "该快捷键不可用或与系统常用键冲突，请换一个组合键";
+  return "全局快捷键更新失败，已保留原快捷键";
+}
+
+export interface ApplyVoiceHotkeyChangeParams {
+  readonly nextShortcut: string | null;
+  readonly prevShortcut: string | null;
+  readonly hotkeyEnabled: boolean;
+  readonly platform: ConsolePlatform;
+  readonly nativeShell: boolean;
+  readonly setNativeHotkey: (enabled: boolean, shortcut?: string | null) => Promise<VoiceHotkeyReply>;
+  readonly saveConfig: (patch: VoiceConfigPatch, toastText?: string) => Promise<ActionResult<VoiceConfigView>>;
+}
+
+export async function applyVoiceHotkeyChange(
+  opts: ApplyVoiceHotkeyChangeParams,
+): Promise<{ readonly ok: boolean; readonly error: string | null }> {
+  const shouldSyncNative = opts.nativeShell && opts.hotkeyEnabled;
+  if (shouldSyncNative) {
+    const reply = await opts.setNativeHotkey(true, opts.nextShortcut);
+    if (reply.error) return { ok: false, error: formatVoiceHotkeyBridgeError(reply.error) };
+  }
+  const target = opts.platform === "windows" ? "windows" : "darwin";
+  const display = (
+    (opts.nextShortcut ? normalizeVoiceHotkeyShortcut(opts.nextShortcut, target) : null)
+    ?? defaultVoiceHotkeyShortcut(target)
+  ).replace(/\+/g, " + ");
+  const toast = opts.nextShortcut ? `全局快捷键已更新为 ${display}` : "已恢复默认全局快捷键";
+  try {
+    const res = await opts.saveConfig({ hotkeyShortcut: opts.nextShortcut }, toast);
+    if (!res.ok) {
+      if (shouldSyncNative) await opts.setNativeHotkey(true, opts.prevShortcut);
+      return { ok: false, error: res.message || "全局快捷键保存失败，已保留原快捷键" };
+    }
+    return { ok: true, error: null };
+  } catch {
+    if (shouldSyncNative) await opts.setNativeHotkey(true, opts.prevShortcut);
+    return { ok: false, error: "全局快捷键保存失败，已保留原快捷键" };
+  }
+}
+
 export interface UseVoiceWakeAndHotkeyParams {
   readonly voiceConfig: VoiceConfigView | null;
   readonly localKwsStatus: LocalKwsStatusView | null;
@@ -226,15 +281,34 @@ export function useVoiceWakeAndHotkey({
   const [voiceModeActive, setVoiceModeActive] = useState<boolean>(() => isVoiceModeCurrentlyActive());
   const latestRef = useRef({ voiceConfig, onPrepareChatView, onOpenVoiceSettings, onShowToast });
   latestRef.current = { voiceConfig, onPrepareChatView, onOpenVoiceSettings, onShowToast };
+  const lastHotkeyErrRef = useRef<string | null>(null);
 
   useEffect(() => subscribeVoiceModeActive(setVoiceModeActive), []);
 
   const hasVoiceConfig = voiceConfig !== null;
   const hotkeyEnabled = voiceConfig?.hotkeyEnabled ?? true;
+  const hotkeyShortcut = voiceConfig?.hotkeyShortcut ?? null;
   useEffect(() => {
     if (!hasVoiceConfig) return;
-    void voiceHotkeySet(hotkeyEnabled);
-  }, [hasVoiceConfig, hotkeyEnabled]);
+    let cancelled = false;
+    void voiceHotkeySet(hotkeyEnabled, hotkeyShortcut).then(reply => {
+      if (cancelled) return;
+      if (!hotkeyEnabled || !hasNativeShell()) {
+        lastHotkeyErrRef.current = null;
+        return;
+      }
+      const warning = formatVoiceHotkeySyncWarning(reply.error);
+      if (!warning) {
+        if (!reply.error) lastHotkeyErrRef.current = null;
+        return;
+      }
+      const dedupeKey = `${hotkeyShortcut ?? "__default__"}:${reply.error ?? ""}`;
+      if (lastHotkeyErrRef.current === dedupeKey) return;
+      lastHotkeyErrRef.current = dedupeKey;
+      latestRef.current.onShowToast(warning);
+    });
+    return () => { cancelled = true; };
+  }, [hasVoiceConfig, hotkeyEnabled, hotkeyShortcut]);
 
   useEffect(() => {
     if (!hasVoiceConfig || !hotkeyEnabled) return;
