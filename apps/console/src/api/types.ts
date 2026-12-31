@@ -280,6 +280,7 @@ export type ChannelUpdateChange = Extract<SettingsChange, { kind: "channel.updat
 
 export interface ConsoleTransport {
   readonly mode: "host" | "demo";
+  readonly topology?: "desktop" | "remote";
   readonly desktop?: DesktopTransport;
   readonly hindsight?: HindsightTransport;
   readonly permissions?: PermissionsTransport;

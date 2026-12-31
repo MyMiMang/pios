@@ -243,10 +243,14 @@ test("2. 断线/重启全量重同步判定、游标同步与源码接线", () =
   assert.equal(api.classifyStreamRecovery({ bootChanged: false, reconnected: false, gap: false }), null);
 
   const liveSrc = readFileSync(fileURLToPath(new URL("../apps/console/src/state/useHostLiveSync.ts", import.meta.url)), "utf8");
+  const resyncSrc = readFileSync(fileURLToPath(new URL("../apps/console/src/state/useResyncHandlers.ts", import.meta.url)), "utf8");
   const appHookSrc = readFileSync(fileURLToPath(new URL("../apps/console/src/state/useConsoleApp.ts", import.meta.url)), "utf8");
   assert.match(liveSrc, /eventCursorRef\.current = nextCursor/);
-  assert.match(appHookSrc, /后台服务已重连，工作台状态已同步/);
-  assert.match(appHookSrc, /coordination\.refreshWorkProgress\(\)[\s\S]*phase3\.refreshRoutines\(\)/);
+  assert.match(liveSrc, /shouldRunFullResync/);
+  assert.match(resyncSrc, /后台服务已重连，工作台状态已同步/);
+  assert.match(resyncSrc, /coordination\.workProgress[\s\S]*phase3\.routines/);
+  assert.match(appHookSrc, /useResyncHandlers/);
+  assert.match(appHookSrc, /coordination\.refreshWorkProgress[\s\S]*phase3\.refreshRoutines/);
 });
 
 test("3-6. 跨话题进度板、浏览器接管横幅、侧栏文件搜索、改版跳转与定时任务引导", () => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
-  ApprovalId, ArtifactId, CompanyEventEnvelope, CompanySetup, DepartmentId,
-  MissionId, ModelPick, ModelRef, RoleId, RunId, RuntimeView, SegmentId, SettingsChange,
+  ApprovalId, ArtifactId, CompanySetup, DepartmentId, MissionId, ModelPick, ModelRef,
+  RoleId, RunId, RuntimeView, SegmentId, SettingsChange,
 } from "@pios/contracts";
 import { CHANNEL_CATALOG, deriveExecutiveModelCatalog, findCatalogModel, formatThinkingLabel } from "../api/catalog.ts";
 import { bootstrapConsoleHost } from "../api/client.ts";
@@ -14,17 +14,18 @@ import { scrollToSettingsAnchor, type ActiveHostActionsByRun } from "../api/voic
 import { makeClientId, readThemePref, resolveTheme, writeThemeToDom } from "./console-helpers.ts";
 import { useCoordinationState } from "./useCoordinationState.ts";
 import { useDemoActions } from "./useDemoActions.ts";
-import { useHeadDecisionActions } from "./useHeadDecisionActions.ts";
-import { isLearningTriggerEvent, useHostLiveSync, type LiveResyncReason } from "./useHostLiveSync.ts";
-import { useLearningActions } from "./useLearningActions.ts";
 import { useDesktopActions } from "./useDesktopActions.ts";
+import { useHeadDecisionActions } from "./useHeadDecisionActions.ts";
+import { useHindsightActions } from "./useHindsightActions.ts";
+import { useHostLiveSync } from "./useHostLiveSync.ts";
+import { useLearningActions } from "./useLearningActions.ts";
+import { useModelWorkbenchActions } from "./useModelWorkbenchActions.ts";
 import { useOptimisticChat } from "./useOptimisticChat.ts";
 import { usePermissionsActions } from "./usePermissionsActions.ts";
 import { usePhase3Actions } from "./usePhase3Actions.ts";
 import { usePiSessionActions } from "./usePiSessionActions.ts";
 import { usePiSettingsActions } from "./usePiSettingsActions.ts";
-import { useHindsightActions } from "./useHindsightActions.ts";
-import { useModelWorkbenchActions } from "./useModelWorkbenchActions.ts";
+import { useResyncHandlers } from "./useResyncHandlers.ts";
 import { useStageCards } from "./useStageCards.ts";
 import { useToolsAdminActions } from "./useToolsAdminActions.ts";
 import { useVoiceWakeAndHotkey } from "./useVoiceWakeAndHotkey.ts";
@@ -81,13 +82,7 @@ export function useConsoleApp() {
     setToastMsg(null);
   }, []);
 
-  const setTheme = useCallback((pref: ThemePref, silent = false) => {
-    const next = writeThemeToDom(pref);
-    setThemePref(pref);
-    setResolvedTheme(next);
-    if (!silent) showToast(pref === "system" ? "外观已改为跟随系统" : (next === "dark" ? "已切换到深色外观" : "已切换到浅色外观"));
-  }, [showToast]);
-
+  const setTheme = useCallback((pref: ThemePref) => { setThemePref(pref); setResolvedTheme(writeThemeToDom(pref)); }, []);
   const toggleLightDark = useCallback(() => setTheme(resolvedTheme === "dark" ? "light" : "dark"), [resolvedTheme, setTheme]);
 
   useEffect(() => {
@@ -106,56 +101,19 @@ export function useConsoleApp() {
     const defaultRole = awaitingSp ?? activeSpecs[0] ?? activeDepts[0]?.head ?? allRoles[0] ?? null;
     setSelectedRoleId(prev => (prev && allRoles.some(r => r.id === prev) ? prev : (defaultRole?.id ?? null)));
     const firstArt = proj.artifacts[0] ?? proj.snapshot.recent[0];
-    setSelectedArtifactId(prev =>
-      prev && proj.artifacts.some(a => a.id === prev) ? prev : (firstArt ? firstArt.id : null),
-    );
+    setSelectedArtifactId(prev => (prev && proj.artifacts.some(a => a.id === prev) ? prev : (firstArt ? firstArt.id : null)));
     const firstImp = proj.importedFiles[0];
-    setSelectedImportId(prev =>
-      prev && proj.importedFiles.some(f => f.id === prev) ? prev : (firstImp ? firstImp.id : null),
-    );
+    setSelectedImportId(prev => (prev && proj.importedFiles.some(f => f.id === prev) ? prev : (firstImp ? firstImp.id : null)));
   }, []);
 
   const transport = gate.state === "ready" ? gate.transport : null;
   const identity = gate.state === "ready" ? gate.identity : null;
 
-  const refreshProjection = useCallback(async (
-    events?: readonly CompanyEventEnvelope[],
-    isCurrent?: () => boolean,
-    opts?: { readonly full?: boolean },
-  ): Promise<number> => {
-    if (!transport) return 0;
-    if (events?.some(ev => ev.kind === "tools.policy.changed")) {
-      transport.invalidateToolsCache?.();
-    }
-    const proj = opts?.full && transport.forceFullSync ? await transport.forceFullSync() : await transport.load(opts);
-    if (isCurrent && !isCurrent()) return 0;
-    setData(proj); syncSelectionDefaults(proj);
-    if (events?.some(isLearningTriggerEvent)) setMemorySyncSeq(n => n + 1);
-    return proj.snapshot.cursor;
-  }, [transport, syncSelectionDefaults]);
-
-  const refreshScenes = useCallback(async () => {
-    if (!transport) return;
-    try {
-      const proj = transport.refreshScenes ? await transport.refreshScenes() : await transport.load();
-      setData(proj); syncSelectionDefaults(proj);
-    } catch { /* Keep current view if transient scene refresh fails. */ }
-  }, [transport, syncSelectionDefaults]);
-
-  const handleApiError = useCallback(async (err: unknown) => {
-    if (isConsoleApiError(err)) {
-      showToast(err.userMessage);
-      if (err.needsRefresh && transport) {
-        try { const fresh = await transport.load(); setData(fresh); syncSelectionDefaults(fresh); } catch { /* ignore */ }
-      }
-      return;
-    }
-    showToast("操作未能完成，请稍后重试。");
-  }, [transport, showToast, syncSelectionDefaults]);
+  const resync = useResyncHandlers({ transport, setData, syncSelectionDefaults, setMemorySyncSeq, showToast });
+  const { refreshProjection, refreshScenes, handleApiError } = resync;
 
   const handleRemoteAuthLost = useCallback((info: RemoteWebInfo) => {
-    setData(null);
-    setSettingsOpen(false);
+    setData(null); setSettingsOpen(false);
     setGate({
       state: "remote_pair",
       remoteInfo: { ...info, authenticated: false, deviceName: null },
@@ -179,66 +137,33 @@ export function useConsoleApp() {
 
   useEffect(() => { void verifyHost(); }, [verifyHost]);
 
-  const cliChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
-  const driverChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
-  const runtimeChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
-  const hindsightChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
-  const voiceAsrChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
-  const voiceTtsChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
-  const voiceKwsChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
-  const chatApprovalHandlerRef = useRef<() => Promise<void>>(async () => {});
-  const approvalGrantsHandlerRef = useRef<() => Promise<void>>(async () => {});
-  const refreshSegmentsRef = useRef<() => Promise<unknown>>(async () => {});
-  const fullResyncHandlerRef = useRef<(reason: LiveResyncReason) => Promise<number>>(async () => 0);
-
   const missionSignature = useMemo(
     () => (data?.snapshot.missions ?? []).map(m => `${m.id}:${m.controlState}:${m.epoch}`).join("|"),
     [data?.snapshot.missions],
   );
   const coordination = useCoordinationState({
-    transport,
-    initialized: Boolean(data?.initialized),
-    segmentId: data?.snapshot.company.segmentId ?? null,
-    missionSignature,
-    showToast,
-    handleApiError,
-    onRefreshProjection: async () => { await refreshProjection(); },
+    transport, initialized: Boolean(data?.initialized), segmentId: data?.snapshot.company.segmentId ?? null,
+    missionSignature, showToast, handleApiError, onRefreshProjection: async () => { await refreshProjection(); },
   });
-
   const permissions = usePermissionsActions({
-    transport: data?.initialized ? transport : null,
-    identity,
-    showToast,
-    onApplied: async isCurrent => {
-      if (transport?.mode === "host") await refreshProjection(undefined, isCurrent);
-    },
+    transport: data?.initialized ? transport : null, identity, showToast,
+    onApplied: async isCurrent => { if (transport?.mode === "host") await refreshProjection(undefined, isCurrent); },
   });
-
   const desktop = useDesktopActions(data?.initialized ? transport : null, identity, permissions.refresh);
   const stageCards = useStageCards(transport, Boolean(data?.initialized), data?.snapshot.company.segmentId ?? null);
+
   const activeStreams = useHostLiveSync({
-    transport,
-    identity,
-    initialized: Boolean(data?.initialized),
-    initialCursor: data?.snapshot.cursor ?? 0,
+    transport, identity, initialized: Boolean(data?.initialized), initialCursor: data?.snapshot.cursor ?? 0,
     hasActiveMissions: Boolean(data?.snapshot.missions.some(m => m.controlState === "active" || m.controlState === "pausing")),
-    onReconcile: refreshProjection,
-    onFullResync: reason => fullResyncHandlerRef.current(reason),
-    onRefreshHeartbeats: refreshScenes,
-    onCliChanged: () => cliChangedHandlerRef.current(),
-    onDriverChanged: () => driverChangedHandlerRef.current(),
-    onRuntimeChanged: () => runtimeChangedHandlerRef.current(),
-    onHindsightChanged: () => hindsightChangedHandlerRef.current(),
-    onVoiceAsrChanged: () => voiceAsrChangedHandlerRef.current(),
-    onVoiceTtsChanged: () => voiceTtsChangedHandlerRef.current(),
-    onVoiceKwsChanged: () => voiceKwsChangedHandlerRef.current(),
-    onDesktopChanged: desktop.handleChanged,
-    onPermissionsChanged: permissions.handleChanged,
-    onChatApproval: () => chatApprovalHandlerRef.current(),
-    onToolTrace: coordination.handleToolTrace,
-    onWorkProgress: coordination.handleWorkProgress,
-    onStageCard: stageCards.handleStageCardFrame,
-    onHostActionsChange: setActiveHostActions,
+    machine: resync.liveSyncMachine, onReconcile: refreshProjection,
+    onIncrementalRecover: resync.handleIncrementalRecover, onFullResync: resync.handleFullResync,
+    onRefreshHeartbeats: refreshScenes, onCliChanged: resync.onCliChanged, onDriverChanged: resync.onDriverChanged,
+    onRuntimeChanged: resync.onRuntimeChanged, onHindsightChanged: resync.onHindsightChanged,
+    onVoiceAsrChanged: resync.onVoiceAsrChanged, onVoiceTtsChanged: resync.onVoiceTtsChanged,
+    onVoiceKwsChanged: resync.onVoiceKwsChanged, onDesktopChanged: desktop.handleChanged,
+    onPermissionsChanged: permissions.handleChanged, onChatApproval: resync.onChatApproval,
+    onToolTrace: coordination.handleToolTrace, onWorkProgress: coordination.handleWorkProgress,
+    onStageCard: stageCards.handleStageCardFrame, onHostActionsChange: setActiveHostActions,
   });
 
   const currentSegmentId = data?.snapshot.company.segmentId ?? null;
@@ -254,8 +179,7 @@ export function useConsoleApp() {
     if (!transport?.initializeCompany) return false;
     try {
       const next = await transport.initializeCompany(setup);
-      setData(next); syncSelectionDefaults(next);
-      showToast("派司已准备就绪，直接聊天吧");
+      setData(next); syncSelectionDefaults(next); showToast("派司已准备就绪，直接聊天吧");
       return true;
     } catch (err) { await handleApiError(err); return false; }
   }, [transport, syncSelectionDefaults, showToast, handleApiError]);
@@ -266,8 +190,7 @@ export function useConsoleApp() {
     if (!transport?.changeSettings) return null;
     try {
       const next = await transport.changeSettings(change);
-      setData(next);
-      if (successMsg) showToast(successMsg);
+      setData(next); if (successMsg) showToast(successMsg);
       return next.runtimeView;
     } catch (err) { await handleApiError(err); return null; }
   }, [transport, showToast, handleApiError]);
@@ -291,16 +214,9 @@ export function useConsoleApp() {
     } catch (err) { await handleApiError(err); }
   }, [transport, data, executiveChannels, showToast, handleApiError]);
 
-  const triggerRefreshSegments = useCallback(() => refreshSegmentsRef.current(), []);
   const optimisticChat = useOptimisticChat({
-    transport,
-    data,
-    replyMissionId,
-    setReplyMissionId,
-    setData,
-    syncSelectionDefaults,
-    showToast,
-    onRefreshSegments: triggerRefreshSegments,
+    transport, data, replyMissionId, setReplyMissionId, setData, syncSelectionDefaults, showToast,
+    onRefreshSegments: resync.onRefreshSegments,
   });
   const submitChat = optimisticChat.submitChat;
 
@@ -308,14 +224,11 @@ export function useConsoleApp() {
     if (!transport) return;
     try {
       setData(await transport.dispatch({ kind: "segment.turn" }));
-      setReplyMissionId(null);
-      optimisticChat.clearPendingRetry();
-      void refreshSegmentsRef.current();
+      setReplyMissionId(null); optimisticChat.clearPendingRetry();
+      void resync.onRefreshSegments();
       showToast("已翻篇，下面开始新话题");
-    } catch (err) {
-      await handleApiError(err);
-    }
-  }, [transport, optimisticChat.clearPendingRetry, showToast, handleApiError]);
+    } catch (err) { await handleApiError(err); }
+  }, [transport, optimisticChat.clearPendingRetry, resync.onRefreshSegments, showToast, handleApiError]);
 
   const pauseMission = useCallback(async (missionId: MissionId) => {
     const mission = data?.snapshot.missions.find(m => m.id === missionId);
@@ -350,9 +263,7 @@ export function useConsoleApp() {
   const cancelMission = useCallback(async (missionId: MissionId) => {
     const mission = data?.snapshot.missions.find(m => m.id === missionId);
     if (modal?.kind !== "cancelMission" || modal.missionId !== missionId || !transport?.cancelMission) return;
-    if (mission?.epoch !== modal.expectedEpoch) {
-      setModal(null); showToast("项目状态已变化，请重新确认取消"); return;
-    }
+    if (mission?.epoch !== modal.expectedEpoch) { setModal(null); showToast("项目状态已变化，请重新确认取消"); return; }
     setModal(null);
     try {
       const next = await transport.cancelMission(missionId, modal.expectedEpoch);
@@ -366,9 +277,7 @@ export function useConsoleApp() {
       ?? data?.snapshot.completedMissions?.find(m => m.id === missionId)
       ?? data?.completedMissionTrees?.[missionId]?.root;
     if (!transport?.restoreMission || mission?.controlState !== "cancelled") return;
-    if (data?.unresolvedEffects.some(u => u.missionId === missionId)) {
-      showToast("请先核实未确认的外部操作结果"); return;
-    }
+    if (data?.unresolvedEffects.some(u => u.missionId === missionId)) { showToast("请先核实未确认的外部操作结果"); return; }
     try {
       const next = await transport.restoreMission(missionId, mission.epoch, note);
       setData(next); syncSelectionDefaults(next);
@@ -401,11 +310,10 @@ export function useConsoleApp() {
           : { id: approvalId, expectedEpoch: card.missionEpoch, targetRev: card.targetRev, actionDigest: card.actionDigest, decision: approve ? "approve" : "reject" },
         ...(useMissionTrust ? { trustScope: "mission" as const } : {}),
       });
-      setData(next); syncSelectionDefaults(next);
-      void approvalGrantsHandlerRef.current();
+      setData(next); syncSelectionDefaults(next); void resync.onApprovalGrants();
       showToast(isQuestionAnswer ? "已把你的回答转给团队" : (useMissionTrust ? "已允许，本项目内同类安全操作将自动放行（随时可收回）" : (approve ? "已允许这一次" : "已按你的意思拒绝")));
     } catch (err) { await handleApiError(err); }
-  }, [transport, data, syncSelectionDefaults, showToast, handleApiError]);
+  }, [transport, data, syncSelectionDefaults, resync.onApprovalGrants, showToast, handleApiError]);
 
   const acceptArtifact = useCallback(async (id: ArtifactId, note: string) => {
     if (!transport?.acceptArtifact) return;
@@ -443,91 +351,66 @@ export function useConsoleApp() {
 
   const demoActions = useDemoActions({
     transport, data, executiveChannels, setData, setSelectedRoleId, setSelectedArtifactId,
-    setFileShowDiff, setModal, setExampleMenuOpen, setReplyMissionId, setView,
-    syncSelectionDefaults, showToast,
+    setFileShowDiff, setModal, setExampleMenuOpen, setReplyMissionId, setView, syncSelectionDefaults, showToast,
   });
 
   const requestRevision = useCallback(async (artifactId: ArtifactId, instructions: string): Promise<boolean> => {
     if (!transport) return false;
-    if (transport.mode === "demo" || !transport.requestArtifactRevision) {
-      await demoActions.reviseFile(artifactId, instructions);
-      return true;
-    }
+    if (transport.mode === "demo" || !transport.requestArtifactRevision) { await demoActions.reviseFile(artifactId, instructions); return true; }
     const trimmed = instructions.trim();
-    if (!trimmed) {
-      showToast("请先写明想怎么修改这份文件");
-      return false;
-    }
+    if (!trimmed) { showToast("请先写明想怎么修改这份文件"); return false; }
     const draftKey = JSON.stringify([artifactId, trimmed]);
-    const clientId = pendingReviseRef.current?.key === draftKey
-      ? pendingReviseRef.current.clientId
-      : makeClientId();
+    const clientId = pendingReviseRef.current?.key === draftKey ? pendingReviseRef.current.clientId : makeClientId();
     pendingReviseRef.current = { key: draftKey, clientId };
-
     setRevisingBusy(true);
     try {
       const res = await transport.requestArtifactRevision(artifactId, clientId, trimmed);
       pendingReviseRef.current = null;
-      setData(res.projection);
-      syncSelectionDefaults(res.projection);
-      setModal(null);
-      setMobileDetailOpen(false);
+      setData(res.projection); syncSelectionDefaults(res.projection); setModal(null); setMobileDetailOpen(false);
       showToast("已交给派司安排小组按新要求改一版，原版仍完整保留随时可导出");
       return true;
     } catch (err) {
-      if (isConsoleApiError(err) && (err.code === "conflict" || err.code === "bad_request")) {
-        pendingReviseRef.current = null;
-      }
+      if (isConsoleApiError(err) && (err.code === "conflict" || err.code === "bad_request")) pendingReviseRef.current = null;
       await handleApiError(err);
       return false;
-    } finally {
-      setRevisingBusy(false);
-    }
+    } finally { setRevisingBusy(false); }
   }, [transport, demoActions, syncSelectionDefaults, showToast, handleApiError]);
 
   const bumpMemorySync = useCallback(() => setMemorySyncSeq(n => n + 1), []);
-  const learning = useLearningActions({
-    transport, data, setData, syncSelectionDefaults, showToast, handleApiError, bumpMemorySync,
-  });
-  const modelWorkbench = useModelWorkbenchActions({
-    transport, data, setData, changeRuntimeSettings, updateAllowedModels, showToast, handleApiError,
-  });
-  cliChangedHandlerRef.current = modelWorkbench.handleCliChanged;
-  runtimeChangedHandlerRef.current = modelWorkbench.handleRuntimeChanged;
-
+  const learning = useLearningActions({ transport, data, setData, syncSelectionDefaults, showToast, handleApiError, bumpMemorySync });
+  const modelWorkbench = useModelWorkbenchActions({ transport, data, setData, changeRuntimeSettings, updateAllowedModels, showToast, handleApiError });
   const toolsAdmin = useToolsAdminActions({
     transport, data, setData, syncSelectionDefaults, refreshProjection, refreshScenes,
     toggleDemoSetting: demoActions.toggleSetting, showToast, handleApiError,
     onSelectRoleAfterChange: setSelectedRoleId, onSelectImportAfterAdd: setSelectedImportId,
   });
-  driverChangedHandlerRef.current = async () => {
-    transport?.invalidateToolsCache?.();
-    await toolsAdmin.handleDriverChanged();
-  };
-
   const hindsight = useHindsightActions({ transport, showToast });
-  hindsightChangedHandlerRef.current = hindsight.handleChanged;
-
   const clearReplyMission = useCallback(() => setReplyMissionId(null), []);
   const pendingApprovalsCount = data?.approvals.filter(a => a.state === "pending").length ?? 0;
   const piSession = usePiSessionActions({
     transport, initialized: Boolean(data?.initialized), pendingApprovalsCount, setData, syncSelectionDefaults,
     onSegmentChanged: clearReplyMission, showToast, handleApiError,
   });
-  chatApprovalHandlerRef.current = piSession.refreshChatApprovals;
-  approvalGrantsHandlerRef.current = piSession.refreshApprovalGrants;
-  refreshSegmentsRef.current = piSession.refreshSegments;
-
-  const piSettings = usePiSettingsActions({
-    transport, initialized: Boolean(data?.initialized), setData, showToast, handleApiError,
-  });
+  const piSettings = usePiSettingsActions({ transport, initialized: Boolean(data?.initialized), setData, showToast, handleApiError });
   const phase3 = usePhase3Actions({
     transport, initialized: Boolean(data?.initialized), data, activeStreams, setData, syncSelectionDefaults, showToast, handleApiError,
   });
   const headDecisions = useHeadDecisionActions({ transport, setData, syncSelectionDefaults, showToast, handleApiError });
-  voiceAsrChangedHandlerRef.current = async () => { await Promise.allSettled([phase3.refreshLocalAsrStatus(), phase3.refreshVoiceConfig()]); };
-  voiceTtsChangedHandlerRef.current = async () => { await Promise.allSettled([phase3.refreshLocalTtsStatus(), phase3.refreshVoiceConfig()]); };
-  voiceKwsChangedHandlerRef.current = async () => { await Promise.allSettled([phase3.refreshLocalKwsStatus(), phase3.refreshVoiceConfig()]); };
+
+  resync.targetsRef.current = {
+    refreshPermissions: permissions.handleChanged, refreshDesktop: desktop.handleChanged,
+    refreshChatApprovals: piSession.refreshChatApprovals, refreshApprovalGrants: piSession.refreshApprovalGrants,
+    refreshSegments: piSession.refreshSegments, refreshToolTraces: coordination.refreshToolTraces,
+    refreshWorkProgress: coordination.refreshWorkProgress, refreshChatRoutes: coordination.refreshChatRoutes,
+    refreshDiagnoses: coordination.refreshDiagnoses, refreshWorktrees: () => coordination.refreshWorktrees(),
+    refreshStageCards: stageCards.refreshCards, refreshCli: modelWorkbench.handleCliChanged,
+    refreshDriver: async () => { transport?.invalidateToolsCache?.(); await toolsAdmin.handleDriverChanged(); },
+    refreshRuntime: modelWorkbench.handleRuntimeChanged, refreshHindsight: hindsight.handleChanged,
+    refreshWorkspaceDir: piSettings.refreshWorkspaceDir, refreshDepartmentWorkspaces: piSettings.refreshDepartmentWorkspaces,
+    refreshRoutines: phase3.refreshRoutines, refreshExtChannels: phase3.refreshExtChannels,
+    refreshVoiceConfig: phase3.refreshVoiceConfig, refreshLocalAsrStatus: () => phase3.refreshLocalAsrStatus(),
+    refreshLocalTtsStatus: phase3.refreshLocalTtsStatus, refreshLocalKwsStatus: phase3.refreshLocalKwsStatus,
+  };
 
   useVoiceWakeAndHotkey({
     voiceConfig: phase3.voiceConfig, localKwsStatus: phase3.localKwsStatus, isSpeaking: phase3.speakingId !== null,
@@ -535,34 +418,6 @@ export function useConsoleApp() {
     onOpenVoiceSettings: () => { setSettingsTab("general"); setSettingsOpen(true); setDrawerOpen(false); scrollToSettingsAnchor("#settings-voice-card"); },
     onShowToast: showToast,
   });
-
-  fullResyncHandlerRef.current = async (reason: LiveResyncReason): Promise<number> => {
-    transport?.invalidateToolsCache?.();
-    const cursor = await refreshProjection(undefined, undefined, { full: true });
-    await Promise.allSettled([
-      coordination.refreshToolTraces(),
-      coordination.refreshWorkProgress(),
-      coordination.refreshChatRoutes(),
-      coordination.refreshDiagnoses(),
-      coordination.refreshWorktrees(),
-      piSession.refreshSegments(),
-      piSession.refreshChatApprovals(),
-      piSession.refreshApprovalGrants(),
-      piSettings.refreshWorkspaceDir(),
-      piSettings.refreshDepartmentWorkspaces(),
-      phase3.refreshRoutines(),
-      phase3.refreshExtChannels(),
-      phase3.refreshVoiceConfig(),
-      phase3.refreshLocalAsrStatus(),
-      phase3.refreshLocalTtsStatus(),
-      phase3.refreshLocalKwsStatus(),
-      stageCards.refreshCards(),
-    ]);
-    if (reason === "boot" || reason === "reconnect") {
-      showToast("后台服务已重连，工作台状态已同步");
-    }
-    return cursor;
-  };
 
   const openImportInFiles = useCallback((importId: string) => {
     setFilesTab("imports"); setSelectedImportId(importId); setView("files"); setMobileDetailOpen(true);
