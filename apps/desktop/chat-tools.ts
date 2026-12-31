@@ -1,3 +1,4 @@
+import { createHostOverlayCoordinator, type HostOverlayCoordinator } from "./host-overlay-coordinator.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -62,7 +63,6 @@ export interface ChatToolsService {
   finishRun(runId: RunId): Promise<void>;
   close(): Promise<void>;
 }
-
 export function createChatTools(
   writerRoot: string,
   store: CompanyStore,
@@ -86,8 +86,10 @@ export function createChatTools(
   selfManage?: SelfManageService,
   hostGuard?: HostAppGuard,
   legacyHostFixture = false,
-  nativeBackend?: NativeMacHostBackend, deps?: Readonly<{ peerTools?: ReturnType<typeof createPeerTools> }>,
+  nativeBackend?: NativeMacHostBackend, deps?: Readonly<{ hostOverlay?: HostOverlayCoordinator; peerTools?: ReturnType<typeof createPeerTools> }>,
 ): ChatToolsService {
+  const overlay = deps?.hostOverlay ?? (nativeBackend ? createHostOverlayCoordinator(nativeBackend) : undefined);
+  const runHost: HostOverlayCoordinator["runHostCall"] = overlay?.runHostCall ?? ((_, __, fn) => fn(undefined));
   const terminals = createPiTerminalPool();
   const wsTools = createPiWorkspaceTools(), screenHistory = createHostScreenHistory(writerRoot);
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -524,10 +526,10 @@ export function createChatTools(
       }
     }
     if (name === HOST_HISTORY_TOOL_DEFINITION.name) return invokeHostHistoryTool(screenHistory, args, store.toolsPolicy().hostControl);
-    if (name === "pi.host.app" || name === "pi.host.screen" || name === "pi.host.input") return executeGuardedHost({ name, args }, {
-      run, signal: ctx.abortSignal, enabled: () => store.toolsPolicy().hostControl, approvals, screenHistory, driver: engines.host, nativeBackend,
+    if (name === "pi.host.app" || name === "pi.host.screen" || name === "pi.host.input") return runHost(run.id, ctx.abortSignal, onOverlay => executeGuardedHost({ name, args }, {
+      ...(onOverlay ? { onOverlay } : {}), run, signal: ctx.abortSignal, enabled: () => store.toolsPolicy().hostControl, approvals, screenHistory, driver: engines.host, nativeBackend,
       hostGuard, legacyHostFixture, assertLive: () => { checkAttempt(store, run); assertLive?.(); },
-    });
+    }));
     if (vault && VAULT_TOOL_NAMES.has(name)) {
       return invokeVaultTool(vault, name, args, ctx.abortSignal, async (summary, parameters) => {
         const res = await approvals.gate({ run, tool: name, summary, parameters, signal: ctx.abortSignal, forceConfirm: true });
@@ -561,6 +563,7 @@ export function createChatTools(
     if (tasks.length) await Promise.allSettled(tasks);
   }
   async function finishRun(runId: RunId) {
+    await overlay?.finishRun(runId).catch(() => {});
     coordination?.finishRun(runId);
     await terminals.finishRun(runId);
     hostGuard?.guard.finishRun(runId);
@@ -577,6 +580,7 @@ export function createChatTools(
     }
   }
   async function close() {
+    await overlay?.close().catch(() => {});
     approvals.clearAll();
     await terminals.close();
     const ids = new Set<RunId>([...browsers.keys(), ...desktops.keys()]);
@@ -584,10 +588,10 @@ export function createChatTools(
   }
 
   return Object.freeze({
-    guardedAgentHost: (call: GuardedHostCall, context: Parameters<ChatToolsService["guardedAgentHost"]>[1]) => executeGuardedHost(call, {
-      ...context, driver: engines.host, nativeBackend, hostGuard, screenHistory, source: "agent",
+    guardedAgentHost: (call: GuardedHostCall, context: Parameters<ChatToolsService["guardedAgentHost"]>[1]) => runHost(context.run.id, context.signal, onOverlay => executeGuardedHost(call, {
+      ...context, ...(onOverlay ? { onOverlay } : {}), driver: engines.host, nativeBackend, hostGuard, screenHistory, source: "agent",
       enabled: () => store.toolsPolicy().hostControl,
-    }),
+    })),
     screenHistory, guardedHost: executeFastHost, chatDefinitionsFor, get specialistHostTools() {
       return piMcp && enabledMcp() ? [...specialistHostTools, ...createProjectMcpTools(piMcp, workspaceOptions)] : specialistHostTools;
     }, hasChatTool: (name: string) => chatToolNames.has(name),

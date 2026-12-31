@@ -1,3 +1,4 @@
+import type { HostOverlayCoordinator } from "./host-overlay-coordinator.ts";
 import { voiceQaLead } from "./voice-mode-routing.ts";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import type {
@@ -123,10 +124,10 @@ export const spokenStops: Readonly<Record<VoiceModeReason, string>> = {
   approval_expired: "这次确认超时了，需要确认的操作没有执行。",
 };
 
-export function voiceNativeHooks(nativeBackend?: NativeMacHostBackend) {
-  if (!nativeBackend) return {};
+export function voiceNativeHooks(nativeBackend?: NativeMacHostBackend, hostOverlay?: HostOverlayCoordinator) {
+  if (!nativeBackend) return hostOverlay ? { overlay: hostOverlay.voiceOverlay } : {};
   return {
-    overlay(request: HostNativeOverlayRequest) {
+    overlay: hostOverlay?.voiceOverlay ?? function (request: HostNativeOverlayRequest) {
       if (!nativeBackend.available?.()) return;
       return nativeBackend.setOverlay(request, AbortSignal.timeout(1_500)).catch(() => {});
     },
@@ -139,7 +140,7 @@ export function voiceNativeHooks(nativeBackend?: NativeMacHostBackend) {
 
 export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, live: ActiveAttempt,
   mode: ReturnType<typeof createVoiceMode>, chatTools: ChatToolsService, events: ReturnType<typeof createStream>,
-  controlModel: ModelRef | null, nativeBackend?: NativeMacHostBackend) {
+  controlModel: ModelRef | null, nativeBackend?: NativeMacHostBackend, hostOverlay?: HostOverlayCoordinator) {
   const run = live.run;
   if (run.target.kind !== "chat") throw new RuntimeError("voice_run_mismatch");
   const message = store.getMessage(run.target.messageId), role = { ...store.getRoleVersion(run.roleVersionId), modelRoute: run.modelSnapshot };
@@ -152,7 +153,7 @@ export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, liv
   const gateway = createGateway(store, runtime, live, new Map(), specs, new Map(), undefined, chatTools,
     () => session?.fixedEgress() ?? null);
   const publish = (text: string) => { if (text) events.publish(run, "delta", text, role.title, message.segmentId, "front"); };
-  const hooks = voiceNativeHooks(nativeBackend);
+  const hooks = voiceNativeHooks(nativeBackend, hostOverlay);
   const emergencyStopState = nativeBackend
     ? (active: AbortSignal, opts?: Readonly<{ stop?: true }>) => nativeBackend.available?.()
       ? nativeBackend.emergencyStopState(active, opts)
