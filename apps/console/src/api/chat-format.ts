@@ -2,6 +2,9 @@ import { classifyAttachmentMediaType } from "@pios/contracts";
 import type {
   ConsoleSnapshot, InboxMessage, PiSkillView, PromptTemplateView, RoleId, Run,
 } from "@pios/contracts";
+import { formatContextFailureByScope, type RunFailureScope } from "./context-continuation-format.ts";
+
+export type { RunFailureScope };
 
 const AUDIO_MIME_EXT: Readonly<Record<string, string>> = {
   "audio/mp4": "audio/mp4",
@@ -33,13 +36,13 @@ export function isCancelledRun(run: Pick<Run, "state" | "failureKey"> | null | u
   return Boolean(run && (run.state === "cancelled" || run.failureKey === "cancelled"));
 }
 
-export type RunFailureScope = "chat" | "task";
-
 export function formatRunFailureText(
   failureKey: string | null | undefined,
   scope: RunFailureScope = "task",
 ): string {
   const key = failureKey?.trim() || null;
+  const contextScoped = formatContextFailureByScope(key, scope);
+  if (contextScoped !== null) return contextScoped;
   if (scope === "chat") {
     switch (key) {
       case "stalled":
@@ -65,8 +68,6 @@ export function formatRunFailureText(
       return "这条回复已中途停下。";
     case "empty_response":
       return "模型渠道返回了空白回复，请重试一次；若多次出现，建议换一个模型或渠道。";
-    case "context_too_long":
-      return "当前对话和附件内容超过了模型上下文上限，请点「翻篇」开启新话题，或减少附带文件后再试。";
     case "quota_exhausted":
       return "当前账号或渠道额度已用完，请前往「设置 › 模型与连接」补充备用账号或切换模型后再试。";
     case "rate_limited":
@@ -150,18 +151,11 @@ export function formatRunFailureText(
       return "暂时无法核实当前模型渠道的连接或可用模型状态，请稍后重试，或前往「设置 › 模型与连接」刷新检测。";
     case "provider_rejected":
       return "上游模型渠道拒绝了本次请求或返回格式异常，请稍后重试；若多次出现，建议点左下角切换其他模型或核对渠道配置。";
-    case "request_too_large":
-      return "本次发送的对话或附件体积超出了模型渠道允许的上限，请点「翻篇」开新话题或精简附件后再试。";
     case "response_too_large":
       return "模型单次返回的内容超出了安全上限，已自动中止，请缩小问题范围或分步提问后再试。";
     case "closing":
     case "runtime_closed":
       return "本机服务正在重启或收尾，本次回复未能启动。请稍等几秒待服务恢复后重新发送。";
-    case "turn_failed":
-    case "adapter_failed":
-    case "inactive_session":
-    case "session_already_used":
-      return "本次模型会话未能正常完成（执行中途异常中断）。请先确认上一条请求是否已结束再重试；若连续出现，可点「翻篇」开启新话题，或从输入框下方切换其他模型。";
     case "proxy_unavailable":
       return "指定的固定出口代理连不上，请前往「设置 › 模型与连接 › 固定代理」检查代理状态或改选直连。";
     case "request_timeout":
@@ -182,8 +176,6 @@ export function formatRunFailureText(
       return "连接模型服务超时未响应，建议检查网络或固定代理后重试。";
     case "tls_error":
       return "安全证书校验未通过，为保护凭据已中止连接，请核对接口地址与本机网络/代理配置。";
-    case "context_budget_exceeded":
-      return "当前对话历史与附件超出该渠道的最大容量限制，请点「翻篇」开新话题或减少大附件后重试。";
     case "incomplete_stream":
     case "incomplete_response":
       return "模型回复在传输途中意外截断，未拿到完整内容，请重试一次。";
@@ -334,7 +326,7 @@ function resolveFailureStage(code: string, scope: RunFailureScope = "task"): str
   if (code === "empty_response") return "模型响应解析";
   if (code === "cancelled") return "手动中止";
   if (SUPERVISION_STAGES.has(code)) return "任务执行监管";
-  return "对话执行";
+  return scope === "task" ? "任务执行" : "对话执行";
 }
 
 function sanitizeLabelField(raw: string | null | undefined, maxLen: number): string | null {

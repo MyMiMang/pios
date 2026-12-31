@@ -1,4 +1,8 @@
 import type { MissionId } from "@pios/contracts";
+import {
+  classifyContextContinuationEvent,
+  isContextContinuationSummary,
+} from "./context-continuation-format.ts";
 
 export type ExecutionHealthKind = "owner_required" | "self_healing" | "head_assisted";
 export type ExecutionHealthTone = "danger" | "accent" | "neutral";
@@ -13,7 +17,9 @@ export interface ExecutionHealthBadge {
 export interface SelfHealEventLike {
   readonly kind: string;
   readonly missionId?: MissionId | string | null;
+  readonly entityId?: string | null;
   readonly at?: number;
+  readonly createdAt?: number;
   readonly payload?: unknown;
 }
 
@@ -54,11 +60,12 @@ function makeSignal(
   event: SelfHealEventLike,
   summary: string,
 ): SelfHealSignal {
+  const at = event.at ?? event.createdAt;
   return {
     kind,
     eventKind: event.kind,
     summary,
-    ...(event.at !== undefined ? { at: event.at } : {}),
+    ...(at !== undefined ? { at } : {}),
   };
 }
 
@@ -67,6 +74,10 @@ function makeSignal(
  * 非相关事件返回 null。
  */
 export function classifySelfHealEvent(event: SelfHealEventLike): SelfHealSignal | null {
+  const continuation = classifyContextContinuationEvent(event);
+  if (continuation) {
+    return makeSignal(continuation.kind, event, continuation.summary);
+  }
   const payload = asRecord(event.payload);
   const by = readStringField(payload, "by");
 
@@ -149,9 +160,18 @@ export function collectMissionLifecycleUpdates(
     const id = resolveEventMissionId(ev);
     if (!id) continue;
     if (isClearingTerminalEvent(ev.kind)) { delete next[id]; continue; }
-    if (!LIFECYCLE_UPDATE_EVENTS.has(ev.kind)) continue;
-    const summary = formatSelfHealEventSummary(ev);
-    if (summary) next[id] = summary;
+    const continuation = classifyContextContinuationEvent(ev);
+    if (continuation) { next[id] = continuation.summary; continue; }
+    if (LIFECYCLE_UPDATE_EVENTS.has(ev.kind)) {
+      const summary = formatSelfHealEventSummary(ev);
+      if (summary) next[id] = summary;
+      continue;
+    }
+    if ((ev.kind === "task.passed" || ev.kind === "artifact.approved")
+      && next[id]
+      && isContextContinuationSummary(next[id]!)) {
+      delete next[id];
+    }
   }
   return next;
 }

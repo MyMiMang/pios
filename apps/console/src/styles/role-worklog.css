@@ -325,6 +325,15 @@
   overflow-wrap: anywhere;
 }
 .rw-record-note { margin: 0; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.rw-record-continuation {
+  margin: 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--border-default);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
 .rw-record-error { margin: 0; font-size: 12px; color: var(--danger); overflow-wrap: anywhere; }
 
 /* Archived past tasks fold: borderless trigger so expanded child cards remain L1 */
