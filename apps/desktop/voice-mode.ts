@@ -8,6 +8,7 @@ import type { PriorDialogTurn } from "../../packages/runtime/src/index.ts";
 import { hasCloudSttCredential } from "./voice-config.ts";
 import type { VoiceService } from "./voice.ts";
 import type { DeterministicVoiceIntent } from "./voice-mode-runner.ts";
+import { cleanAsrText } from "./voice-asr-clean.ts";
 
 const uuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 const stopWord = (text: string) => /^(?:停|停止|停下|取消|别动|住手|取消操作|stop|cancel)[。.!！?？,，、;；\s]*$/u.test(text.normalize("NFKC").trim().replace(/[A-Z]/g, ch => ch.toLowerCase()));
@@ -170,21 +171,24 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
         const result = await voice.transcribe(c.audioBase64, c.mediaType, deadline, mode.stt);
         deadline.throwIfAborted(); check(mode);
         if (c.purpose === "command" && mode.frame?.utteranceId !== c.utteranceId) throw stale();
-        return { text: c.purpose === "stop_only" && !stopWord(result.text) ? "" : result.text };
+        const text = cleanAsrText(result.text);
+        return { text: c.purpose === "stop_only" && !stopWord(text) ? "" : text };
       } finally { mode.transcribing.delete(c.purpose); }
     }
-    if (c.kind !== "voice.mode.submit" || typeof c.text !== "string" || /[\uD800-\uDFFF]/u.test(c.text) || !c.text.trim() ||
-        c.text.length > 2000 || Buffer.byteLength(c.text) > 8192 || stopWord(c.text)) throw bad();
+    if (c.kind !== "voice.mode.submit" || typeof c.text !== "string" || /[\uD800-\uDFFF]/u.test(c.text) ||
+        c.text.length > 2000 || Buffer.byteLength(c.text) > 8192) throw bad();
+    const text = cleanAsrText(c.text);
+    if (!text || stopWord(text)) throw bad();
     const previous = mode.accepted.get(c.utteranceId);
-    if (previous) { if (previous.text !== c.text) throw stale(); return previous.binding; }
+    if (previous) { if (previous.text !== text) throw stale(); return previous.binding; }
     if (mode.bound || host.busy() || mode.accepted.size >= 128) throw busy();
     if (mode.frame?.utteranceId !== c.utteranceId) throw stale();
-    const intent = host.checkRoute(c.text);
-    const run = store.acceptVoiceMessage(mode.segmentId, c.utteranceId, c.text);
+    const intent = host.checkRoute(text);
+    const run = store.acceptVoiceMessage(mode.segmentId, c.utteranceId, text);
     if (run.target.kind !== "chat") throw stale();
     const bound = { runId: run.id, messageId: run.target.messageId, attempt: run.attempt };
     mode.bound = { ...bound, intent };
-    mode.accepted.set(c.utteranceId, { text: c.text, binding: bound });
+    mode.accepted.set(c.utteranceId, { text, binding: bound });
     publish(mode, { phase: "thinking", step: "route", utteranceId: c.utteranceId, reason: null, effect: "none",
       action: 0, round: 0, callId: null, approvalId: null });
     host.enqueue(run.id);

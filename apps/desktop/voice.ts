@@ -6,6 +6,7 @@ import type { Writer } from "../../packages/platform/src/index.ts";
 import { endpoint, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 
 import { cloudSttRoute, createVoiceConfig, VOICE_NAME_RE, type VoiceConfigDeps } from "./voice-config.ts";
+import { cleanAsrText } from "./voice-asr-clean.ts";
 import { sayProcess, sayTimeoutMs, spawnWinSapi, type SayProcess } from "./voice-win32-tts.ts";
 export { sayTimeoutMs as macosSayTimeoutMs, type SayProcess };
 
@@ -307,13 +308,15 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
       : AbortSignal.timeout(25_000);
     if (cfg.sttMode === "local_onnx") {
       if (!deps.localAsr) throw new CompanyError("not_installed", "本地高精度语音模型尚未下载，请先在语音设置中一键下载。");
-      return deps.localAsr.transcribeWav(bytes, baseMime, cfg.localAsrModel, stop);
+      const result = await deps.localAsr.transcribeWav(bytes, baseMime, cfg.localAsrModel, stop);
+      return { ...result, text: cleanAsrText(result.text) };
     }
     const { url, shared } = cloudSttRoute(cfg);
     const key = await secrets.get("sttApiKey", stop) || (shared ? await secrets.get("apiKey", stop) : null);
     const same = cfg.sttProvider === cfg.ttsProvider;
-    return transcribeCloudStt({ ...cfg, sttAppId: cfg.sttAppId ?? (same ? cfg.ttsAppId : null),
+    const result = await transcribeCloudStt({ ...cfg, sttAppId: cfg.sttAppId ?? (same ? cfg.ttsAppId : null),
       sttRegion: cfg.sttRegion ?? (same ? cfg.ttsRegion : null) }, url, { bytes, baseMime, ext }, key, resolveProxy(cfg.proxyId), stop);
+    return { ...result, text: cleanAsrText(result.text) };
   }
 
   return Object.freeze({ getConfig, setConfig, getControlModel: () => loadConfig().controlModel, speak, stop, transcribe });

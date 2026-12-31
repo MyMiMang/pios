@@ -2,7 +2,7 @@ import type { ChatRoutesView, ModelPick, ModelRef, VoiceControlModelIssue, Voice
   VoiceModelCandidateDiagnosis, VoiceModeReason } from "../../packages/contracts/src/index.ts";
 import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import { parseProactiveChatIntent } from "./proactive-nlp.ts";
-import { exact, strictJson, stripCodeFence } from "./voice-mode-ndjson.ts";
+import { exact, recoverStructuredObject } from "./voice-mode-ndjson.ts";
 export type Span = readonly [start: number, end: number];
 export type VoiceStep = Readonly<{ kind: "pios" | "host"; span: Span }>;
 export type VoicePlan = VoiceStep | Readonly<{ kind: "mixed"; steps: readonly [VoiceStep, VoiceStep] } | { kind: "need_user" }>;
@@ -44,9 +44,19 @@ function parseStep(raw: unknown, text: string): VoiceStep {
   if (span[0] < 0 || span[1] > text.length || !isStepText(text.slice(...span))) return fail("need_user");
   return { kind, span };
 }
+function decisionObject(output: string, keepReason = false) {
+  const value = recoverStructuredObject(output);
+  for (const key of ["thought", "reason"]) {
+    if (!Object.hasOwn(value, key) || (key === "reason" && keepReason && value.kind === "need_user")) continue;
+    const note = value[key];
+    if (typeof note !== "string" || !note.trim() || [...note].length > 500) fail("need_user");
+    delete value[key];
+  }
+  return value;
+}
 export function parseVoicePlan(output: string, text: string): VoicePlan {
   try {
-    const p = strictJson(stripCodeFence(output));
+    const p = decisionObject(output);
     if (exact(p, "kind") && isStepKind(p.kind) && isStepText(text)) return { kind: p.kind, span: [0, text.length] };
     if (exact(p, "kind", "span") && isStepKind(p.kind) && isStepText(text)) {
       const [a, b] = parseSpan(p.span);
@@ -65,9 +75,12 @@ export function parseVoicePlan(output: string, text: string): VoicePlan {
 }
 export function parseVerify(output: string): VerifyDecision {
   try {
-    const v = strictJson(stripCodeFence(output));
+    const v = decisionObject(output, true);
     if (exact(v, "kind") && v.kind === "done") return { kind: "done" };
-    if (exact(v, "kind", "correction") && v.kind === "continue" && typeof v.correction === "string" && v.correction.trim() && v.correction.length <= 240) return { kind: "continue", correction: v.correction };
+    if (exact(v, "kind", "correction") && v.kind === "continue" && typeof v.correction === "string") {
+      const correction = [...v.correction.trim()].slice(0, 240).join("").trimEnd();
+      if (correction) return { kind: "continue", correction };
+    }
     if (exact(v, "kind", "step") && v.kind === "delegate_pios" && (v.step === 1 || v.step === 2)) return { kind: "delegate_pios", step: v.step };
     if (exact(v, "kind", "reason") && v.kind === "need_user" && (v.reason === "unclear" || v.reason === "evidence_insufficient" || v.reason === "no_progress")) return { kind: "need_user", reason: v.reason };
   } catch { /* malformed verdict */ }
