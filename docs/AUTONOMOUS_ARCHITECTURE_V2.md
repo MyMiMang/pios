@@ -114,4 +114,36 @@ qa_receipt(missionId,rev,buildHash,round,departmentId,actorId,state,evidenceJson
 |3C a7|C/runs、+qa-gate，D/gateway；qa-release|独立账号完成退回和新版复验；作者自签、旧构建、缺主题、无设备证据均拒绝|
 |4 总装 a2–a7|D/orchestrator、commands、+continuity-wiring，包出口、登记与文档由组长单写；continuity-e2e|跨渠道长单→工具续聊→换包→恢复→独立验收；断连与超限叠加时无重复效果、无漏单|
 
-Console、Rust 文件边界待对应专章锁定再排，必须完成客户端单飞、原生守护与投影后才能端到端验收。D/chat-tools 已 600 行，D/orchestrator 599、commands 584、brief 578、app-restart 559、ext-channels 534、gateway 526、R/transport 530、session 515：先迁出职责再接线，满档文件净减，transport 不承接 IPC；新模块目标 ≤350 行，全部 ≤600，零显式 any、零未登记依赖。公司层仅持久化与纯规则，不依赖模型 SDK/UI。组长同步 MODULES、CODE_MAP 与交接文档，串行全量离线门禁、桌面资源、Rust、主包 <500 kB、离线打包；独立组在操控提示可见的真机浅深双主题挑刺，失败回到对应波，验收通过后受保护换装、验活与推仓。此稿不声称完成这些后续步骤。
+Console、Rust 文件边界与收敛设计已并入下方专章。D/chat-tools 已 600 行，D/orchestrator 599、commands 584、brief 578、app-restart 559、ext-channels 534、gateway 526、R/transport 530、session 515：先迁出职责再接线，满档文件净减，transport 不承接 IPC；新模块目标 ≤350 行，全部 ≤600，零显式 any、零未登记依赖。公司层仅持久化与纯规则，不依赖模型 SDK/UI。组长同步 MODULES、CODE_MAP 与交接文档，串行全量离线门禁、桌面资源、Rust、主包 <500 kB、离线打包；独立组在操控提示可见的真机浅深双主题挑刺，失败回到对应波，验收通过后受保护换装、验活与推仓。
+
+## 前端 Console 专章（波次 0-B 收敛设计）
+
+### 1. 源码根因与级联链路
+- **IPC 断连重连风暴（a2）**：`apps/console/src/state/useHostLiveSync.ts:296-481` 单次失败即置 `disconnected = true` 并发出 `stream_lost`，`classifyStreamRecovery`（L11-19）不区分 `bootChanged` 与同 `bootId` 瞬断，恢复时同时引爆 3 层重叠并发请求（LiveSync 直发 10 路 + `forceFullSync()` Wave 0/A/B + `fullResyncHandlerRef` 17 路），瞬时发射 38–65+ IPC（叠加 Rust 前置 `/handshake` 达 50–85+ 短连接 HTTP），直接撞满侧车 `maxConnections = 64` 与 3s 硬超时，形成自激重连循环；`useConsoleApp.ts:561-563` 无冷却重复弹「已重连」Toast；`client.ts:103-105` 抹平 Tauri 原始字符串错误码，`ipc-errors.ts:418,565` 将本机 IPC 拥塞与远端外网代理故障混报同一文案。
+- **上下文超限提示（a3）**：任务作用域与主对话作用域复用同一提示路径，容易向用户暴露误导性的聊天「翻篇」文案；自动交棒间隙若旧 attempt 先显红卡会造成闪烁割裂。
+- **统一「派司」单一人格（a4）**：`ChatMessageList.tsx` 对主对话中升级的大脑回复单独渲染「总控大脑」标签并原样透出「给前台的执行提示：…」引用块，破坏单一人格体感；须与左侧显式直聊「总控大脑」及各组长窗口清晰隔离。
+- **生命周期与自主守护（a5/a6）**：无人升级排空/重启期间若直接切入全屏 `StartupGate blocked` 会打断浏览体验；健康巡检立项须融入既有任务看板且遵守单区域 `≤ 1` 层嵌套、`≤ 2` 徽章与零布局重排 CSS 动画红线。
+
+### 2. 收敛方案与前端独占白名单
+- **前端泳道 F1（通信稳定 + 生命周期与健康守护）**：
+  - 新增 `apps/console/src/state/live-sync-machine.ts`（共享连接状态机：截断指数退避 + Full Jitter、`reconnecting/restarting/offline` 分态、暂停心跳/事件双循环互踩）、`apps/console/src/api/resync-scheduler.ts`（同 `bootId` 瞬断仅增量 `events.after` 不清 `drafts`；真 `bootChanged/gap` 按 3 波次 + 桌面并发 `≤ 4` / 远端 `≤ 3` 信号量 + VIP 写通道 + `keyedSingleFlight` 去重 + 30s Toast 冷却）、`apps/console/src/api/host-hydrate-aux.ts`、`apps/console/src/state/useResyncHandlers.ts`、`apps/console/src/api/ipc-domain-errors.ts`、`apps/console/src/api/ipc-transport-errors.ts`（保留 `unavailable/ipc_busy/ipc_restarting/ipc_timeout` 语义并与远端网络错误彻底分离）、`apps/console/src/components/SystemLifecycleBanner.tsx`（32px 单行 hairline，五态克制呈现，零布局重排动画）、`apps/console/src/api/health-guard-format.ts`。
+  - 瘦身并接线：`ipc-errors.ts`（597→≤310）、`useConsoleApp.ts`（591→≤470）、`client.ts`（585→≤520）、`useHostLiveSync.ts`、`ipc-error-reasons.ts`、`SettingsAboutPanel.tsx`、`SettingsHindsightCard.tsx`、`GlobalMissionsBoard.tsx`、`MissionKanbanView.tsx`、`self-heal-format.ts`、`App.tsx`。
+- **前端泳道 F2（统一「派司」单一人格 + 上下文自动续接体验）**：
+  - 新增 `apps/console/src/api/unified-persona.ts`（主对话层将前端快回与升级深层统一投影为单一人格「派司」并防御性净化内部转达提示，同时 100% 保留独立直聊大脑/组长标签页身份与历史）、`apps/console/src/api/context-continuation-format.ts`（隔离 `chat` 与 `task` 作用域，消费 `context.continuation` 静默态，单测强制断言 `task` 永不含「翻篇」）。
+  - 接线：`host-projection-chat.ts`、`ChatMessageList.tsx`、`ChatView.tsx`、`ChatCards.tsx`、`chat-format.ts`、`chat-approvals-filter.ts`、`agent-chat-merge.ts`、`useDesktopAlerts.ts`。
+- **前端硬门禁**：单文件 `≤ 600` 行、零显式 `any`、零原生 `<select>`、零危险 HTML 注入、零布局重排动画、主包 `< 500 kB`、浅/深双主题 + 宽/中/窄三视口无头 Chromium 截屏目检。
+
+## Rust 原生壳专章（波次 0-C 收敛设计）
+
+### 1. 源码根因与不变量
+- `apps/desktop/src-tauri/src/protocol.rs:199-220` 与 `business.rs:195-212` 每次调用都在阻塞线程内新建 `reqwest::blocking::Client` 且服务端 `packages/platform/src/ipc.ts` 显式 `Connection: close`，缺乏按启动代次隔离的复用连接池；并发敏感命令各自触发 `/handshake` 放大连接与 nonce 消耗（每 boot 65,536 上限）；`ipc.ts` 的 3s socket 空闲销毁会在慢上传/静默长轮询早于 Rust 截止断开。
+- `apps/desktop/app-restart.ts:48-111` 的换包脚本用两次 `mv` 且在 `open` 前立即删备份，既无法阻止中间空窗，也不能在新包启动失败或健康检查不通过时自动回滚旧包；`hasActiveMissions` 遇在途任务直接拒绝而非协同排空封存。
+
+### 2. 收敛方案与原生层文件白名单（零新增 Cargo 依赖）
+- **按启动代次隔离的共享 IPC Transport**：
+  - 新增 `apps/desktop/src-tauri/src/ipc_policy.rs`（统一命令分级表、分层超时、有界并发准入：控制 8 / 重载 4 / 轮询 8 / 验身保留 1，满则明确返回 `ipc_busy` + `retryAfter`）、`apps/desktop/src-tauri/src/ipc_transport.rs`（每已验证 Sidecar 启动代次持有共享 `reqwest::blocking::Client`，禁代理/重定向/隐式重试，keep-alive 池与 TS 侧 15s keepAliveTimeout 对齐；同代并发验身单飞合并，保留私管初验与敏感请求强绑定及「仅未发送且旧进程确死才转投一次」不变量）。
+  - 精简接线：`business.rs`、`protocol.rs`、`session.rs`、`sidecar.rs`、`main.rs`（仅保留既有 crate：`tauri 2`/`serde`/`serde_json`/`ring`/`hex`/`reqwest`，零新增依赖，单文件均 `≤ 600` 行）。
+- **macOS 原子换包 + 独立 Watchdog 探活自动回滚（含 Windows 平台契约槽位）**：
+  - 新增 `apps/desktop/src-tauri/src/update_journal.rs`（原子落盘事务日志：`Prepared → Draining → Sealed → Exited → Swapped → Probing → Committed` / `RollbackIntent → RolledBack`）、`update_macos.rs`（同卷预检 + `renameatx_np(..., RENAME_SWAP)` 真原子目录交换，严禁两次 rename 与提前删旧槽）、`update_probe.rs`（拉起新包并按限定窗口轮询私管健康探针：核验挑战、tx、build/version、新 boot、IPC、库兼容与恢复队列就绪）、`update_windows.rs`（显式平台契约槽位，未实现返回明确 unsupported）、`update_handoff.rs`（Tauri 命令接线）、以及独立脱离进程辅助可执行文件 `apps/desktop/src-tauri/src/bin/pios_watchdog.rs`（负责退出确认、原子交换、健康探测、失败自动反向原子交换回滚拉起旧版并记录回滚诊断，异常重启按持久事务日志幂等收敛）。
+  - 离线验证：Rust 单测 + 仓内 `.local/` 同卷双测试包真实换包与「坏新包启动失败自动回滚旧包」端到端演练，全量 `cargo check / test / clippy -- -D warnings` 零警告。
+
