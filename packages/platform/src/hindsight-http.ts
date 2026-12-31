@@ -13,7 +13,7 @@ export function sources(mode: HindsightMirror) {
   return [...(mode === "china" ? indices.slice(1) : indices), "https://mirrors.aliyun.com/pypi/simple"];
 }
 const hosts = new Set(["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
-  "pypi.org", "files.pythonhosted.org", "mirror.sjtu.edu.cn", "ftp.sjtu.edu.cn", "mirrors.lzu.edu.cn", "mirrors.aliyun.com"]);
+  "pypi.org", "files.pythonhosted.org", "mirror.sjtu.edu.cn", "ftp.sjtu.edu.cn", "s3.jcloud.sjtu.edu.cn", "mirrors.lzu.edu.cn", "mirrors.aliyun.com"]);
 function safe(url: URL, fixture?: string) {
   valid(!url.username && !url.password && !url.hash && validPort(Number(url.port || 443)) &&
     (fixture ? url.origin === fixture && url.hostname === product.host && url.protocol === "http:" :
@@ -54,13 +54,14 @@ export class HindsightPrivacyError extends Error {
 }
 export function hindsightHttp(open: OpenHttp, proxyUrl: string | null, fixture?: string) {
   const proxy = proxyUrl ? new URL(proxyUrl) : null;
-  async function fetchAsset(url: string, parent: AbortSignal, consume: (res: IncomingMessage, signal: AbortSignal) => Promise<void>) {
+  async function fetchAsset(url: string, parent: AbortSignal, consume: (res: IncomingMessage, signal: AbortSignal) => Promise<void>,
+    timeoutMs = 180_000) {
     let target = new URL(url);
-    const signal = AbortSignal.any([parent, AbortSignal.timeout(600_000)]);
+    const signal = AbortSignal.any([parent, AbortSignal.timeout(timeoutMs)]);
     try {
       for (let hop = 0;; hop++) {
         safe(target, fixture);
-        const res = await open(target, proxy, {}, null, signal, "GET");
+        const res = await open(target, proxy, { "User-Agent": `${product.productId}/${product.buildId}` }, null, signal, "GET");
         try {
           if ([301, 302, 303, 307, 308].includes(res.statusCode ?? 0)) {
             const redirect = res.headers.location;
@@ -80,7 +81,7 @@ export function hindsightHttp(open: OpenHttp, proxyUrl: string | null, fixture?:
       parent.throwIfAborted();
       if (signal.aborted) throw Error("request_timeout");
       if (error instanceof Error && ["denied", "network_disabled", "proxy_unavailable", "provider_rejected",
-        "integrity_mismatch", "integrity_error", "forbidden_port"].includes(error.message)) throw error;
+        "unsafe_archive", "integrity_mismatch", "integrity_error", "forbidden_port"].includes(error.message)) throw error;
       throw Error(proxy ? "proxy_unavailable" : "transport_failed");
     }
   }
@@ -90,7 +91,7 @@ export function hindsightHttp(open: OpenHttp, proxyUrl: string | null, fixture?:
   async function wheel(index: string, filename: string, signal: AbortSignal) {
     let html = "";
     const url = index + "/uv/";
-    await fetchAsset(url, signal, async res => { html = await read(res, 16 * 1024 * 1024); });
+    await fetchAsset(url, signal, async res => { html = await read(res, 16 * 1024 * 1024); }, 30_000);
     for (const match of html.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi)) {
       const link = match[1]!.split("#")[0]!;
       if (!link.endsWith("/" + filename) && link !== filename) continue;

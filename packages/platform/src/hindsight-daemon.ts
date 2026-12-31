@@ -209,6 +209,11 @@ export async function memoryBridge(complete: Complete) {
   } };
 }
 
+export function startupPolicy(platform = process.platform) {
+  return platform === "win32" ? { totalMs: 210_000, controlMs: 180_000, env: { HINDSIGHT_EMBED_DAEMON_STARTUP_TIMEOUT: "180" } }
+    : { totalMs: 120_000, controlMs: 90_000, env: {} };
+}
+
 export function daemon(store: HindsightStore, installer: Installer, config: HindsightConfig, http: HindsightHttp,
   proxy: string | null, complete: Complete) {
   let bridge: Awaited<ReturnType<typeof memoryBridge>> | undefined;
@@ -216,7 +221,8 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
   let terminate: (() => Promise<void>) | undefined;
   const life = new AbortController();
   async function start(parent: AbortSignal) {
-    const signal = AbortSignal.any([life.signal, parent, AbortSignal.timeout(120000)]);
+    const policy = startupPolicy();
+    const signal = AbortSignal.any([life.signal, parent, AbortSignal.timeout(policy.totalMs)]);
     if (config.mode === "remote") {
       valid(config.remoteUrl, "bad_request");
       const key = config.hasRemoteKey ? (await store.credentials(config.remoteUrl, undefined, signal)).remoteKey : "";
@@ -260,7 +266,7 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
       HINDSIGHT_API_RERANKER_FLASHRANK_CACHE_DIR: env.PIOS_RANK!, FLASHRANK_CACHE_DIR: env.PIOS_RANK!,
     };
     // Persist only non-secret profile settings. Both capabilities are inherited through the isolated environment.
-    Object.assign(env, settings, { HINDSIGHT_API_TENANT_API_KEY: tenantKey, HINDSIGHT_API_LLM_API_KEY: bridge.token,
+    Object.assign(env, settings, policy.env, { HINDSIGHT_API_TENANT_API_KEY: tenantKey, HINDSIGHT_API_LLM_API_KEY: bridge.token,
       HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", UV_OFFLINE: "1" });
     try { await reapStaleDaemons(store); } catch { /* best effort orphan cleanup */ }
     signal.throwIfAborted();
@@ -281,7 +287,7 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
         }
       }
     };
-    await runUv(store, runner, env, control("start"), signal, 90000, child => { leader = child; });
+    await runUv(store, runner, env, control("start"), signal, policy.controlMs, child => { leader = child; });
     for (;;) {
       signal.throwIfAborted();
       try { await api.handshake(signal); return api; }

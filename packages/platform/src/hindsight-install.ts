@@ -1,14 +1,15 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
-import { PRODUCT_MANIFEST as product, type HindsightConfig, type InstallProgress } from "../../contracts/src/index.ts";
+import { PRODUCT_MANIFEST as product, type ErrorCode, type HindsightMirror, type HindsightConfig, type InstallProgress } from "../../contracts/src/index.ts";
 import { downloadAsset, executable, owned } from "./managed-install.ts";
 import { unpack } from "./managed-archive.ts";
 import { unpackZip } from "./managed-zip.ts";
 import { privateDirectory, removePrivateTempDir } from "./root.ts";
 import { valid, type HindsightStore } from "./hindsight-store.ts";
 import { indices, sources, type HindsightHttp } from "./hindsight-http.ts";
-import { modelPath, privateEnv, runArgs, runUv } from "./hindsight-process.ts";
+import { HindsightCommandError, modelPath, privateEnv, runArgs, runUv } from "./hindsight-process.ts";
 import pins from "./hindsight-releases.json" with { type: "json" };
 
 type Pin = typeof pins.assets[keyof typeof pins.assets];
@@ -88,6 +89,38 @@ function measureTrees(roots: readonly string[], stageDir?: string) {
   return bytes;
 }
 
+type UvSource = { kind: "direct" } | { kind: "wheel"; index: string };
+export function uvInstallPlan(mirror: HindsightMirror, fixtureOrigin?: string): UvSource[] {
+  const direct: UvSource = { kind: "direct" };
+  if (fixtureOrigin) return [direct, { kind: "wheel", index: fixtureOrigin + "/simple" }];
+  const wheels = sources(mirror).map((index): UvSource => ({ kind: "wheel", index }));
+  return mirror === "china" ? [...wheels, direct] : [direct, ...wheels];
+}
+
+const sourceFailures = {
+  transport_failed: "网络连接失败", request_timeout: "请求超时", provider_rejected: "下载源拒绝请求",
+  denied: "下载地址未通过安全检查",
+} satisfies Partial<Record<ErrorCode, string>>;
+
+export async function renameWithRetry(from: string, to: string, signal: AbortSignal, options: {
+  platform?: NodeJS.Platform; rename?: typeof renameSync; verify?: () => void;
+} = {}) {
+  const waits = [100, 150, 200, 300, 400, 500, 500, 500];
+  for (let attempt = 0;; attempt++) {
+    signal.throwIfAborted();
+    options.verify?.();
+    try { (options.rename ?? renameSync)(from, to); return; }
+    catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof Error && "code" in error && ["EBUSY", "EPERM", "EACCES"].includes(String(error.code)))) throw error;
+      if ((options.platform ?? process.platform) !== "win32" || attempt >= waits.length)
+        throw new HindsightCommandError("unavailable", "安装文件被系统或安全软件占用，或没有写入权限，请稍后重试");
+      try { await delay(waits[attempt], undefined, { signal }); }
+      catch (err) { signal.throwIfAborted(); throw err; }
+    }
+  }
+}
+
 export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFixture) {
   const { writer, root } = store;
   const key = process.platform + "-" + process.arch;
@@ -161,33 +194,42 @@ export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFix
           await downloadAsset({ url, integrity }, file, http.download(signal), signal, p => report("uv " + pins.version, p));
         };
         let wheel = false;
-        const fallback = (error: unknown) => {
+        const plan = uvInstallPlan(c.mirror, fixture?.origin);
+        for (const [i, source] of plan.entries()) {
           signal.throwIfAborted();
-          if (!(error instanceof Error && ["transport_failed","request_timeout","provider_rejected"].includes(error.message)))
-            throw error;
-        };
-        try { await fetch(pin.url, pin.sha256); }
-        catch (error) {
-          fallback(error);
-          for (const index of fixture ? [fixture.origin + "/simple"] : sources(c.mirror)) {
-            try { await fetch(await http.wheel(index, pin.wheel, signal), pin.wheelSha256); wheel = true; break; }
-            catch (err) { fallback(err); }
+          try {
+            if (source.kind === "direct") await fetch(pin.url, pin.sha256);
+            else await fetch(await http.wheel(source.index, pin.wheel, signal), pin.wheelSha256);
+            wheel = source.kind === "wheel";
+            break;
+          } catch (error) {
+            signal.throwIfAborted();
+            if (!(error instanceof Error)) throw error;
+            const code = error.message;
+            if (code === "integrity_mismatch" || code === "integrity_error")
+              throw new HindsightCommandError(code, "uv 安装包完整性校验失败，已停止安装，请检查网络后重试");
+            if (code === "proxy_unavailable") throw new HindsightCommandError(code, "下载 uv 失败：固定代理不可用，请检查代理设置");
+            if (!Object.hasOwn(sourceFailures, code)) throw error;
+            if (i === plan.length - 1) throw new HindsightCommandError(code,
+              `下载 uv 失败：所有候选源均不可用，最后一次${sourceFailures[code as keyof typeof sourceFailures]}，请检查网络或切换镜像源后重试`);
           }
-          if (!wheel) throw error;
         }
         const entry = wheel ? "uv-" + pins.version + ".data/scripts/" + bin : pin.entry;
         try {
           if (wheel || pin.url.endsWith(".zip")) await unpackZip(file, dest, entry, signal);
           else await unpack(file, join(stage, "tar"), dest, entry, signal);
-        } catch { signal.throwIfAborted(); throw Error("unsafe_archive"); }
+        } catch { signal.throwIfAborted(); throw new HindsightCommandError("unsafe_archive", "解压 uv 安装包失败，文件损坏或格式不安全"); }
         const raw = join(dest, entry);
         valid(isFile(raw));
         chmodSync(raw, 0o700);
         const hash = sha(readFileSync(raw));
         signal.throwIfAborted();
         store.directory("uv", pins.version);
-        valid(!owned(writer, uv));
-        renameSync(raw, uv);
+        await renameWithRetry(raw, uv, signal, { verify() {
+          const orphan = owned(writer, uv, true);
+          valid(!orphan || orphan.isFile());
+          valid(isFile(raw));
+        } });
         try { store.save("uv/current.json", { instance: store.instance, hash, version: pins.version,
           pin: wheel ? pin.wheelSha256 : pin.sha256 }); }
         catch (error) { renameSync(uv, raw); throw error; }
@@ -195,17 +237,19 @@ export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFix
       const runner = binary();
       valid(runner);
       const marker = join(store.directory("project"), ".pios-installed");
-      if (owned(writer, marker, true)) rmSync(marker);
-      const write = (name: string, content: string) => {
+      if (owned(writer, marker, true)) rmSync(marker, { force: true, maxRetries: 5, retryDelay: 50 });
+      const write = async (name: string, content: string) => {
         const path = join(project, name);
-        const prev = owned(writer, path, true);
-        valid(!prev || prev.isFile());
         const temp = join(stage, name);
         writeFileSync(temp, content, { mode: 0o600, flag: "wx", flush: true });
-        renameSync(temp, path);
+        await renameWithRetry(temp, path, signal, { verify() {
+          const current = owned(writer, path, true);
+          valid(!current || current.isFile());
+          valid(isFile(temp));
+        } });
       };
-      write("pyproject.toml", projectText);
-      write(".python-version", "3.12\n");
+      await write("pyproject.toml", projectText);
+      await write(".python-version", "3.12\n");
       for (const file of ["uv.lock", ".venv"]) owned(writer, join(project,file));
       // Never expose an unfinished snapshot at the runtime path (even if model.onnx was the first file).
       const snapshot = join(stage, "snapshot");
@@ -241,7 +285,7 @@ export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFix
                   !["unavailable", "request_timeout"].includes(error.message)) throw error;
               }
             }
-            write(".pios-installed", fingerprint);
+            await write(".pios-installed", fingerprint);
             envSynced = true;
           }
           const env = syncedEnv ?? privateEnv(store, c, proxy, china);
@@ -257,18 +301,28 @@ export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFix
         }
       }
       const lastDownloaded = modelProgress.best;
-      valid(isFile(join(snapshot, "onnx", "model.onnx")), "not_installed");
+      if (!isFile(join(snapshot, "onnx", "model.onnx")))
+        throw new HindsightCommandError("not_installed", "下载后未找到本地向量模型，请切换镜像源或重新安装");
       const replacements = [[snapshot, modelPath(store,c)]] as [string, string][];
       if (c.reranker !== "off") {
         report("正在解压本地重排器", { phase: "extracting", downloadedBytes: lastDownloaded, totalBytes: null });
         const zip = join(stage, c.reranker + ".zip"), payload = join(stage, "rank");
-        valid(isFile(zip) && owned(writer, zip)!.size <= 384 * 1024 * 1024, "unsafe_archive");
-        try { await unpackZip(zip, payload, name => name.startsWith(c.reranker + "/") && name.endsWith(".onnx"), signal); }
-        catch { signal.throwIfAborted(); throw Error("unsafe_archive"); }
+        try {
+          valid(isFile(zip) && owned(writer, zip)!.size <= 384 * 1024 * 1024, "unsafe_archive");
+          await unpackZip(zip, payload, name => name.startsWith(c.reranker + "/") && name.endsWith(".onnx"), signal);
+        } catch {
+          signal.throwIfAborted();
+          throw new HindsightCommandError("unsafe_archive", "解压本地重排器失败，压缩包缺失、损坏或格式不安全");
+        }
         const dest = join(root, "models","flashrank", c.reranker);
         replacements.push([join(payload, c.reranker), dest]);
       }
       signal.throwIfAborted();
+      function moveDirectory(from: string, to: string) {
+        return renameWithRetry(from, to, signal, { verify() {
+          valid(owned(writer, from, true)?.isDirectory() && !owned(writer, to, true));
+        } });
+      }
       const undo: (() => void)[] = [];
       try {
         for (const [source, dest] of replacements) {
@@ -276,13 +330,19 @@ export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFix
           valid(!old || old.isDirectory());
           if (old) {
             const prev = join(stage, "previous-" + undo.length);
-            renameSync(dest, prev);
+            await moveDirectory(dest, prev);
             undo.push(() => renameSync(prev, dest));
           }
-          renameSync(source, dest);
+          await moveDirectory(source, dest);
           undo.push(() => renameSync(dest, source));
         }
-        valid(ready(c).installed, "not_installed");
+        signal.throwIfAborted();
+        try { valid(ready(c).installed, "not_installed"); }
+        catch (error) {
+          const code = error instanceof Error && ["not_installed", "integrity_error", "integrity_mismatch"].includes(error.message)
+            ? error.message : "unavailable";
+          throw new HindsightCommandError(code, "本地语义记忆安装后检查失败，运行环境或模型文件不完整或不可读，请重新安装");
+        }
       } catch (err) {
         for (const restore of undo.reverse()) restore();
         throw err;

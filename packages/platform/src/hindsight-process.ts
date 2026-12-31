@@ -8,6 +8,9 @@ import { valid, windowsSystemRoot, type HindsightStore } from "./hindsight-store
 import { indices } from "./hindsight-http.ts";
 
 export type Env = Record<string, string>;
+export function windowsUvPath(sysRoot: string) {
+  return [sysRoot + "\\System32", sysRoot, sysRoot + "\\System32\\Wbem", sysRoot + "\\System32\\WindowsPowerShell\\v1.0"].join(";");
+}
 export function privateEnv(store: HindsightStore, config: HindsightConfig, proxy: string | null,
   china = config.mirror === "china", indexUrl?: string): Env {
   const dir = store.directory, home = dir("home"), tmp = dir("tmp"), win = process.platform === "win32";
@@ -15,7 +18,7 @@ export function privateEnv(store: HindsightStore, config: HindsightConfig, proxy
   const mirror = indexUrl ?? indices[1];
   const env: Env = {
     HOME: home, USERPROFILE: home, TMP: tmp, TEMP: tmp, TMPDIR: tmp, LANG: "en_US.UTF-8",
-    PATH: win ? sysRoot + "\\System32" : "/usr/bin:/bin:/usr/sbin:/sbin", PYTHONNOUSERSITE: "1", PYTHONUTF8: "1",
+    PATH: win ? windowsUvPath(sysRoot) : "/usr/bin:/bin:/usr/sbin:/sbin", PYTHONNOUSERSITE: "1", PYTHONUTF8: "1",
     XDG_CONFIG_HOME: dir("xdg","config"), XDG_CACHE_HOME: dir("xdg","cache"), XDG_DATA_HOME: dir("xdg","data"),
     XDG_STATE_HOME: dir("xdg","state"), XDG_RUNTIME_DIR: dir("xdg","runtime"),
     UV_CACHE_DIR: dir("uv-cache"), UV_PYTHON_INSTALL_DIR: dir("python"), UV_TOOL_DIR: dir("uv-tools"),
@@ -65,8 +68,11 @@ export function describeUvFailure(stage: HindsightUvStage, code: number | null, 
   if (options?.timeout) return stage === "models" ? "下载本地语义模型超时，请检查网络或切换镜像源后重试" :
     stage === "sync" ? "安装隔离 Python 环境超时，请检查网络或切换镜像源后重试" : "语义引擎响应超时，请稍后重试";
   const prefix = { sync: "安装隔离 Python 环境失败", models: "下载本地向量模型失败", daemon: "本地语义服务执行失败" }[stage];
+  if (/\b429\b|too many requests/i.test(stderr)) return prefix + "：下载源请求过于频繁（429），请稍后重试或切换镜像源";
   if (/\b403\b|forbidden|非常用软件/i.test(stderr)) return prefix + "：镜像源拒绝访问（403），请切换镜像源后重试";
   if (/exclude-newer|no solution found|unsatisfiable/i.test(stderr)) return prefix + "：当前镜像源索引元数据不完整，请切换镜像源后重试";
+  if (/connecttimeout|connectionerror|remoteprotocolerror|readerror|localentrynotfounderror|maxretryerror|remotedisconnected|chunkedencodingerror|eof occurred in violation of protocol/i.test(stderr))
+    return prefix + "：网络连接异常，无法拉取所需文件";
   if (/certificate|tls|ssl|handshake|unknown issuer|self-signed/i.test(stderr)) return prefix + "：HTTPS 证书校验失败，请检查系统时间或网络设置";
   if (/no space left|enospc|not enough space|disk full|0x70/i.test(stderr)) return prefix + "：磁盘空间不足，请清理磁盘后重试";
   if (/access is denied|permission denied|ebusy|sharing violation|used by another process/i.test(stderr))

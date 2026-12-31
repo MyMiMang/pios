@@ -74,8 +74,10 @@ fn command_timeout(kind: &str) -> Duration {
         "desktop.control" => 65,
         "desktop.view" => 15,
         "desktop.files.list" | "desktop.files.push" | "desktop.files.pull" | "desktop.files.remove" => 45,
-        "desktop.status" | "desktop.start" | "desktop.stop" | "desktop.reset" | "desktop.remove" | "desktop.cancel" |
-        "memory.hindsight.start" | "memory.hindsight.stop" | "memory.hindsight.configure"
+        "desktop.status" | "desktop.start" | "desktop.stop" | "desktop.reset" | "desktop.remove" | "desktop.cancel" => 180,
+        "memory.hindsight.start" => 240,
+        "memory.hindsight.install" | "memory.hindsight.status" => 30,
+        "memory.hindsight.stop" | "memory.hindsight.configure"
         | "memory.hindsight.cancel" | "memory.hindsight.rebuild" | "memory.hindsight.consolidate" => 180,
         "runtime.quota.refresh" => 90,
         "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
@@ -225,6 +227,16 @@ impl Bootstrap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hindsight_commands_require_verification_and_allow_cold_start() {
+        for (action, seconds) in [("start", 240), ("install", 30), ("status", 30), ("stop", 180),
+            ("configure", 180), ("cancel", 180), ("rebuild", 180), ("consolidate", 180)] {
+            let kind = format!("memory.hindsight.{action}");
+            assert!(requires_verification(&kind), "{kind}");
+            assert_eq!(command_timeout(&kind), Duration::from_secs(seconds), "{kind}");
+        }
+    }
 
     #[test]
     fn attachment_commands_keep_their_transport_policy() {
