@@ -16,7 +16,7 @@ const files = [
     .map(x => "apps/desktop/" + x + ".ts"),
   ...["index", "catalog", "protocol", "guard", "memory-model", "model-text-stream", "failover", "policy", "read-only-bash", "settings", "session", "tool-conclusions", "tool-images", "context-budget", "spin-guard", "transport", "api-request", "dialog-cache",
     "api-response", "discovery", "fast-overrides", "direct", "cli-session-pool", "cli-child", "cli-egress", "cli-lifecycle", "cli-models", "cli-probe",
-    "cli-process", "cli-quota", "quota-cache", "api-quota", "terminal-auth", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode", "muse"]
+    "cli-process", "cli-quota", "quota-cache", "api-quota", "terminal-auth", "bridge-lease", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode", "muse"]
     .map(x => "packages/runtime/src/" + x + ".ts"),
   ...["index", "core", "workspace", "sandbox", "sandbox-runner", "skills", "mcp-client", "browser",
     "cdp-browser", "cdp-client", "cdp-dom", "desktop", "desktop-driver", "host-cua", "cua-observation", "cua-host",
@@ -26,13 +26,13 @@ const files = [
   ...["index", "skills", "skills-zip", "skills-bundle", "session-store", "workspace-config", "pi-tools", "pi-terminal", "pi-patch", "pi-tools-guard", "mcp-hub",
     "prompts", "stream-bridge", "compaction-bridge", "dialog-prefix", "session-runner"]
     .map(x => "packages/pi-adapter/src/" + x + ".ts"),
-  ...["head-decisions.ts", "schema-v15.ts", "schema-v9.ts", "chat-routes.ts", "chat-directory.ts", "route-standing.ts", "diagnoses.ts", "owner-supervision.ts",
+  ...["head-decisions.ts", "schema-v16.ts", "progress-ledger.ts", "schema-v15.ts", "schema-v9.ts", "chat-routes.ts", "chat-directory.ts", "route-standing.ts", "diagnoses.ts", "owner-supervision.ts",
     "schema-v14.ts", "proactive.ts", "schema-v13.ts", "department-purge.ts", "schema-v12.ts", "superseded.ts", "schema-v11.ts", "department-memory.ts", "schema-v8.ts", "incidents.ts", "supervision.ts", "schema-v7.ts", "permissions.ts", "schema-v6.ts", "schema-v5.ts",
     "memory.ts", "memory-merge.ts", "memory-query.ts", "evidence.ts", "evolution-records.ts", "evolution.ts", "version-heads.ts",
     "learning-ledger.ts", "learning-sources.ts", "trials.ts", "index.ts", "migrations.ts", "schema-v4.ts", "tools.ts", "revisions.ts", "schema-v2.ts", "ledger.ts", "validate.ts", "records.ts", "access.ts",
     "inbox.ts", "completion-receipt.ts", "organization.ts", "tasks.ts", "reviews.ts", "runs.ts", "control.ts", "approvals.ts",
     "artifacts.ts", "views.ts", "services.ts", "outputs.ts", "head-control.ts"].map(x => "packages/company/src/" + x),
-  ...["index.ts", "ipc.ts", "head-decisions.ts", "remote.ts", "product.ts", "product.json", "organization.ts", "work.ts", "learning.ts", "commands.ts", "views.ts",
+  ...["index.ts", "ipc.ts", "continuity.ts", "head-decisions.ts", "remote.ts", "product.ts", "product.json", "organization.ts", "work.ts", "learning.ts", "commands.ts", "views.ts",
     "runtime.ts", "context-budget.ts", "desktop.ts", "permissions.ts", "incidents.ts", "pi-features.ts", "phase3.ts", "voice-control-mode.ts", "voice-hotkey.ts", "proactive.ts", "vault.ts", "coordination.ts",
     "attachments.ts", "tools.ts", "tools-admin.ts", "host-execution.ts", "stage-cards.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
   ...["desktop-viewer.html", "desktop-viewer.js", "desktop-rfb.js"].map(x => "packages/platform/assets/" + x),

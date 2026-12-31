@@ -108,7 +108,6 @@
 | `test/tools-{browser,computer}.test.ts` | 页面接管、六条签名命令、设备闸门、键鼠并发、驱动失联与回收失败 |
 
 ## M5 · 三层记忆和改进
-
 | 位置 | 单一职责 |
 | --- | --- |
 | `packages/contracts/src/{learning,runtime,views}.ts` | 三层作用域、规矩、提案、证据与回放视图、可用命令/答复、策略端口、保留工具名和事件类型 |
@@ -149,7 +148,6 @@
 | `apps/console/src/{style.css,styles/{tokens,shell,views,integration,learning,models,tools-admin}.css}` | 浅色/深色主题变量、响应式桌面与移动端布局样式 |
 
 ## M7a · 模型发现、受管安装与隔离登录
-
 | 文件 | 职责 |
 |---|---|
 | `packages/contracts/src/{runtime,ipc}.ts` | 发现、连通、删除、安装与账号操作，状态投影、变更帧和安全错误码 |
@@ -166,7 +164,6 @@
 | `test/runtime-discovery.test.ts`、`test/runtime-cli-lifecycle.test.ts`、`test/runtime-cli-fixtures.ts`、`test/fixtures/managed-cli.mjs` | 受认证回环、行为探测替身、模拟终端、恶意归档、互斥取消和版本切换 |
 
 ## M8a · 独立网页、只读资料、技能与扩展、老板组织管理
-
 | 文件 | 职责 |
 |---|---|
 | `packages/contracts/src/{tools-admin,runtime,index,commands,work}.ts` | 18 条主台命令与应答、工具保留名、消息引用和预览类型 |
@@ -184,7 +181,6 @@
 | `test/{storage,company-storage,tools-storage,learning-storage}.test.ts`、`test/learning-support.ts` | 历史库、在用 v5 原地升级、故障回滚及重复重开 |
 
 ## M9a · 受管本机驱动与独立桌面探测
-
 | 文件 | 职责 |
 | --- | --- |
 | `packages/contracts/src/{tools-admin,runtime}.ts` | 四条老板命令、安装状态、不可冒用的管理前缀、空内容驱动更新帧 |
@@ -201,7 +197,6 @@
 | `test/{tools-support.ts,tools-cdp-browser.test.ts,company-owner-org.test.ts}` | 签名宿主离线注入、容器状态分级、岗位目录和执行权限负测 |
 
 ## M10a 多账号额度用完自动切换接线速查
-
 | 文件 | 职责 |
 | --- | --- |
 | `packages/contracts/src/{ipc,runtime,work}.ts` | 两种限额错误；`RuntimeView.failover[channelId]`、账号 `cooldownUntil / cooldownReason`；主台命令、变更帧、可选账号审计和重试工作目录派生 |
@@ -214,7 +209,6 @@
 | `scripts/stage-desktop.mjs`、`test/{runtime-account-failover,antigravity-failover-and-self-heal}.test.ts`、`test/console-failover-and-busy-copy.test.ts`、`test/fixtures/failover-cli.mjs` | 暂存限额模块；回环 HTTP、CLI 替身、真实工具与并发回归；六账号切换、首选回切、轮换标签与保存提示回归 |
 
 ## M11a 中转站编辑与 CLI 下载修复接线速查
-
 | 文件 | 职责 |
 | --- | --- |
 | `packages/runtime/src/{catalog,discovery,cli-lifecycle}.ts` | 区分 URL 的主机段、路径与代理，规范化前拒绝穿越及控制符；保留安装失败的具体错误码 |
@@ -224,7 +218,6 @@
 | `test/runtime-{cli-lifecycle,discovery,channel-edit}.test.ts` | 官方地址、作用域回环安装、协议与凭据切换、真实签名服务、岗位隔离、失败回滚和重开实发 |
 
 ## M12a 下载韧性与 Hindsight 1.3.0 记忆引擎接线速查
-
 | 位置 | 职责 |
 |---|---|
 | `packages/platform/src/{managed-install,managed-zip}.ts`、`packages/runtime/src/transport.ts` | 三次有界重试、半包身份清理、镜像与官方重定向白名单、CONNECT；模型 ZIP 仅额外识别时间和 Unix 标识，不应用其中权限 |
@@ -242,7 +235,6 @@
 | `apps/desktop/hindsight.ts`、`test/learning-hindsight-sync.test.ts` | M12 记忆专修：按目的地隔离队列、停止时中止并等待在途请求，主台区分待同步、隐私拒绝和故障；离线回环同步与隐私拒绝回归 |
 
 ## M13 独立助理电脑模块地图
-
 | 位置 | 职责 |
 |---|---|
 | `packages/contracts/src/desktop.ts` | 桌面状态、视图票据与 9 条主台认证命令契约，`isDesktopCommandName` 隔离岗位注册 |
@@ -253,7 +245,6 @@
 | `test/desktop-{recovery,viewer-proxy,live-channels,status-format}.test.ts`、`test/desktop-{viewer,rfb}.browser.mjs` | 断点恢复、画面安全代理、真实宿主通道/接管排空/单租约/客体 MCP 与浏览器离线回归 |
 
 ## M14 一键完全权限与上游 5xx 自动重连切号模块地图
-
 | 位置 | 职责 |
 |---|---|
 | `packages/contracts/src/{permissions,runtime,tools-admin}.ts` | `FullAccessState` 与 `permissions.full.get/set` 契约、`permissions.changed` 流帧、`permissions.*` 岗位禁授、`AccountCooldownReason` 新增 `upstream_unavailable` |
@@ -264,7 +255,6 @@
 | `test/permissions-full-access.test.ts`、`test/runtime-upstream-reconnect.test.ts` | v6→v7 迁移、8 组初值还原、三类自动放行与四条底线、暂存侧车读写、502/断连重连零工具重放、自动切号冷却与固定代理保护回归 |
 
 ## Milestone C · 官方无改版 Pi SDK 适配层、CLI 额度与体验升级
-
 | 位置 | 职责 |
 |---|---|
 | `packages/pi-adapter/{package.json,src/index.ts,src/skills.ts,src/stream-bridge.ts,src/session-runner.ts}` | 唯一允许导入 `@earendil-works/pi-coding-agent@1.10.0` 与 `@earendil-works/pi-ai@1.10.0` 的私有适配层；驱动无改版 Pi `AgentSession`（纯内存 `ModelRuntime`、`noTools: "builtin"`、隔离 `agentDir`、固定出口代理与 5xx 重连切号无损透传）并统一 Agent Skills 发现/解析/导入/`/skill:<name>` 展开 |
@@ -276,7 +266,6 @@
 | `test/{pi-sdk-adapter,runtime-cli-identity,runtime-cli-quota,desktop-autostart}.test.ts` | Pi SDK 会话/隔离/技能/切号全链路、CLI 真实账号与实时额度、助理电脑按需自动开机离线回归 |
 
 ## Phase 1–4 · 全量 Pi SDK 底座、桌面/浏览器补齐、小组直聊、定时语音外发与稳定性加固
-
 | 位置 | 职责 |
 |---|---|
 | `packages/pi-adapter/src/{skills-bundle,skills-zip,session-store,pi-tools,workspace-config,mcp-hub,prompts}.ts` | 多文件 Agent Skills 文件夹/ZIP 安全导入与文件树只读预览、官方 `SessionManager` 持久化话题/自动压缩与历史清洗、完整无改版 Pi 内置工具（`read/write/edit/grep/find/ls/bash`）与工作区 `AGENTS.md`/`CLAUDE.md`、官方 `createMcpExtension` + `createToolSearchExtension` 私有 stdio MCP 桥、提示词 `/template` 模板库 |
@@ -284,7 +273,6 @@
 | `packages/tools/src/{cdp-client,cdp-browser,browser,toolkit}.ts`、`packages/platform/assets/desktop-viewer.js`、`apps/desktop/src-tauri/src/macos_perms.rs` | 独立浏览器无挑战时内存态实时 JPEG 画面预览（`browser.frame`）、WebKit `tauri://localhost` 画面兼容加固、零新增依赖 macOS 辅助功能/屏幕录制原生只读探测与系统设置深链跳转 |
 
 ## 全栈深度审计新增模块（2026-12-18）
-
 | 位置 | 职责 |
 |---|---|
 | `apps/desktop/src-tauri/{Info.plist,src/native_ui.rs,src/native_notify.rs}` | 原生通知与角标、 macOS 麦克风权限声明（`NSMicrophoneUsageDescription`）、零新增依赖的受限系统外链打开（`open_external_url`）、原生选目录（`pick_directory`）与原生 base64 文件保存（`save_base64_file`） |
@@ -295,7 +283,6 @@
 | `test/{pi-sdk-full,pi-chat-tools-and-diff,desktop-exchange-and-browser-frame,phase3-collab-routines-voice-channels,deepseek-tool-hardening,hindsight-progress-and-stop,console-settings-cards}.test.ts` | 全量 Pi 底座、多文件技能、主助理工具/Diff、零挂载文件互传与浏览器帧、小组直聊/复盘/定时/语音/外发、DeepSeek 工具加固、Hindsight 真实字节进度与停机零残留、以及记忆/驱动设置卡前端状态回归 |
 
 ## 架构升级第 2A 阶段与监管前端接入（2026-12-20）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/runtime/src/{transport,direct,guard,policy}.ts`、`apps/desktop/orchestrator.ts` | 直连与代理隧道 socket 统一开启 TCP Keep-Alive（15 秒）与 NoDelay；取消整轮固定总超时，改为按思考深度放宽首包等待（高 240s / 极高与最大 420s）并在首个响应体字节后切换为读空闲超时（SSE 字节/注释心跳自动续期）；细化 `connection_reset`/`socket_timeout`/`tls_error`/`proxy_unavailable`/`upstream_unavailable` 错误分类（`tls_error`/`proxy_unavailable` 严禁重试与绕代理） |
@@ -305,7 +292,6 @@
 | `test/{phase2-transport-and-review,console-supervision-panel}.test.ts` | 传输保活/首包/SSE 心跳/错误码/代理隔离/42k 硬不变量/`artifact.read` 与大成品读证门禁，以及前端 12 项错误文案、心跳、改派、升级工单与只读 SSR 回归 |
 
 ## 架构升级第 2B 阶段 · 零降智提示词缓存、工具循环效率与建组预配卡（2026-12-20）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/contracts/src/runtime.ts`、`packages/runtime/src/{protocol,api-request,api-response,session}.ts` | 四协议缓存读写用量观测及可选回执字段（`cachedInputTokens`/`cacheWriteTokens`，零迁移）；OpenAI Responses 与官方 OpenAI 会话级 `prompt_cache_key`（第三方兼容网关保守安全）、Anthropic 最多三个 `ephemeral` 缓存断点（不改原对话），跨轮累加，缺省兼容历史回执 |
@@ -314,7 +300,6 @@
 | `test/{phase2b-prompt-cache-and-efficiency,console-phase2b-cache-and-team-card}.test.ts` | 四协议缓存字段/断点/会话缓存键、第 4–5 轮前缀逐字节稳定与 32 KiB 检查点批量折叠、只读空转刹车提醒、缓存命中率格式化与建组预配卡 SSR/容错回归 |
 
 ## 架构升级第 2C 阶段 · 受管 CLI 原生续聊与透明只读成果展台（2026-12-20）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/runtime/src/cli-session-pool.ts`、`packages/runtime/src/{index,settings,protocol,session}.ts`、`scripts/stage-desktop.mjs` | 实例内 64 条原生会话租约（提供受管稳定 `cwd`、忙锁防并发踩踏、仅提交成功时落盘句柄）；按公司、角色、话题、账号代次、模型、思考档、加速、目录、系统指令与工具白名单 SHA-256 严格隔离；更换账号或关闭时即时撤销，临时问答与一次性运行严禁复用 |
@@ -323,7 +308,6 @@
 | `test/{phase2c-cli-session-reuse,console-phase2c-deliverable-showcase}.test.ts` | 四大官方 CLI 原生续聊/回退/隔离/缓存回显回归，及成果展台版本链/复核证据/无阻断验收按钮 SSR 回归 |
 
 ## 架构升级第 3 阶段 · 卡点主动求助、活空转看门狗、Git 独立分支门禁合并与组织驾驶舱（2026-12-20）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/runtime/src/policy.ts`、`apps/desktop/{tool-definitions,gateway,supervisor,brief}.ts`、`packages/pi-adapter/src/stream-bridge.ts` | 新增员工专用扁平零 `anyOf` 工具 `task.report_blocker`（上报目录/依赖/规格卡点并秒级唤醒直属经理，零 SQLite 迁移、绝不冻死并行同事）；只读空转在提醒后仍达到 14 步或重复 5 次时抛出 `read_only_spin`，由监管层落 `stalled` 工单并自动唤醒直属经理救场 |
@@ -332,7 +316,6 @@
 | `test/{phase3-blocker-spin-and-git-merge,console-phase3-cockpit-and-blockers}.test.ts` | 卡点求助秒唤经理与并行隔离、只读空转硬升级、真实本地临时 Git 仓独立分支合并/门禁拒合/冲突中止/一键回退与非 Git 冲突校验，以及驾驶舱统计与 SSR 回归 |
 
 ## 架构升级第 4 阶段与真机全功能闭环收尾（2026-12-20）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/runtime/src/{settings,index,policy}.ts`、`packages/company/src/runs.ts`、`apps/desktop/{commands,brief,dispatch,supervisor,tool-definitions,gateway,orchestrator,chat-tools}.ts` | 单账号中转 502 不锁死同渠道其余健康模型且不阻塞 `executive.configure` 与 `staffingOptions`；总经理部门视图补全专员子任务与组长复核摘要；故障工单附安全脱敏原因；修复部门任务 `task.retry` 遇漏分验收项的静默死锁（`freshRev` 单次补唤醒 + 缺失编号精准诊断 + `unassignedCriteriaIds`）；新增仅组长可用的无冲突秒批扩权工具 `task.approve_scope`（复用 `partitionNonGitScopes` 与 `hard-guard` 路径防护）；`withUnavailable` 不再将待机就绪/待检助理电脑误报进完全权限不可用列表；聊天工具按附件存在与引擎可用性按需轻载 |
@@ -340,7 +323,6 @@
 | `test/{qa-live-fixes,phase4-desktop-autoscope-and-efficiency,console-phase4-desktop-ux-and-splitting,desktop-status-format}.test.ts` | 真机 502 切换/部门重试死锁/安全诊断/脱敏断言、助理电脑免误报与免审批自动开机截屏、`task.approve_scope` 无冲突秒批与冲突/越权/坏路径隔离、聊天工具按需轻载，以及助理电脑友好文案、岗位思考档位推荐与前端拆包 SSR 回归 |
 
 ## 真机核心体验与整机完全权限专项整改（2026-12-20）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/runtime/src/{acp,cli-child,index,protocol,session}.ts`、`apps/desktop/{host,chat-tools,orchestrator,supervisor,brief}.ts` | Antigravity `session/load` 透传 `_meta.antigravity`（含 `eagerMcpServers` 与 `systemPrompt.append`）防退化 Lazy、内置工具被拒后即使已吐前缀文字仍最多自纠 2 次、失效续聊零副作用自动清缓存降级 `session/new`；CLI 与 `supervisor.ts` 看门狗按思考深度同步放宽超时（`high=240s/270s`、`xhigh/max=420s/450s`，每次工具调用前后刷新心跳防误杀 `stalled`）；Antigravity 首轮提示仍守 `60,000` 字符硬限，单次工具返回统一按 `7,500` 字符安全截断防触发 CLI `output.txt`，单轮累计工具预算独立提升至 `480,000` 字符防 42 KB 锁死；`pi.attachment.read` 按渠道自适应分页；单账号 CLI 零副作用断连/空回自动隔离目录原地重试 1 次；CLI `run.steer` 打断未回答带图消息时透传 `importedFiles`/`attachments` 并避免生成空 `reply`；`brief.ts` 支持无工作区直接输出 `pios-team-plan` 小组规划卡 |
@@ -349,7 +331,6 @@
 | `test/{pios-live-overhaul-backend,console-live-overhaul-frontend}.test.ts`、`test/runtime-support.ts` | ACP 续聊防退化/前缀纠偏/失效回退、CLI 思考超时、整机软硬链与 `pi.bash` 双模式隔离/白名单环境、Antigravity 7,500 字节分页上限、单号 CLI 零副作用断连重试、CLI steer 防丢图、`pi.host.app` 守卫，以及前端脱敏诊断/Markdown 续号/小组规划卡 SSR 回归 |
 
 ## 专员真实代码仓 Worktree 协作、长任务自主推进与统一附件入口（2026-12-21）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/platform/src/{git-collab,index}.ts`、`apps/desktop/worker-worktree.ts` | 补齐 `commitWorkerBranch` / `removeWorkerWorktree` 与本地无全局配置下的安全合并身份参数；新增 `createWorkerWorktrees` 服务，为授权 `pi.*` 代码仓工具且绑定真实 Git 仓的专员自动分配/复用独立 `pios/<mission>-<task>` worktree，交稿自动提交分支改动，支持真实 Diff 检视、验收后 `--no-ff` 门禁合并与 `refs/pios/rollback/*` 本地一键回退 |
@@ -358,7 +339,6 @@
 | `test/step1-worktree-and-composer.test.ts` | 覆盖专员真实 Git worktree 隔离/自动提交/组长 Diff/未过审拒合/过审合并/一键回退、70 步连续自主调用、统一附件入口 SSR 与研发代码仓工具回归 |
 
 ## 显眼默认总目录、小组成员整机完全权限与派司专属密码箱/独立工作邮箱（2026-12-21）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/pi-adapter/src/workspace-config.ts`、`apps/desktop/{mission-workspaces,worker-worktree,gateway,orchestrator,tool-definitions,host,brief}.ts` | 生产默认总目录升级为 `~/PiOS`（测试 fixture 仍保持隔离目录零污染），新增 `isGitDir`/`listProjects`/`ensureProjectDir`/`validateProjectDir` 与 `createMissionWorkspaces` 持久化项目目录表：非 Git 总目录下每次 `mission.open` 自动新建独立项目子文件夹；完全权限下支持 `mission.open` 可选 `workspaceDir` 直接接入本机已有项目/Git 仓并自动开独立 `worktree` 分支，无需每次改全局目录 |
@@ -368,7 +348,6 @@
 | `test/step2-workspace-hub-fullaccess-vault.test.ts` | 覆盖默认总目录自动分项目子文件夹、完全权限下按项目直连外部 Git 仓 worktree、专员完全权限读写及敏感凭据/运行数据拦截、本地回环模拟 IMAP/SMTP 加密密码箱全链路（收读免打扰 + 完全权限下发信强制确认）与前端 SSR 回归 |
 
 ## 应用原生自重启、本地新包原子替换与重启后自动续跑（2026-12-21）
-
 | 位置 | 职责 |
 |---|---|
 | `apps/desktop/app-restart.ts`、`apps/desktop/{chat-tools,host,brief,sidecar}.ts`、`packages/platform/src/hindsight-daemon.ts`、`scripts/stage-desktop.mjs` | 新增 `pi.app.restart` 原生应用生命周期工具（仅主助理常规聊天可用，拒绝临时问答与进行中小组任务，完全权限免弹窗/标准模式弹确认卡）：支持可选 `bundlePath` 校验（真实 `com.pios.app`、零软链、含完整 `pios-desktop` 与 `sidecar.ts`、禁止运行数据目录内路径）并先 `ditto` 预暂存；落盘一次性 `0600` 续跑票据 `app-restart-resume.json` 后等待本轮聊天在 SQLite 干净落盘，再拉起脱离进程树的 zombie-safe macOS 守护脚本优雅退出旧应用、等待侧车释放写锁（配合 `sidecar.ts` 捕获 `SIGTERM`/`SIGINT` 优雅关闭与 `hindsight-daemon.ts` 独占写锁内按精确 `.venv/bin/hindsight-api` 路径清理孤儿进程，零残留零误伤）、原子替换 `.app`（失败自动回滚）并重新打开；新实例启动后一次性消费票据（先删防循环），自动切回原对话话题提交 `[系统自动续跑]` 无缝续聊 |
@@ -376,7 +355,6 @@
 | `test/app-restart-and-resume.test.ts` | 5 组离线回归覆盖 `PiOS.app` 包体与软链安全校验、标准/完全权限门禁与失败/进行中任务清理防护、跨启动 `startHost` 真实自动切回原话题续跑与过期防循环、独立 macOS 重启替换脚本实测与前端确认卡 SSR |
 
 ## 新一代多智能体架构（第 2–4 步）、专员容错与软件透视调度、全仓 IME 防误发（2026-12-21）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/contracts/src/coordination.ts`、`packages/company/src/{schema-v9,chat-routes,chat-directory,route-standing,diagnoses,owner-supervision}.ts` | 不可变追加 SQLite v9 STRICT 表（`chat_routes`、`chat_lanes`、`diagnoses`）；实现前台快模型与总控大脑独立路由、全层级直聊目标目录与历史隔离、熟活直通常设部门（`routeStanding`）、三类柔性自我诊断与审阅，以及受控老板/主助理级 `ownerRetryTask` / `ownerResolveIncident` |
@@ -385,7 +363,6 @@
 | `test/step2-4-architecture-and-fixes.test.ts` | 覆盖 SQLite v9 路由与诊断、后台异步轻任务与取消、专员 `pi.*` 报错优雅返还、直聊完全权限解禁、主助理项目透视调度、`.pios/agents/*.md` 注入、错误文案与 IME 防护回归 |
 
 ## 全面接管升级：实时工具轨迹隐私边界、多智能体工具闭环、8大体验原则与苹果级动效重构（2026-12-21）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/contracts/src/{coordination,runtime}.ts`、`packages/company/src/{views,chat-directory,diagnoses,services}.ts` | 新增 `ToolTraceFrame`/`ToolTraceRecord`/`ToolTraceQuery` 与 `tool.traces` IPC；收紧 `chat.history` 契约（`front`/`brain` 必传 `segmentId`，`role` 允许省略实现跨话题最多 100 条完整记录）；`AsyncTaskInput` 新增 `workspace_search`；`views.ts` 补齐 `chat_lanes` 左连接；`diagnoses.ts` 新增 `submitDiagnosis()` 支持模型多行柔性复盘（永不覆写老板已审阅提案、绝不自动改代码） |
@@ -394,7 +371,6 @@
 | `test/{takeover-stage-a-coordination-tools,console-takeover-workspace-and-motion}.test.ts` | 覆盖工具轨迹 PEM/JWT/嵌套密钥与敏感正文后端零泄露、`chat.history` 契约收紧、工作区异步搜索与大脑隔离，以及前端零 `<select>`/零重排折叠/成员隔离/进度竞态/大脑双路径去伪气泡/动效与 390px 窄屏回归 |
 
 ## Orca 桌面指令台重塑与五路引擎上下文/记忆/私有 MCP 齐平（2026-12-21）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/learning/src/semantic.ts`、`packages/runtime/src/{cli-session-pool,session,policy}.ts`、`packages/pi-adapter/src/mcp-hub.ts`、`apps/desktop/{context-memory,mcp-bridge-tools,brief,orchestrator,hindsight,learning,chat-tools,host}.ts`、`scripts/stage-desktop.mjs` | 修复总控大脑历史读取键（`brain-${segmentId}`）杜绝串入前台记录；实现按 `(companyId, roleId, threadKey)` 的原生 CLI 会话单活槽位与跨引擎/换号/切 API 立即失效，确保反重力↔Codex↔Claude Code↔OpenCode↔Pi API 任意互切零丢轮次且同引擎连续对话仍保持原生续聊与提示词缓存；新增 `context-memory.ts` 实现非阻塞 `localOnly` 自动记忆召回（仅在本地回环 Hindsight 1.3.0 就绪时语义召回、远程模式绝不拦截普通简报、清洗截断 ≤ 240 字防超 256 字误拒、仅注入用户侧 payload 保护系统提示词前缀缓存）与不含敏感正文的跨引擎工具操作摘要；新增 `mcp-bridge-tools.ts` 按需向五路引擎暴露 `pi.mcp.list`/`pi.mcp.call`（仅存在启用服务时显示，严守统一审批/完全权限/OFFLINE/外发拦截） |
@@ -404,7 +380,6 @@
 | `apps/desktop/orchestrator.ts`、`scripts/desktop-icons.mjs`、`apps/console/{index.html,src/{components/{PixelCatAvatar,Icons,OrcaTopBar}.tsx,styles/{orca-shell,shell}.css}}`、`test/context-memory-mcp-parity.test.ts` | 根治分流聊天（`chat_routes.front` / `chat_routes.brain` 与底座模型不同时）在 `session.ts` 误触发 `wrong_attempt` 阻断发请求的 P0 缺陷（保留账本快照校验不变量）并补齐端到端回归；将桌面应用多分辨率 Retina 图标（`128/256/512/1024` `.icns`、`.png`、`.ico`）、顶栏/启动页/引导页品牌标与网页图标全部统一替换为「派司像素小猫头」 |
 
 ## 监督状态机换模闭环、防打转看门狗、项目专属工作区与工作台减负（2026-12-21）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/contracts/src/{coordination,pi-features,desktop,runtime}.ts`、`packages/company/src/{organization,incidents,supervision,owner-supervision,runs,services}.ts`、`packages/runtime/src/{policy,read-only-bash,spin-guard,session,index}.ts`、`packages/pi-adapter/src/stream-bridge.ts` | 开放 `task.switch_model` 给组长/总经理（严格限定在 `allowedModels` 内切换失败成员模型并立即重试留痕）；新增老板级 `task.owner.retry` / `incident.owner.resolve`（防暂停项目误报、清理陈旧排队运行防死锁、自动关闭老板升级工单并立即唤醒复核）；新增保守引号感知壳命令分类器 `read-only-bash.ts` 与五路引擎通用零额度防打转守卫 `spin-guard.ts`（结果摘要感知 5 次连续无进展重复、近 40 步跨步 5 次同结果轮询熔断、连续 18 步只读且近 8 步重复行占比 ≥ 80% 变形空转熔断、3 次同参失败及 12 步交错滑窗、6 次连续失败循环、A↔B 震荡拦截，忽略 `ok:true` 非失败载荷）；`stream-bridge.ts` 同步将严格只读 `pi.bash` 纳入步骤 8 提醒与步骤 14 空转熔断 |
@@ -413,7 +388,6 @@
 | `test/{supervision-switch-and-dept-workspace,spin-guard-and-owner-fixes,spin-guard-polymorphic-and-chat-budget,console-supervision-workspace-ux}.test.ts` | 覆盖 `task.switch_model` / `task.owner.retry` / `incident.owner.resolve`、小组专属目录隔离、助理电脑自启偏好、全引擎防打转/震荡/滑窗/跨步 40 步同结果轮询/变形只读 bash 重复度坍塌与单聊/任务 20 分钟预算看门狗、审批超 150s 恢复与休眠防误杀，以及前端空闲投影/侧栏折叠/老板拍板卡/目录配置/自启开关全量回归 |
 
 ## 桌面级右键菜单、完整小组管理与全对话复制/引用（2026-12-22）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/contracts/src/tools-admin.ts`、`packages/company/src/{organization,services}.ts`、`apps/desktop/commands.ts`、`apps/desktop/src-tauri/src/business.rs` | 新增 `department.update` 老板主台命令（乐观锁 `expectedRev` 校验、拒绝已归档部门改名、递增版本并同事务写入 `department.updated` 审计事件），Rust 侧补齐 HMAC 验签，完成小组增/改/删全闭环 |
@@ -422,7 +396,6 @@
 | `test/{department-update,console-context-menu-and-org-crud,console-sidebar-topics}.test.ts` | 覆盖 `department.update` 后端权限/乐观锁/归档拒绝/审计事件回归，前端右键屏蔽策略/视口钳制/菜单装配/同步剪贴板复制/常显底栏/小组隐藏与恢复/标签批量关闭/主与直聊消息复制引用 8 组回归，以及侧栏内联单行话题树裁剪/展开/搜索过滤/时间格式化/零旧弹层残留专项回归 |
 
 ## 看门狗休眠防误杀/流式续心跳与极简建组预配卡（2026-12-22）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/company/src/runs.ts`、`apps/desktop/{supervisor,orchestrator,commands,brief}.ts`、`packages/runtime/src/{protocol,api-response,direct,session}.ts`、`packages/pi-adapter/src/stream-bridge.ts` | 独立单聊（`missionId === null`）失败或超时不再创建无主监管工单；看门狗在定时器路径识别 `>= 30s` 系统休眠跳变并扣除休眠时长防唤醒 1 秒误杀 `stalled`；打通轻量 `onActivity`/`activity` 心跳覆盖思考流（`reasoning_content`/`thinking_delta`）、工具参数流、512 字伪工具缓冲期与瞬态 5xx 重试退避；`commands.ts` 精确放行岗位级 `artifact.read` 能力校验；`brief.ts` 的 `pios-team-plan` 范例支持可选 `workspaceDir` 并声明默认配齐常用工具 |
@@ -431,7 +404,6 @@
 | `apps/console/src/{App.tsx,api/{team-plan-card,workbench-tabs}.ts,components/{TeamPlanInlineCard,MarkdownText,ChatView,ChatCards,DepartmentAgentChat}.tsx,styles/team-provision.css}`、`test/console-team-plan-status.test.ts` | 建组后规划卡状态同步修复：`findCreatedDepartmentForTeamPlan` 按持久化活跃常设组匹配、`findDefaultActiveDepartmentRole` 过滤归档/离任、已建组切为「已创建小组」+「前往小组」按钮（归档后恢复可创建），补齐 5 项前端回归 |
 
 ## PiOS 四阶段全链路彻底改造（2026-12-22）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/company/src/{migrations,schema-v11,department-memory,inbox,memory,memory-query,runs,services,tasks,tools,views}.ts`、`packages/contracts/src/{coordination,learning,runtime,tools-admin,views,work}.ts` | 追加不可变迁移 v10（组长直聊派本组专员触发器）与 v11（`department_memories` STRICT 专属小组记忆表）；实现专属小组记忆跨任务继承/组间隔离/去重/撤销与 Owner 查询接口；新增 Owner `worktree.list/diff/merge/rollback` 与 `memory.department.list/revoke` 契约；移除 `task.switch_model` 自动私自换模入口；支持无未知外部副作用项目重启保留活跃自动续跑 |
@@ -441,7 +413,6 @@
 | `test/{phase1-delivery-supplement,phase1-team-collab-e2e,phase2-transport-and-review,project-startup-recovery,phase3-memory-browser-mcp,phase4-git-memory-reflect,console-phase1-collab-and-delivery,console-phase4-sync-and-workbench,console-phase4-git-and-dept-memory}.test.ts` | 四阶段前后端专项全链路回归，全仓 658/658 离线测试 + 28/28 Rust 测试全绿 |
 
 ## 完全权限跨软件只读解耦与密钥/活跃库防写底线（2026-12-22）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/pi-adapter/src/{pi-tools-guard,pi-tools}.ts`、`scripts/stage-desktop.mjs` | 将权限守卫拆分至独立模块 `pi-tools-guard.ts`（375 行，登记于 `stage-desktop.mjs`）并精简 `pi-tools.ts`（435 行）；彻底解耦「PiOS 自身运行物理隔离」与「完全权限（`fullAccess=true`）跨软件只读查看能力」：完全权限下放开本机任意软件的数据目录、工作区、普通配置、会话记录（含 `.pi`/`.agents`/`.claude`/`.codex`/`.gemini` 及其他桌面应用目录）和数据库的只读访问（支持 `pi.read/ls/find/grep`、`sqlite3 -readonly`/`file:...?mode=ro` 含 `-markdown`/`.headers`/`.mode`/`.timeout` 只读展示命令与 `cp` 单文件只读拷贝），同时严守两条硬底线：① 明文密钥与凭据（`.ssh`/`.aws`/`.gnupg`/`.kube`/`.docker`/`.password-store`/`keychains`/`.secrets`/`.env*`/`*.pem`/`*.pfx`/`*.p12`/`*.key`/`id_*`/`credentials.enc`/`*-secrets.enc`/`antigravity-oauth-token`/`oauth_creds.json`/`mcp-auth.json` 及应用数据/点工具目录下的 `auth.json`/`credentials.json`/`.credentials.json`/`tokens.json`/`models-store.json`/`models.json`/`Login Data`/`Cookies`）读写双禁并在 `pi.ls`/`pi.find` 中自动隐藏；② PiOS 自身 `writerRoot`（除 `workspace`/`pi-tmp` 外）读写双禁，其他软件活跃数据库（`*.db`/`*.sqlite*`/`state.vscdb` 及其 `-wal`/`-shm`/`-journal`）只读放行、禁止写改/删除/危险 SQLite 点命令（`.shell`/`.output`/`.backup`/`.load` 等）；标准模式（`fullAccess=false`）100% 保持原工作区严格隔离 |
@@ -450,7 +421,6 @@
 | `test/{full-access-cross-app-read,pios-live-overhaul-backend,console-live-overhaul-frontend}.test.ts` | 新增 6 组跨软件只读/隐藏凭据/真实 SQLite WAL 只读与写改/危险点命令全拒/PiOS 自身核心数据双禁/MCP 联动/标准模式回归用例并同步前端文案断言，全仓离线测试升至 670/670 全绿 |
 
 ## 成员页签任务上下文、历史执行记录与实时进展修复（2026-12-22）
-
 | 位置 | 职责 |
 |---|---|
 | `apps/desktop/{stream,supervisor,orchestrator}.ts` | `stream.ts` 将工具轨迹缓存扩容至 1,200 条并升级为按角色保底 80 条淘汰策略（无人超额时回退全局 FIFO），防高频并发挤掉其他成员切回/刷新后的步骤记录；`supervisor.ts` 对心跳 `detail` 实施安全工具标识正则+脱敏清洗（≤ 120 字符），相同阶段且相同细节才在 1 秒内去抖，`duringTool` 与审批往返透传工具名并在退出后切回 `thinking` 清空 `detail`；`orchestrator.ts` 接入 `toolHeartbeat` 并透传工具名 |
@@ -458,7 +428,6 @@
 | `test/{role-activity-traces-and-heartbeat,console-role-worklog-and-live-progress}.test.ts` | 新增后端 5 项离线回归（角色轨迹防挤出、硬上限回退、工具续心跳与异常清零、同秒细节切换与安全过滤、审批往返保留工具名）与前端 7 项离线回归（组长 `queued` 上下文/纠偏/子任务/历史产出、专员 `thinking` 实时进展与 `ok/error` 步骤、流式输出与 `tool` 心跳中文翻译、刷新持久化还原与过往任务折叠、空闲空态、多角色 `mergeTraceList` 防挤出、工具标签与演示渲染），全仓离线测试升至 687/687 全绿 |
 
 ## 四合一顶层升级：前后台异步解耦、全供应商统一额度自省底座与全局苹果极简 UI 重构（2026-12-23）
-
 | 位置 | 职责 |
 |---|---|
 | `apps/desktop/{brain-supplement,coordination-tools,orchestrator,brief,chat-tools,host,gateway}.ts`、`packages/company/src/{inbox,runs,services,outputs}.ts`、`scripts/stage-desktop.mjs` | 新增 `apps/desktop/brain-supplement.ts`（纳入桌面暂存白名单）与前台协调工具 `pi.brain.supplement`（默认 `append` 不打断后台大脑推演，仅 `redirect` 触发转向）；保证 `front` 与 `brain` 通道完全并发调度且后台积压不占前台最后执行槽；根治同通道插话向 `inbox_messages.content` 硬拼「补充上下文（上一条尚未回答）」污染源，改由 `replyToId` 与隐藏 `unansweredPrior` 结构化注入；修复主管监管轮变更状态期间并行子任务进入 `review` 时的 `yield` 竞态 |
@@ -469,7 +438,6 @@
 | `test/{front-brain-decoupling-and-supplement,unified-quota-and-failover,runtime-self-inspection-and-ops,check-static-css-guard,console-front-brain-decoupling,console-ui-minimal-cards,console-ui-design-system}.test.ts` | 新增 7 个离线回归测试文件共 41 项用例，全面覆盖前后台并发与补充、统一额度底座与同渠道切号、完全权限自省运维、CSS 零重排负向拦截、前端解耦/净化、全局 UI 去嵌套与统一多账号六态视图，全仓离线测试升至 731/731 全绿 |
 
 ## 项目执行自愈与组长自助推进底座（2026-12-23）
-
 | 位置 | 职责 |
 |---|---|
 | `packages/company/src/head-control.ts`、`packages/company/src/{supervision,incidents,control,outputs,services}.ts` | 新增组长自助领域校验：限定项目/部门/角色运行、只读透视、实名软故障销账、子任务重试、待审撤回、单部门启停或局部重排、终审续跑；领域接线支持运行故障与队列状态修正、审计计数、合法等待及终审资格检查 |
@@ -482,7 +450,6 @@
 | `test/{phase4-desktop-autoscope-and-efficiency,project-startup-recovery,supervisor-state-machine}.test.ts` | 适配既有范围、启动恢复和监督状态机回归，锁定本轮接线后的调度行为 |
 
 ## 12-23 换装回归 · 调度自愈、队列口径与取消恢复
-
 | 位置 | 职责与边界 |
 | --- | --- |
 | `packages/company/src/superseded.ts`（新增）及 `packages/company/src/{head-control,services,views}.ts` | 账本内查询/事务收敛被替代的叶子任务，核对同母任务、派发轮次、验收覆盖、分支合入与 run 安全边界；保留近邻并行任务和取消审计，项目/部门读模型过滤已收敛任务。公司包不读取 Git 或调用宿主，由调用方传入未合入任务 ID |
@@ -497,7 +464,6 @@
 | `test/{company-storage,learning-storage,permissions-full-access,storage,supervisor-state-machine,tools-storage}.test.ts`、`test/company-support.ts` | 既有迁移、状态机和权限/存储回归跟进 v12 基线及受控取消边界 |
 
 ## MiniSkydive Mac Phase 1–2 与 GitHub 开源发布就绪（2026-12-23 / 2026-12-26）
-
 | 位置 | 职责与边界 |
 | --- | --- |
 | `packages/contracts/src/host-execution.ts`、`packages/contracts/src/index.ts` | 跨平台 `HostWitnessSnapshot` / `HostWitness` / `HostExecutionBackend` / `HostInputLease` / `HostAuditRecord` 共享契约与 12 类护栏拒因枚举（camelCase / snake_case 与 Rust 对齐） |
@@ -509,7 +475,6 @@
 | `scripts/{stage-desktop,check-static}.mjs`、`test/{host-guardrail,miniskydive-install,miniskydive-adapter,learning-gates,tools-gates}.test.ts` | 单点总装登记 Phase 1 8 项与 Phase 2 `packages/platform/src/miniskydive-dmg.ts` 运行资源；静态门禁必检 `LICENSE`/`NOTICE`、`packages/tools/src/` macOS API 禁令与密钥扫描；补齐路线 C DMG 安装/校验、受控 MCP 与跨平台护栏离线回归（`main@39594f6` 全仓 Node `1151/1151` + Rust `52/52`） |
 
 ## 额度探测、渠道自愈、设置与界面降噪（2026-12-24）
-
 | 位置 | 职责与边界 |
 |---|---|
 | `packages/company/src/{incidents,approvals,services}.ts`、`apps/console/src/{api/{ipc-error-reasons,supervision-history,demo-owner-supervision}.ts,components/ClosedCardsHistoryDisclosure.tsx}`、`test/{stale-card-reconciliation,console-stale-cards-and-retry-errors}.test.ts` | 老板待处理卡片自动退场：以终态或审批绑定证据关闭过期卡（保留含未核查外部操作的异常工单与原批准备注），独立提交历史修复；前端安全透传拒绝原因并在「现场」可折叠历史区展示关闭原因与时间，补齐离线回归。 |
@@ -522,7 +487,6 @@
 | **「设置 › 账号与额度」去重、独立待确认清单与默认折叠（2026-12-24，`4a4477f`/`167780f`/`efd77f5`）** | `SettingsModelsPanel`/`UnifiedAccountQuotaList`/`CliToolsSection`/`OwnerPendingPanel`/`ControlledStepList`/`ToolTraceBlock` 等：顶部 `scope="api-only"` 与 CLI 卡片额度去重、5 类老板待办汇聚与点击脉冲聚焦、过滤终态过期异常及 5 处执行步骤默认折叠。 |
 
 ## 聊天附件统一 50 个 / 50 MB：视频、图片、各类普通文件与超限自动转换（2026-12-24）
-
 | 位置 | 职责与边界 |
 |---|---|
 | `packages/contracts/src/attachments.ts`、`packages/contracts/src/{index,tools-admin}.ts`、`packages/company/src/inbox.ts` | 数量与单件大小唯一来源，定义分类、转换回执、分块与抽帧契约；收件校验只读副本引用、顺序和大小。 |
@@ -533,7 +497,6 @@
 | `test/{attachments-limits-and-transform,console-attachment-transport,console-attachment-ui,video-preview-and-frames,step1-worktree-and-composer,tools-admin-and-imports}.test.ts`、`business.rs` 内联测试 | 49/50/51 件、单件上限 ±1 字节、混合文件、ZIP 可还原、分块校验、历史画廊、真实视频与失败降级、桥接请求边界。 |
 
 ## 多智能体调度治本、单组直交与底座韧性升级（2026-12-24）
-
 | 位置 | 职责与边界 |
 |---|---|
 | `packages/contracts/src/views.ts`、`apps/desktop/{repo-queue,mission-patrol,brief-policies}.ts`、`scripts/stage-desktop.mjs` | 新增 `MissionQueueEntry` 与 `ConsoleSnapshot.missionQueue`；`repo-queue.ts` 基于原子 `run/repo-queue.json` 实现同 Git 仓 FIFO 排队、暂停/取消恢复自动入队（`prepareResume` / `assertQueuedCanResume`，防老板阻塞与未核实副作用绕过）与完成/取消自动接力（隔离目录与 `.gitignore` 目录不入队）；`mission-patrol.ts` 零成本纯代码体检（组长优先接管、仅组长耗尽/熔断才受限唤醒大脑、长耗时专员温和提醒）；`brief-policies.ts` 固化一项目一新组与开局按项目类型定制验真规则。 |
@@ -598,3 +561,4 @@
 | `packages/contracts/src/{pi-features,commands}.ts`、`packages/runtime/src/{tool-conclusions,session}.ts`、`packages/company/src/{approvals,tools}.ts`、`apps/desktop/{role-avatars,approval-trust,chat-approvals,tool-dispatch,commands,host,gateway,context-handoff,supervisor,self-heal,orchestrator}.ts`、`apps/desktop/src-tauri/src/{native_notify,business,main}.rs`、`apps/console/src/{api/{role-avatars,mission-board-format,command-palette,demo-approval-trust,native-bridge,pi-extras-types,host-pi-extras,demo-pi-extras,stage-tabs,tool-trace-format}.ts,state/{usePiSettingsActions,usePiSessionActions,useConsoleApp,useDesktopAlerts,useGlobalShortcuts,useComposerMentions,useWorkbenchPaletteAndAlerts,workbench-tab-state}.ts,components/{RoleAvatarContext,RoleAvatarGlyphs,RoleAvatar,MemberAvatarStrip,LiveActivityPill,MissionKanbanView,ApprovalTrustStrip,CommandPalette,ChatMentionMenu,ChatApprovalInline,OwnerPendingPanel,OrcaSidebar,OrcaSidebarDepartments,OrcaTopBar,OrcaInspector,OrcaInspectorConfigTab,StageSceneTab,GlobalMissionsBoard,ActiveWorkSummaryBar,ChatMissionProgressCard,ChatMessageList,ChatMessageQuote,ChatCards,ChatView,ChatComposer,AgentTabPane,DepartmentAgentChat,DepartmentManageDialogs,DepartmentOrgCard,DepartmentsView,ToolTraceBlock,Icons}.tsx,styles/{role-avatars,mission-board,command-palette}.css}`、`scripts/stage-desktop.mjs`、`test/{role-avatars-and-interrupted-resume,console-avatars-and-mission-board,approval-trust-and-grants,console-collab-wave1}.test.ts` | 方案 B + 人类自然协作三件套（2026-12-31，零 SQLite 迁移/零新依赖）：① 13 套双主题独立矢量头像（`role-avatars.ts` 原子存 `<writerRoot>/run/role-avatars.json`）、视觉降噪组件（`MemberAvatarStrip`/`LiveActivityPill`/1 行工具轨迹）、宽屏懒加载四栏/列表「任务看板」（`view:board`，仅正式项目，右栏 5 固定标签不变）及中断前在途工具自愈续跑上下文；② 分级信任授权（`approval-trust.ts` 仅放行安全白名单操作、检查原始参数硬拦高危命令/外发/本机操控/`forceConfirm`，策略变更/暂停取消/重启自动收回，支持对话「本会话同类放行」与项目「本项目同类放行」及 `ApprovalTrustStrip` 一键收回）；③ 原生桌面通知与未读角标（`native_notify.rs` 零新 Cargo 依赖，失焦防重限流与 `set_badge_count`）；④ 懒加载 `⌘K/Ctrl+K` 全局命令面板 + 6 组全局快捷键、消息「改写重发 / 换个说法重试」、主对话 `@` 快捷引用（含原生选文件夹）及「待你确认」三类心智总览条。 |
 | `apps/desktop/src-tauri/src/voice_hotkey_parse.rs`（新增）、`packages/contracts/src/voice-hotkey.ts`（新增）、`apps/desktop/voice-asr-clean.ts`（新增）；联动升级 `apps/desktop/src-tauri/native/{host_native.m,host_native_private.h,host_overlay.m}`、`apps/desktop/src-tauri/src/{host_native,host_native_tests,host_overlay,host_overlay_tests,voice_hotkey,win32_capture,win32_overlay,main}.rs`、`packages/contracts/src/{host-execution,phase3,index}.ts`、`packages/platform/src/host-native-client.ts`、`apps/desktop/{host-action-executor,host-native-backend,voice-config,local-asr,voice-mode-ndjson,voice-mode-routing,voice-mode-runner,voice-mode,voice}.ts`、`apps/console/src/{api/native-bridge.ts,components/{VoiceSettingsCard,VoiceWakeSection}.tsx,state/useVoiceWakeAndHotkey.ts,styles/voice-control.css}`、`scripts/stage-desktop.mjs`、`test/{voice-hotkey-and-multidisplay,voice-dsml-reflect-and-asr-clean,console-voice-hotkey,voice-mode-backend}.test.ts` | MiniSkydive 上游迭代核查与路线 C 精选能力落地（2027-01-01，零 SQLite 迁移/零新依赖/零修改上游/`computer_delegate` 继续硬拒）：① 原生前台多屏定向截屏与悬浮胶囊跟屏（macOS + Win32 `displays[]` 回传、`host-action-executor`/`voice-mode-runner` 省略 `display` 绑定截屏所在副屏并先于强确认拦截显式跨屏点击）；② 跨端自定义全局语音快捷键（`voice_hotkey_parse.rs` + 零 Node 依赖 `voice-hotkey.ts` 禁区/别名对齐、原子热切换与冲突回滚、前端物理 `ev.code` 录制 + IME 防护 + 中文提示）；③ `voice-mode-ndjson.ts` DSML/JSON 容错恢复与结构校验、`voice-asr-clean.ts` 识别元数据/模板噪声清洗；2 项新增 TS 模块登记桌面暂存。 |
 | `apps/desktop/host-overlay-coordinator.ts`（新增）、`test/host-overlay-coordinator.test.ts`（新增）；联动升级 `apps/desktop/{chat-tools,host-action-executor,host,orchestrator,voice-mode-orchestrator}.ts`、`scripts/stage-desktop.mjs` | 主对话、专员与语音操控共用原生悬浮控制胶囊协调器（2027-01-01，零 SQLite 迁移/零新依赖/复用既有 `host-native` overlay 与原生胶囊）：串行下发控制字符清洗后的阶段文案，把主对话 `invokeChatTool` 与专员 `guardedAgentHost` 的 `pi.host.{screen,input,app}` 接入统一受护执行器与单操作者租约；仅强确认推送 `awaiting_approval`，`pi.host.screen` 释放租约失败复查急停态，结束/失败/取消/8s 空闲自动收起，急停/接管保留 1.8s「已停手」且不被 `finishRun` 抹除，并发抢锁失败不隐藏持有者胶囊，语音模式优先并自动恢复 `voiceState`；新模块登记桌面暂存。 |
+| `docs/AUTONOMOUS_ARCHITECTURE_V2.md`、`packages/contracts/src/continuity.ts`、`packages/company/src/{schema-v16,progress-ledger}.ts`、`packages/runtime/src/bridge-lease.ts`、`apps/desktop/src-tauri/src/{ipc_policy,ipc_transport}.rs`、`apps/console/src/{api/{host-hydrate-aux,ipc-domain-errors,ipc-transport-errors,resync-scheduler}.ts,state/{live-sync-machine,useResyncHandlers}.ts}`、`test/{ledger-v16,bridge-ready,ipc-reconnect,console-ipc-resilience}.test.ts`（新增 17 项文件）；联动升级 `packages/contracts/src/{index,ipc,runtime}.ts`、`packages/company/src/{migrations,services,incidents}.ts`、`packages/platform/src/{ipc,client}.ts`、`packages/runtime/src/{mcp,acp,cli-session-pool}.ts`、`apps/desktop/{dispatch,repo-queue,owner-socket,host}.ts`、`apps/desktop/src-tauri/src/{business,session,sidecar,main,protocol}.rs`、`apps/console/src/{api/{ipc-errors,host-hydrate,host-phase3,native-bridge,run-control-toast}.ts,state/useHostLiveSync.ts,App.tsx}`、`scripts/stage-desktop.mjs` | 自主编排与底层通信稳健性 V2 波次 0–1（2027-01-01，SQLite v16 增量追加迁移、零新运行依赖）：① 波次 0 完成多智能体论文/工程深研与全仓 6 大机制缺口审计，定稿 `AUTONOMOUS_ARCHITECTURE_V2.md`；② 波次 1-A 落地不可变 v16 增量迁移与 `progress-ledger.ts`（进展账本/交接检查点/自主守护指纹表，v1–v15 校验和不动）；③ 波次 1-B 落地 `BridgeLease` 显式握手状态机（`initialize` + `notifications/initialized` + `tools/list` 后校验 `canonicalToolsHash`）、`cliSessionKey` 纳入工具目录哈希、`runAcp` 强制挂载校验与运行期 `unknown tool` 无感排空冷重建（无可见进展/副作用限一次，首片换行安全缓冲且非空白正常前缀即时下发），升级旧 ACP 夹具真实完成三步握手；④ 波次 1-C（Node+Rust）与 1-D 落地双层准入、分阶段 IPC 超时（免误杀长轮询/大附件）、`repo-queue` 去同步阻塞 Git、Rust 共享传输与有界准入，以及前端三层错误语义分层、同 `bootId` 单次瞬断免触发 `fullResync` 风暴与有界退避同步状态机；4 项新增 Node 运行模块已登记桌面暂存。 |
