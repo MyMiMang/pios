@@ -30,6 +30,7 @@ import {
 } from "./control.ts";
 import { clearHeartbeat, escalateIncident, listActiveHeartbeats, listIncidents, notifyIncidents, openIncident,
   hasStaleIncidents, pendingIncidentIds, reconcileStaleIncidents, recordHeartbeat, resolveIncident } from "./incidents.ts";
+import { progressLedger } from "./progress-ledger.ts";
 import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
 import { hasRunningInSegment, hasSegment, isVoiceClient, needsModelReply, receive, voiceClientPrefix, selectSegment, submitMessage, turnPage } from "./inbox.ts";
@@ -92,6 +93,7 @@ export function services(base: Ledger) {
   const command = <A extends unknown[], R>(op: (l: Ledger, ...args: A) => R) => bind(op, "command");
   const query = <A extends unknown[], R>(op: (l: Ledger, ...args: A) => R) => bind(op, "query");
   return {
+    ...progressLedger(l),
     chatRoutes: query(chatRoutes), setChatRoutes: command(setChatRoutes),
     chatTargets: query(chatTargets), chatHistory: query(chatHistory), routeStanding: command(routeStanding),
     dispatchTeam: command(dispatchTeam),

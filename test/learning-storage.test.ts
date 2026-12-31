@@ -20,7 +20,10 @@ import { fixture } from "./support.ts";
 import { harness, omitTwelfth, pool, profile, v2TaskScope, v12Replaces } from "./company-support.ts";
 import { ledger, next, proposal, put, returned } from "./learning-support.ts";
 
+const v16Objects = new Set(["origin", "origin_link", "progress", "effect_receipt", "release_attempt", "watch_state",
+  "defect", "qa_receipt", "progress_run_seq", "defect_state_next", "origin_link_origin"]);
 const laterAdds = (row: { tbl_name?: unknown; name?: unknown }) =>
+  v16Objects.has(String(row.name)) || v16Objects.has(String(row.tbl_name)) ||
   (typeof row.name === "string" && row.name.startsWith("proactive_")) || (typeof row.tbl_name === "string" && row.tbl_name.startsWith("proactive_")) || row.tbl_name === "department_purges" || (typeof row.name === "string" &&
     ["department_purges", "department_purges_by_time", "events_department_archive", "keep_department_purges", "freeze_department_purges"].includes(row.name));
 
@@ -85,7 +88,7 @@ test("在用 M4 原库直接升级：历史不变、校验 v6/v10 DDL 变更；v
     migrate(db, instanceId);
     const once = versions(), current = schema();
     assert.deepEqual(once.slice(0, 4), saved);
-    assert.equal(once.length, 15);
+    assert.equal(once.length, 16);
     assert.equal(once[4]?.checksum, checksum(v5Statements));
     assert.equal(once[4]?.checksum, "25b590af20b901a4cdce821dffbfecb7cb62423e22718b5106bb1518a611aecc");
     // v10 replaces exactly one object. Check it separately, since DROP/CREATE moves its rowid.
@@ -160,7 +163,7 @@ test("真实 v5 在用收件原地升 v6：登记失败整版回滚；历史请�
     migrate(db, instance);
     assert.equal(messages()[0]?.imported_files_json, "[]");
     const once = migrations();
-    assert.equal(once.length, 15);
+    assert.equal(once.length, 16);
     assert.deepEqual(once.slice(0, 5), before[2]);
     assert.equal(once[5]?.checksum, "1c02ed517fe933f81b2f665f8e0dd4dc3dfb8a890b53ef84e754a762f673a128");
     assert.throws(() => db.exec(`INSERT INTO inbox_messages
@@ -180,7 +183,7 @@ test("真实 v5 在用收件原地升 v6：登记失败整版回滚；历史请�
   } finally { s.close(); }
 });
 
-test("真实 v9 在用原库经 v10 升至 v15：v10 登记失败恢复原 task_scope 与历史，原库重试成功且幂等", t => {
+test("真实 v9 在用原库经 v10 升至 v16：v10 登记失败恢复原 task_scope 与历史，原库重试成功且幂等", t => {
   const f = fixture(t), writer = acquireWriter(f), instance = writer.info.instanceId;
   const db = new DatabaseSync(companyFile(writer));
   try {
@@ -217,11 +220,11 @@ test("真实 v9 在用原库经 v10 升至 v15：v10 登记失败恢复原 task_
     assert.equal(scope.length, 1);
     assert.equal(scope[0]?.type, "trigger");
     assert.notEqual(scope[0]?.sql, v2TaskScope);
-    assert.deepEqual(after.history.slice(-6).map(row => row.version), [10, 11, 12, 13, 14, 15]);
+    assert.deepEqual(after.history.slice(-7).map(row => row.version), [10, 11, 12, 13, 14, 15, 16]);
     assert.deepEqual(after.objects.filter(row => v11Objects.includes(String(row.name))).map(row => row.name), v11Objects);
     const unchanged = (row: (typeof before.objects)[number]) => row.name !== "task_scope" && !v12Replaces(row.name);
     assert.deepEqual({ ...after, objects: after.objects.filter(row => unchanged(row) && row.tbl_name !== "department_memories" && !laterAdds(row)).map(row => ({ ...row })),
-      history: after.history.slice(0, -6) }, { ...before, objects: before.objects.filter(unchanged).map(withVoiceColumns) });
+      history: after.history.slice(0, -7) }, { ...before, objects: before.objects.filter(unchanged).map(withVoiceColumns) });
     assert.equal(db.prepare("PRAGMA foreign_key_check").get(), undefined);
     migrate(db, instance);
     assert.deepEqual(snapshot(), after);
@@ -255,7 +258,7 @@ test("v10 原库升级：登记失败回滚新表及索引，重试验证 v11 �
     ["department_memories", "table", "department_memories"],
     ["idx_department_memories_scope", "index", "department_memories"],
   ]);
-  assert.deepEqual(afterHistory.slice(0, -5), beforeHistory);
+  assert.deepEqual(afterHistory.slice(0, -6), beforeHistory);
   const eleventh = afterHistory.find(row => row.version === 11);
   assert.equal(eleventh?.checksum, checksum(added.map(row => String(row.sql))));
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name='department_memories'").get()?.strict, 1);
