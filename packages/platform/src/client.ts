@@ -1,16 +1,16 @@
 import { randomBytes } from "node:crypto";
-import { request } from "node:http";
+import { request, type Agent } from "node:http";
 import { PRODUCT_MANIFEST as product, type PrivateBootstrap } from "../../contracts/src/index.ts";
 import { assertBootstrap, proof, verifyReply } from "./proof.ts";
 
-export async function verifySidecar(boot: PrivateBootstrap, origin = product.desktopOrigin) {
+export async function verifySidecar(boot: PrivateBootstrap, origin = product.desktopOrigin, agent?: Agent) {
   assertBootstrap(boot);
   const challenge = randomBytes(32).toString("hex");
   const mac = proof(boot, "request", origin, challenge);
   const reply = await new Promise<unknown>((resolve, reject) => {
     const req = request({
       host: product.host, port: boot.port, method: "POST", path: product.handshakePath,
-      agent: false, signal: AbortSignal.timeout(3000), maxHeaderSize: 4096,
+      agent: agent ?? false, signal: AbortSignal.timeout(3000), maxHeaderSize: 4096,
       headers: { Origin: origin, Authorization: "Pios-HMAC " + mac, "X-Pios-Challenge": challenge, "Content-Length": 0 },
     }, res => {
       if (res.statusCode !== 200 || res.headers["content-type"] !== "application/json") {

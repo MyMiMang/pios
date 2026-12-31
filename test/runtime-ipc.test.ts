@@ -4,8 +4,8 @@ import { request, type ServerResponse } from "node:http";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { BUSINESS_PATH, PRODUCT_MANIFEST as p, type ApprovalCard, type BusinessCommand,
-  type PrivateBootstrap } from "@pios/contracts";
-import { commandClient, startIpc } from "@pios/platform";
+  type PrivateBootstrap } from "../packages/contracts/src/index.ts";
+import { commandClient, startIpc } from "../packages/platform/src/index.ts";
 import { commandProof } from "../packages/platform/src/business.ts";
 import { proof } from "../packages/platform/src/proof.ts";
 import { startHost } from "../apps/desktop/host.ts";

@@ -277,7 +277,7 @@ test("宿主按仓根 FIFO 排队，主台显示等待与冲突，真实终审�
   await poll(async () => (await root(c.id)).controlState === "completed" ? true : undefined);
 });
 
-test("重开独立账本和队列后保留顺位；取消前单能接力，隔离或忽略目录互不占位", t => {
+test("重开独立账本和队列后保留顺位；取消前单能接力，隔离或忽略目录互不占位", async t => {
   let close = () => {};
   t.after(() => close());
   const f = fixture(t), { repo, nested } = makeRepo(f.testBase), scheduled: MissionId[] = [];
@@ -305,6 +305,11 @@ test("重开独立账本和队列后保留顺位；取消前单能接力，隔�
     assert.equal(m.controlState, "active");
     assert.equal(h.workspaces.getForMission(m.id)?.autoCreated, path === null);
   }
+  const excluded = join(repo, "excluded");
+  mkdirSync(excluded);
+  mkdirSync(join(repo, ".git", "info"), { recursive: true });
+  writeFileSync(join(repo, ".git", "info", "exclude"), "/excluded/\n");
+  assert.equal(launch("本地忽略目录", excluded).controlState, "active");
   const a = launch("头单", repo), b = launch("队首", nested), c = launch("队尾", repo);
   assert.equal(a.controlState, "active");
   assert.equal(b.controlState, "paused");
@@ -312,6 +317,12 @@ test("重开独立账本和队列后保留顺位；取消前单能接力，隔�
   assert.equal(launch("自动隔离后开", null).controlState, "active");
   assert.equal(launch("忽略目录后开", scratch).controlState, "active");
   const before = h.queue.snapshot();
+  const startTime = performance.now();
+  const tick = new Promise<number>(resolve => setImmediate(() => resolve(performance.now() - startTime)));
+  await Promise.all(Array.from({ length: 12 }, async () => assert.deepEqual(h.queue.snapshot(), before)));
+  const lag = await tick;
+  t.diagnostic(`12 queue snapshots: ${lag.toFixed(2)} ms`);
+  assert.ok(lag < 100);
   const saved = array(JSON.parse(readFileSync(join(f.root, "run", "repo-queue.json"), "utf8"))).map(obj);
   assert.deepEqual(saved.map(w => w.id), [b.id, c.id]);
   close();

@@ -1,10 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, matchesGlob, relative, sep, isAbsolute, join, resolve } from "node:path";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import type { Mission, MissionId, MissionQueueEntry, MissionTree, Run } from "../../packages/contracts/src/index.ts";
-import { assertCleanSyntax, below, entry, isGitRepo, verifyChain } from "../../packages/platform/src/index.ts";
+import { assertCleanSyntax, below, entry, verifyChain } from "../../packages/platform/src/index.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 
 export interface RepoQueueService {
@@ -37,28 +36,57 @@ function conflict(userDetail: string): never {
   throw new CompanyError("conflict", "Repository queue conflict", { userDetail });
 }
 
+function metadata(path: string) {
+  verifyChain(path);
+  const st = entry(path);
+  if (!st) return "";
+  if (!st.isFile() || st.size > maxBytes) throw new Error("Invalid Git metadata");
+  return readFileSync(path, "utf8");
+}
+
+function ignored(repo: string, git: string, dir: string) {
+  const common = resolve(git, metadata(join(git, "commondir")).trim() || ".");
+  const rules: { base: string; pattern: string; exclude: boolean; anchored: boolean }[] = [];
+  function add(base: string, path: string) {
+    for (const line of metadata(path).split(/\r?\n/)) {
+      if (!line || line.startsWith("#")) continue;
+      const raw = line.trimEnd().replace(/^!/, "").replace(/\/$/, "");
+      if (raw) rules.push({ base, pattern: raw.replace(/^\//, ""), anchored: raw.includes("/"), exclude: !line.startsWith("!") });
+    }
+  }
+  add(repo, join(common, "info", "exclude"));
+  let current = repo;
+  for (const part of relative(repo, dir).split(sep)) {
+    add(current, join(current, ".gitignore"));
+    current = join(current, part);
+    const match = rules.findLast(rule => {
+      const name = rule.anchored ? relative(rule.base, current).split(sep).join("/") : basename(current);
+      return name === rule.pattern || matchesGlob(name, rule.pattern);
+    });
+    if (match?.exclude) return true;
+  }
+  return false;
+}
+
 function canonicalRepo(dir: string): string | null | undefined {
   assertCleanSyntax(dir);
   verifyChain(dir);
   const st = entry(dir);
-  if (!st) return undefined; // Missing is inconclusive; an independent directory is not a holder.
-  if (!st.isDirectory() || !isGitRepo(dir)) return null;
-  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "/tmp", LC_ALL: "C",
-    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" };
-  const top = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-    cwd: dir, encoding: "utf8", timeout: 2_000, maxBuffer: 16_384, stdio: ["ignore", "pipe", "pipe"], env,
-  }).replace(/\r?\n$/, "");
-  assertCleanSyntax(top);
-  if (!isAbsolute(top)) throw new Error("Invalid Git root");
-  const repo = realpathSync.native(top);
-  verifyChain(repo);
-  if (!inRepo(repo, dir)) throw new Error("Workspace is outside its Git root");
-  if (dir !== repo) {
-    const ignored = spawnSync("git", ["check-ignore", "-q", "--", dir], { cwd: repo, env, timeout: 2_000, stdio: "ignore" });
-    if (ignored.status === 0) return null;
-    if (ignored.status !== 1) throw ignored.error ?? new Error("Cannot verify Git ignore rules");
+  if (!st) return undefined;
+  if (!st.isDirectory()) return null;
+  for (let repo = dir; ; repo = dirname(repo)) {
+    const marker = join(repo, ".git"), stat = entry(marker);
+    if (stat) {
+      verifyChain(marker);
+      const pointer = stat.isDirectory() ? marker : /^gitdir: (.+)$/.exec(metadata(marker).trimEnd())?.[1];
+      if (!pointer) throw new Error("Invalid Git pointer");
+      const git = resolve(repo, pointer);
+      verifyChain(git);
+      if (!entry(join(git, "HEAD"))?.isFile()) throw new Error("Invalid Git root");
+      return repo !== dir && ignored(repo, git, dir) ? null : repo;
+    }
+    if (dirname(repo) === repo) return null;
   }
-  return repo;
 }
 
 function loadQueue(file: string): Map<MissionId, Waiter> {
@@ -116,14 +144,23 @@ export function createRepoQueue(root: string, store: CompanyStore, workspaces: M
     }
   }
 
-  function view() {
+  // Cache only display probes; never make a scheduling decision on stale metadata.
+  const cache = new Map<string, { until: number; root: ReturnType<typeof canonicalRepo> }>();
+  function view(display = false) {
+    if (!display || cache.size > 512) cache.clear();
     const bindings = new Map(workspaces.list().map(w => [w.missionId, w]));
     const probes = new Map<string, ReturnType<typeof canonicalRepo>>();
     const repoFor = (id: MissionId) => {
       const binding = bindings.get(id);
       if (!binding || binding.autoCreated) return null;
       const path = binding.projectDir;
-      if (!probes.has(path)) probes.set(path, canonicalRepo(path));
+      if (!probes.has(path)) {
+        const prior = cache.get(path);
+        if (prior && prior.until > Date.now()) return prior.root;
+        const root = canonicalRepo(path);
+        probes.set(path, root);
+        if (display) cache.set(path, { root, until: Date.now() + 1000 });
+      }
       return probes.get(path);
     };
     function holder(repo: string, except: MissionId): Mission | null {
@@ -269,7 +306,7 @@ export function createRepoQueue(root: string, store: CompanyStore, workspaces: M
   function snapshot(): Readonly<Record<string, MissionQueueEntry>> {
     const lane = waiters();
     if (!lane.length) return Object.freeze({});
-    const repos = view(), positions = new Map<string, number>(), blockers = new Map<string, Mission>();
+    const repos = view(true), positions = new Map<string, number>(), blockers = new Map<string, Mission>();
     const result: [MissionId, MissionQueueEntry][] = [];
     for (const w of lane) {
       const m = mission(w.id);
