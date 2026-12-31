@@ -3,6 +3,7 @@ import { CompanyError, type CompanyStore } from "../../packages/company/src/inde
 import type { ApprovalCard, ApprovalId } from "../../packages/contracts/src/index.ts";
 import { assertTool, type RunContext, type ToolReply } from "../../packages/runtime/src/index.ts";
 import { enabled, ToolError, type Operation } from "../../packages/tools/src/index.ts";
+import { classifyMissionToolTrustCategory, riskyOriginal, type ApprovalTrustStore } from "./approval-trust.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import type { ActiveAttempt } from "./gateway.ts";
 import { HostActionUnconfirmed } from "./host-witness-bridge.ts";
@@ -27,7 +28,7 @@ function planFor(tool: HostTool, ctx: RunContext, args: Readonly<Record<string, 
 
 /** Model input never carries a principal, approval kind, reusable token, trusted file path or adapter. */
 export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check: (ctx: RunContext) => void,
-  wait: (ctx: RunContext, card: ApprovalCard) => Promise<ApprovalCard>, chatTools?: ChatToolsService) {
+  wait: (ctx: RunContext, card: ApprovalCard) => Promise<ApprovalCard>, chatTools?: ChatToolsService, trustStore?: ApprovalTrustStore) {
   return async (ctx: RunContext, tool: HostTool, args: Record<string, unknown>): Promise<ToolReply> => {
     const { name } = tool, run = active.run, actor = run.id;
     if (run.target.kind !== "task" || ctx.target.kind !== "task" || ctx.target.taskId !== run.target.taskId ||
@@ -63,10 +64,19 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
       };
       async function approve(options?: Readonly<{ forceConfirm?: boolean }>) {
         if (!details) return false as const;
-        const card = store.askTool(actor, name, policy.rev, details, options);
+        const cat = run.missionId && trustStore && !riskyOriginal(name, action) ? classifyMissionToolTrustCategory(name, details.kind,
+          { ...details.action.parameters, summary: [details.action.summary, auth !== "read" && auth.action.parameters.summary].join("\n") }, options?.forceConfirm) : null;
+        const trusted = cat && run.missionId && trustStore?.hasMissionGrant(run.missionId, run.missionEpoch ?? 0, cat, policy.rev);
+        const card = store.askTool(actor, name, policy.rev, details, trusted ? {
+          sessionTrustNote: `auto:session_trust:cat=${cat}:epoch=${run.missionEpoch}:policy=${policy.rev}`,
+        } : options);
+        if (cat && card.state === "pending" && run.missionId)
+          trustStore?.rememberPendingMissionCard(card.id, run.missionId, card.missionEpoch, cat, card.expiresAt);
         ticket = card.id;
         const manual = card.state !== "approved";
-        const decision = manual ? await wait(ctx, card) : card;
+        let decision: ApprovalCard;
+        try { decision = manual ? await wait(ctx, card) : card; }
+        finally { trustStore?.forgetPendingMissionCard(card.id); }
         return decision.id === ticket && decision.state === "approved"
           ? { manual, id: decision.id, expiresAt: decision.expiresAt } : false as const;
       }

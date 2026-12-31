@@ -13,11 +13,13 @@ import type { ModelsTopSegment } from "./components/SettingsModelsPanel.tsx";
 import { useConsoleApp } from "./state/useConsoleApp.ts";
 import { useOrcaWorkbenchLayout } from "./state/useOrcaWorkbenchLayout.ts";
 import { useWorkbenchContextMenu } from "./state/useWorkbenchContextMenu.ts";
+import { useWorkbenchPaletteAndAlerts } from "./state/useWorkbenchPaletteAndAlerts.ts";
 import { usePresence } from "./utils/motion-exit.ts";
 
 const ActionDialogs = lazy(() => import("./components/ActionDialogs.tsx").then(m => ({ default: m.ActionDialogs })));
 const AgentTabPane = lazy(() => import("./components/AgentTabPane.tsx").then(m => ({ default: m.AgentTabPane })));
 const ChatView = lazy(() => import("./components/ChatView.tsx").then(m => ({ default: m.ChatView })));
+const CommandPalette = lazy(() => import("./components/CommandPalette.tsx").then(m => ({ default: m.CommandPalette })));
 const DesktopContextMenu = lazy(() => import("./components/DesktopContextMenu.tsx").then(m => ({ default: m.DesktopContextMenu })));
 const OrcaInspector = lazy(() => import("./components/OrcaInspector.tsx").then(m => ({ default: m.OrcaInspector })));
 const OrcaSidebar = lazy(() => import("./components/OrcaSidebar.tsx").then(m => ({ default: m.OrcaSidebar })));
@@ -133,6 +135,28 @@ export function App() {
     onSetModal: app.setModal, onShowToast: app.showToast,
   });
 
+  const palette = useWorkbenchPaletteAndAlerts({
+    enabled: app.gate.state === "ready" && Boolean(app.data?.initialized), isDemo: isDemoMode,
+    data: app.data, rawWorkProgress: app.coordination.workProgress, pendingDesignCount: app.coordination.pendingDesignCount,
+    chatApprovals: app.piSession.chatApprovals, activeStreams: app.activeStreams,
+    trustGrantCount: app.piSession.approvalTrust?.grants.length ?? 0,
+    resolvedTheme: app.resolvedTheme, settingsOpen: app.settingsOpen, sidebarOpen: ws.sidebarOpen, inspectorOpen: ws.inspectorOpen,
+    segments: app.piSession.segments, departments,
+    onOpenMain: () => { app.setSettingsOpen(false); ws.openTab(MAIN_CHAT_TAB); },
+    onOpenBoard: () => { app.setSettingsOpen(false); ws.openTab({ id: "view:board", kind: "board", title: "任务看板" }); if (!isDemoMode) void app.refreshProjection(); },
+    onOpenPending: () => { app.setSettingsOpen(false); ws.openPendingInbox(); },
+    onOpenGrowth: () => { app.setSettingsOpen(false); ws.openTab({ id: "view:growth", kind: "growth", title: "记忆与成长" }); if (!isDemoMode) void app.refreshProjection(); },
+    onOpenFiles: () => { app.setSettingsOpen(false); ws.openInspectorTab("files"); if (!isDemoMode) void app.refreshProjection(); },
+    onOpenAutomation: () => { app.setSettingsOpen(false); ws.openTab({ id: "view:automation", kind: "automation", title: "定时与自动化" }); },
+    onOpenBrain: () => { app.setSettingsOpen(false); openBrainTab(); },
+    onOpenSettings: () => { setModelsSubTabPref("models"); app.setSettingsTab("general"); app.setSettingsOpen(true); app.setDrawerOpen(false); if (!isDemoMode) void app.refreshProjection(); },
+    onToggleSettings: () => app.setSettingsOpen(v => !v), onToggleTheme: app.toggleLightDark, onToggleSidebar: ws.toggleSidebar,
+    onToggleInspector: ws.toggleInspector, onSelectSegment: id => { app.setSettingsOpen(false); ws.openTab(MAIN_CHAT_TAB); void app.piSession.selectSegment(id); },
+    onOpenRole: roleId => { app.setSettingsOpen(false); openRoleTab(roleId); }, onNewTopic: () => { app.setSettingsOpen(false); ws.openTab(MAIN_CHAT_TAB); void app.piSession.createSegment(); },
+    onCreateDept: () => { app.setSettingsOpen(false); app.setModal({ kind: "createDept" }); }, onSetWorkspaceDir: app.piSettings.saveWorkspaceDir,
+    onClearTrustGrants: () => void app.piSession.clearApprovalGrants?.({ scope: "all" }), onShowToast: app.showToast,
+  });
+
   const lastToastRef = useRef<string>("");
   if (app.toastMsg) lastToastRef.current = app.toastMsg;
   const toastPresence = usePresence(Boolean(app.toastMsg), 155);
@@ -150,12 +174,7 @@ export function App() {
     return (
       <>
         <Suspense fallback={<section className="gate-shell" data-state={gateState === "remote_pair" ? "checking" : gateState} aria-busy="true" />}>
-          <StartupGate
-            state={gateState}
-            remoteInfo={app.gate.state === "remote_pair" ? app.gate.remoteInfo : undefined}
-            reason={app.gate.state === "remote_pair" ? app.gate.reason : undefined}
-            onRetry={() => void app.verifyHost()}
-          />
+          <StartupGate state={gateState} remoteInfo={app.gate.state === "remote_pair" ? app.gate.remoteInfo : undefined} reason={app.gate.state === "remote_pair" ? app.gate.reason : undefined} onRetry={() => void app.verifyHost()} />
         </Suspense>
         {toastNode}
       </>
@@ -181,13 +200,11 @@ export function App() {
     chatApprovals: app.piSession.chatApprovals, pendingDesignCount: app.coordination.pendingDesignCount,
   });
   const fullAccessEnabled = Boolean(!app.permissions.unconfirmed && app.permissions.full?.enabled);
-
   const activeTab = ws.activeTab;
   const effectiveFrontRoute = app.coordination.chatRoutes?.front ?? data.snapshot.executive.profile.modelRoute;
   const brainPick = app.coordination.chatRoutes?.brain ?? effectiveFrontRoute;
   const brainModelLabel = formatFullModelDisplay(brainPick, app.executiveChannels);
   const findRoleEntry = (roleId: RoleId) => findRoleInDepartments(data.snapshot.departments, roleId);
-
   const openBoardTab = () => { ws.openTab({ id: "view:board", kind: "board", title: "任务看板" }); if (!isDemo) void app.refreshProjection(); };
   const openAutomationTab = () => ws.openTab({ id: "view:automation", kind: "automation", title: "定时与自动化" });
   const openGrowthTab = () => { ws.openTab({ id: "view:growth", kind: "growth", title: "记忆与成长" }); if (!isDemo) void app.refreshProjection(); };
@@ -282,7 +299,7 @@ export function App() {
                 onSelectTab={ws.selectTab} onCloseTab={ws.closeTab} onTabContextMenu={ctx.openTabMenu}
                 onOpenBrain={openBrainTab} onOpenBoard={openBoardTab} onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
                 onOpenAutomation={openAutomationTab} onOpenGrowth={openGrowthTab} onOpenFiles={openFilesTab}
-                onToggleInspector={ws.toggleInspector} remoteSession={remoteSession}
+                onOpenCommandPalette={palette.openPalette} onToggleInspector={ws.toggleInspector} remoteSession={remoteSession}
                 onRunDemoScenario={isDemo ? sc => {
                   void app.runDemoScenario(sc).then(() => {
                     if (sc === "growth") ws.openTab({ id: "view:growth", kind: "growth", title: "记忆与成长" });
@@ -353,7 +370,7 @@ export function App() {
                         onPauseMission={id => void app.pauseMission(id)} onResumeMission={id => void app.resumeMission(id)}
                         onCancelMission={app.requestCancelMission} onRestoreMission={id => void app.restoreMission(id)}
                         onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
-                        onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
+                        onRespondApproval={(id, ok, ans, sc) => void app.respondApproval(id, ok, ans, sc)}
                         headDecisionBusyId={app.headDecisionBusyId} onRespondHeadDecision={app.respondHeadDecision}
                         onPeekSpecialist={openRoleTab} onGoFiles={handleOpenMissionFiles}
                         onSetReplyMission={app.setReplyMissionId} onOpenModelSettings={() => openSettings("models", "models")}
@@ -483,7 +500,7 @@ export function App() {
                     onSelectRole={openRoleTab} onOpenArtifactSplit={handleOpenArtifactSplit}
                     onOpenImportSplit={handleOpenImportSplit} onOpenAllFiles={openFilesTab} onOpenBoard={openBoardTab}
                     onImportLocalFile={app.toolsAdmin.importLocalFile} importBusyKey={app.toolsAdmin.busyKey}
-                    onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
+                    onRespondApproval={(id, ok, ans, sc) => void app.respondApproval(id, ok, ans, sc)}
                     headDecisionBusyId={app.headDecisionBusyId} onRespondHeadDecision={app.respondHeadDecision}
                     onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
                     onPauseMission={id => void app.pauseMission(id)} onResumeMission={id => void app.resumeMission(id)}
@@ -519,7 +536,7 @@ export function App() {
                   isDemo={isDemo} data={data} modal={app.modal} drawerOpen={app.drawerOpen}
                   revisingBusy={app.revisingBusy} topicBusy={app.piSession.segmentBusy}
                   onCloseModal={() => app.setModal(null)} onCloseDrawer={() => app.setDrawerOpen(false)}
-                  onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
+                  onRespondApproval={(id, ok, ans, sc) => void app.respondApproval(id, ok, ans, sc)}
                   onRevise={(id, txt) => {
                     void app.requestRevision(id, txt).then(ok => {
                       if (ok) ws.openTab(MAIN_CHAT_TAB);
@@ -545,6 +562,7 @@ export function App() {
           </div>
         )}
 
+        {palette.paletteOpen && <Suspense fallback={null}><CommandPalette open={palette.paletteOpen} items={palette.paletteItems} onClose={palette.closePalette} /></Suspense>}
         {ctx.menu && (
           <Suspense fallback={null}>
             <DesktopContextMenu menu={ctx.menu} onClose={ctx.closeMenu} />

@@ -1,12 +1,13 @@
 import type {
-  ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId, DepartmentWorkspaceEntry,
-  PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PromptTemplateInput,
-  PromptTemplateRemoveResult, PromptTemplateView, RoleId, RunControlResult, RunId, RunTextControlInput, SegmentId,
-  SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
-  SkillFilesResult, SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
+  ApprovalTrustSnapshot, ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId,
+  DepartmentWorkspaceEntry, PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult,
+  PromptTemplateInput, PromptTemplateRemoveResult, PromptTemplateView, RoleId, RunControlResult,
+  RunId, RunTextControlInput, SegmentId, SegmentSummary, SkillBundleImportInput,
+  SkillDirectoryImportResult, SkillFileContent, SkillFilesResult, SkillRemoveResult,
+  SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
 import type { CallBusinessFn } from "./host-tools-admin.ts";
-import type { PiExtrasTransport } from "./pi-extras-types.ts";
+import type { ApprovalGrantClearFilter, PiExtrasTransport } from "./pi-extras-types.ts";
 import type { ConsoleProjection } from "./types.ts";
 
 function sanitizeMcpInput(input: PiMcpServerInput): PiMcpServerInput {
@@ -220,12 +221,33 @@ export function createHostPiExtras(deps: {
       id: string,
       decision: "approved" | "denied",
       note?: string,
+      scope?: "once" | "session",
     ): Promise<ChatApprovalCard> {
       const cleanNote = note?.trim();
       return deps.callBusiness(
-        cleanNote
-          ? { kind: "chat.approval.respond", id, decision, note: cleanNote }
-          : { kind: "chat.approval.respond", id, decision },
+        {
+          kind: "chat.approval.respond",
+          id,
+          decision,
+          ...(cleanNote ? { note: cleanNote } : {}),
+          ...(scope ? { scope } : {}),
+        },
+        "approval",
+      );
+    },
+
+    async listApprovalGrants(): Promise<ApprovalTrustSnapshot> {
+      return deps.callBusiness({ kind: "chat.approval.grants.list" }, "approval");
+    },
+
+    async clearApprovalGrants(filter?: ApprovalGrantClearFilter): Promise<ApprovalTrustSnapshot> {
+      return deps.callBusiness(
+        {
+          kind: "chat.approval.grants.clear",
+          ...(filter?.scope ? { scope: filter.scope } : {}),
+          ...(filter?.category ? { category: filter.category } : {}),
+          ...(filter?.missionId ? { missionId: filter.missionId } : {}),
+        },
         "approval",
       );
     },

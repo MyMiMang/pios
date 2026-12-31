@@ -16,6 +16,7 @@ import { createManagedHindsight, type ManagedHindsight } from "./hindsight.ts";
 import type { HindsightFixture } from "../../packages/platform/src/hindsight-install.ts";
 import { createAppRestartService, type AppRestartService } from "./app-restart.ts";
 import { createAsyncWork, readOnlyWork } from "./async-work.ts";
+import { createApprovalTrustStore } from "./approval-trust.ts";
 import { createChatApprovals } from "./chat-approvals.ts";
 import { createAssistantVaultService } from "./assistant-vault.ts";
 import { createHostActionGuard, createHostWitnessBridge } from "./host-witness-bridge.ts";
@@ -137,7 +138,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const approvals = createChatApprovals(store, (card, attempt, messageId) => {
       controller?.chatApproval(card, attempt, messageId);
       extChannelsService?.notifyChatApproval(card, messageId);
-    }, (run, phase) => controller?.runHeartbeat(run, phase));
+    }, (run, phase) => controller?.runHeartbeat(run, phase), createApprovalTrustStore());
 
     const runtime = createRuntime(store.instanceId, runtimeFiles(writer, cliFixtures?.mirrors), undefined, cliFixtures?.terminal, {
       ...(cliFixtures?.probeTimeouts === undefined ? {} : { probeTimeouts: cliFixtures.probeTimeouts }),

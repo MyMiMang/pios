@@ -41,7 +41,7 @@ export function requireOutboundAllowed(rules: readonly string[]) {
 }
 
 const outstanding = "(state='pending' OR (state='approved' AND kind!='question' AND consumed_at IS NULL))";
-export function createApproval(l: Ledger, request: ApprovalRequest, options: { allowAuto?: boolean } = {}) {
+export function createApproval(l: Ledger, request: ApprovalRequest, options: { allowAuto?: boolean; sessionTrustNote?: string } = {}) {
   shape(request, ["runId", "kind", "action", "expiresAt"]);
   const { runId, kind, expiresAt } = request;
   const actor = currentRun(l, runId);
@@ -64,6 +64,14 @@ export function createApproval(l: Ledger, request: ApprovalRequest, options: { a
   const egressParam = details.parameters.egress;
   const autoKind = kind === "tool" || kind === "computer" || kind === "org";
   const autoAllowed = options.allowAuto !== false && (egressParam === undefined || egressParam === "offline");
+  if (!fullEnabled && kind === "tool" && autoAllowed && typeof options.sessionTrustNote === "string" &&
+      options.sessionTrustNote.startsWith("auto:session_trust:")) {
+    change(l, "UPDATE approvals SET state='approved',decision_note=? WHERE id=? AND state='pending' AND consumed_at IS NULL",
+      options.sessionTrustNote, approvalId);
+    emit(l, "approval", approvalId, 2, "approval.auto_approved", "项目信任已自动放行", root.id,
+      { runId, kind, action: details.summary, source: "session_trust" });
+    return card(l, approvalId);
+  }
   if (fullEnabled && autoKind && autoAllowed) {
     const fullRev = num(fullRow, "rev");
     const policyRev = num(one(l, "SELECT rev FROM tool_policies WHERE singleton=1"), "rev");

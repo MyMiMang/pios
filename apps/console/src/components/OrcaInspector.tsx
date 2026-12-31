@@ -100,7 +100,12 @@ interface OrcaInspectorProps {
   readonly onOpenBoard?: (() => void) | undefined;
   readonly onImportLocalFile?: ((file: File) => Promise<ImportedFileSummary | null>) | undefined;
   readonly importBusyKey?: string | null | undefined;
-  readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
+  readonly onRespondApproval: (
+    id: ApprovalId,
+    approve: boolean,
+    answer?: string,
+    trustScope?: "once" | "mission",
+  ) => void;
   readonly headDecisionBusyId?: string | null | undefined;
   readonly onRespondHeadDecision?: ((input: RespondHeadDecisionInput) => Promise<boolean>) | undefined;
   readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
@@ -340,9 +345,12 @@ export function OrcaInspector({
             panelRef={pendingPanelRef} focusSeq={focusSeq} summary={pendingSummary} snapshot={data.snapshot}
             channels={channels} escalationBusyId={escalationBusyId} chatApprovalBusyId={piSession.approvalBusyId}
             headDecisionBusyId={headDecisionBusyId} onRespondHeadDecision={onRespondHeadDecision}
+            approvalTrust={piSession.approvalTrust} trustGrantBusy={piSession.trustGrantBusy}
+            onClearApprovalGrants={piSession.clearApprovalGrants}
             onBackToScene={() => onChangeTab("scene")} onCloseInspector={onCloseInspector}
             onOpenTakeover={roleId => { setPreferredBrowserRoleId(roleId); onChangeTab("browser"); }}
-            onRespondChatApproval={piSession.respondChatApproval} onRespondApproval={onRespondApproval}
+            onRespondChatApproval={(id, dec, scope) => piSession.respondChatApproval(id, dec, undefined, scope)}
+            onRespondApproval={onRespondApproval}
             onConfirmEffects={onConfirmEffects} onOwnerRetryTask={onOwnerRetryTask ?? NOOP_RETRY}
             onOwnerResolveIncident={onOwnerResolveIncident ?? NOOP_RESOLVE}
           />

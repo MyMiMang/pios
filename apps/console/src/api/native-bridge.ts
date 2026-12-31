@@ -165,6 +165,41 @@ export async function pickNativeDirectory(): Promise<string | null> {
   }
 }
 
+export async function setNativeAppBadge(count: number): Promise<void> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return;
+  const safeCount = Number.isFinite(count) && count > 0 ? Math.min(999, Math.floor(count)) : 0;
+  try {
+    await invoke("set_app_badge", { count: safeCount });
+  } catch {
+    // Ignore when native badge command is unavailable.
+  }
+}
+
+export async function sendNativeDesktopNotification(input: {
+  readonly title: string;
+  readonly body: string;
+  readonly subtitle?: string | undefined;
+  readonly urgent?: boolean | undefined;
+}): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  const title = input.title.trim();
+  const body = input.body.trim();
+  if (!title || !body) return false;
+  try {
+    await invoke("send_native_notification", {
+      title,
+      body,
+      subtitle: input.subtitle?.trim() || null,
+      urgent: Boolean(input.urgent),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function buildSafeDownloadName(title: string, mediaType: string): string {
   const cleaned = title
     .replace(/[\u0000-\u001f\u007f《》\\/:*?"<>|]/g, "")

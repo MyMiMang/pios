@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
-import type { ChatApprovalCard, MessageId, Run, RunId, RunPhase } from "../../packages/contracts/src/index.ts";
+import { APPROVAL_TRUST_LABELS, classifyChatTrustCategory, createApprovalTrustStore, type ApprovalTrustStore } from "./approval-trust.ts";
+import type { ApprovalCard, ApprovalResponse, ApprovalTrustSnapshot, ChatApprovalCard, MessageId, Run, RunId, RunPhase } from "../../packages/contracts/src/index.ts";
 
 const APPROVAL_TTL_MS = 5 * 60 * 1000;
 const MAX_HISTORY = 100;
@@ -22,13 +23,17 @@ export type ChatApprovalRequest = Readonly<{
   parameters: Readonly<Record<string, string>>;
   signal: AbortSignal;
   forceConfirm?: boolean;
+  unsafeForTrust?: boolean;
 }>;
 
 export interface ChatApprovals {
+  readonly trustStore: ApprovalTrustStore;
+  listGrants(): ApprovalTrustSnapshot;
+  clearGrants(filter: Parameters<ApprovalTrustStore["clear"]>[0]): ApprovalTrustSnapshot;
   list(): readonly ChatApprovalCard[];
   waiting(runId: RunId): boolean;
   gate(req: ChatApprovalRequest): Promise<Readonly<{ approved: boolean; auto: boolean; card?: ChatApprovalCard; note?: string }>>;
-  respond(id: string, decision: "approved" | "denied", note?: string): ChatApprovalCard;
+  respond(id: string, decision: "approved" | "denied", note?: string, scope?: "once" | "session"): ChatApprovalCard;
   autoApprovePending(): void;
   clearAll(): void;
 }
@@ -52,6 +57,7 @@ export function createChatApprovals(
   store: CompanyStore,
   emitApproval: (card: ChatApprovalCard, attempt: number, messageId: MessageId | null) => void,
   heartbeat?: (run: Run, phase: RunPhase) => void,
+  trustStore = createApprovalTrustStore(),
 ): ChatApprovals {
   const pending = new Map<string, PendingEntry>();
   const cards: ChatApprovalCard[] = [];
@@ -88,10 +94,15 @@ export function createChatApprovals(
     if (!req.forceConfirm && store.fullAccessState().enabled) {
       return Object.freeze({ approved: true, auto: true });
     }
+    const trustCategory = classifyChatTrustCategory(req.tool, { ...req.parameters, summary: [req.summary, req.parameters.summary].join("\n") },
+      req.forceConfirm || req.unsafeForTrust);
+    if (trustCategory && trustStore.hasChatGrant(trustCategory, store.toolsPolicy().rev))
+      return Object.freeze({ approved: true, auto: true });
     const id = "chat_apr_" + randomBytes(10).toString("hex");
     const now = Date.now();
     const card: ChatApprovalCard = Object.freeze({
       id,
+      ...(trustCategory ? { trustCategory, trustLabel: APPROVAL_TRUST_LABELS[trustCategory] } : {}),
       runId: req.run.id,
       tool: req.tool,
       summary: req.summary.slice(0, 240),
@@ -143,7 +154,8 @@ export function createChatApprovals(
     });
   }
 
-  function respond(id: string, decision: "approved" | "denied", note?: string): ChatApprovalCard {
+  function respond(id: string, decision: "approved" | "denied", note?: string, scope: "once" | "session" = "once"): ChatApprovalCard {
+    if (scope !== "once" && scope !== "session") throw new CompanyError("bad_request", "Invalid trust scope");
     sweepExpired();
     if (decision !== "approved" && decision !== "denied") {
       throw new CompanyError("bad_request", "Invalid chat approval decision");
@@ -164,13 +176,17 @@ export function createChatApprovals(
     pushCard(updated);
     emitApproval(updated, entry.attempt, entry.messageId);
     entry.resolve(cleanNote ? { decision, note: cleanNote } : { decision });
+    if (decision === "approved" && scope === "session" && entry.card.trustCategory && !entry.forceConfirm) {
+      trustStore.grantChat(entry.card.trustCategory, store.toolsPolicy().rev);
+      autoApprovePending(entry.card.trustCategory);
+    }
     return updated;
   }
 
-  function autoApprovePending() {
+  function autoApprovePending(category?: ChatApprovalCard["trustCategory"]) {
     sweepExpired();
     for (const [id, entry] of pending) {
-      if (entry.forceConfirm) continue;
+      if (entry.forceConfirm || (category && category !== entry.card.trustCategory)) continue;
       clearTimeout(entry.timer);
       entry.cleanupAbort?.();
       pending.delete(id);
@@ -181,7 +197,15 @@ export function createChatApprovals(
     }
   }
 
+  function listGrants() {
+    return trustStore.snapshot(store.toolsPolicy().rev, new Set(store.getConsoleSnapshot().waiting.map(c => c.id)));
+  }
+  function clearGrants(filter: Parameters<ApprovalTrustStore["clear"]>[0]) {
+    trustStore.clear(filter);
+    return listGrants();
+  }
   function clearAll() {
+    trustStore.reset();
     for (const [id, entry] of pending) {
       clearTimeout(entry.timer);
       entry.cleanupAbort?.();
@@ -192,5 +216,29 @@ export function createChatApprovals(
   }
 
   return Object.freeze({ list, waiting: (id: RunId) => [...pending.values()].some(entry => entry.card.runId === id),
-    gate, respond, autoApprovePending, clearAll });
+    gate, respond, autoApprovePending, clearAll, trustStore, listGrants, clearGrants });
+}
+
+export function respondWithTrust(store: CompanyStore, trust: ApprovalTrustStore | undefined,
+  respond: (response: ApprovalResponse) => ApprovalCard, response: ApprovalResponse, scope: "once" | "mission" = "once") {
+  if (scope !== "once" && scope !== "mission") throw new CompanyError("bad_request", "Invalid trust scope");
+  const card = respond(response);
+  if (!trust || scope !== "mission" || response.decision !== "approve" || card.kind !== "tool" || card.state !== "approved") return card;
+  const meta = trust.consumePendingMissionCard(card.id);
+  if (!meta || meta.missionId !== card.missionId || meta.missionEpoch !== card.missionEpoch) return card;
+  const { missionId, missionEpoch, category } = meta, rev = store.toolsPolicy().rev;
+  trust.grantMission(missionId, missionEpoch, category, rev);
+  const waiting = store.getConsoleSnapshot().waiting;
+  const { missionTrustable } = trust.snapshot(rev);
+  for (const other of waiting) {
+    if (other.kind !== "tool" || other.missionId !== missionId || other.missionEpoch !== missionEpoch ||
+        missionTrustable[other.id]?.category !== category || !trust.consumePendingMissionCard(other.id)) continue;
+    try {
+      respond({ id: other.id, decision: "approve", expectedEpoch: missionEpoch, targetRev: other.targetRev,
+        actionDigest: other.actionDigest, note: `auto:session_trust:cat=${category}:epoch=${missionEpoch}:policy=${rev}` });
+    } catch (error) {
+      if (!(error instanceof CompanyError && error.code === "conflict")) throw error;
+    }
+  }
+  return card;
 }

@@ -336,6 +336,9 @@ export function createDemoTransport(
             };
           }
           state = { ...state, approvals: nextApprovals, missionNotes: nextNotes };
+          if (approved && command.trustScope === "mission" && target.kind === "tool") {
+            piExtrasSim.recordMissionTrust(target.missionId);
+          }
           return state;
         }
         default: return state;

@@ -103,7 +103,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     },
   });
   function applyPaused(missionId: MissionId, draining: readonly DrainHandle[]) {
-    selfHeal.cancelForMission(missionId);
+    piServices.approvals?.trustStore.revokeMission(missionId); selfHeal.cancelForMission(missionId);
     for (const handle of draining) {
       const live = active.get(handle.execSessionId);
       if (live && live.run.id === handle.id && live.run.missionEpoch === handle.missionEpoch &&
@@ -117,7 +117,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     released(missionId); progress(missionId);
   }
   function afterCancellation(id: MissionId) {
-    selfHeal.cancelForMission(id); cleanupTerminalWorktrees(id); released(id); progress(id);
+    piServices.approvals?.trustStore.revokeMission(id); selfHeal.cancelForMission(id); cleanupTerminalWorktrees(id); released(id); progress(id);
   }
   function pauseMission(id: MissionId, epoch: number) { const result = store.pauseMission(id, epoch); applyPaused(id, result.draining); return result; }
   function scheduleRoot(id: MissionId) {
@@ -218,6 +218,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     return Object.freeze({ ...state, unavailable: Object.freeze(unavailable) });
   }
   async function reconcilePolicy(policy: ToolPolicy, invalidated: readonly ApprovalCard[]) {
+    piServices.approvals?.trustStore.reset();
     for (const card of invalidated) waiters.get(card.id)?.(card);
     const affected = new Map<MissionId, number>();
     for (const s of store.scenes().scenes) {
@@ -312,7 +313,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const supplements = !chat && role.kind !== "specialist" ? store.missionSupplementsForRun(r.id) : null;
       const continuation = resolveContinuationContext(store, r, piServices.worktrees), gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools,
         () => currentProxy, phase => supervisor.toolHeartbeat(r, phase), piServices.worktrees, piServices.missionWorkspaces, scheduleRoot, () => session?.budget(),
-        () => session?.settledToolConclusions() ?? []);
+        () => session?.settledToolConclusions() ?? [], piServices.approvals?.trustStore);
       const brief = briefing(store, r, role, names, runtime, staffToolNames, kit, learning, piSkills, {
         ...(piServices.prompts ? { piPrompts: piServices.prompts } : {}),
         ...(piServices.sessions ? { piSessions: piServices.sessions } : {}),

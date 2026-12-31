@@ -1,4 +1,4 @@
-import type { ArtifactId, DepartmentId, MessageId, RoleId, RunId, SegmentId, UtcMillis } from "./organization.ts";
+import type { ArtifactId, DepartmentId, MissionId, MessageId, RoleId, RunId, SegmentId, UtcMillis } from "./organization.ts";
 import type { ImportedFileRef } from "./tools-admin.ts";
 
 export type SkillBundleFile = Readonly<{
@@ -57,7 +57,17 @@ export type DepartmentWorkspaceEntry = Readonly<{
   updatedAt: UtcMillis;
 }>;
 
+export type ApprovalTrustCategory = "workspace_edit" | "workspace_shell" | "browser_action" | "mcp_call" | "app_manage";
+export type ApprovalTrustGrantView = Readonly<{
+  scope: "session" | "mission"; category: ApprovalTrustCategory; label: string; grantedAt: number; missionId?: MissionId;
+}>;
+export type ApprovalTrustSnapshot = Readonly<{
+  grants: readonly ApprovalTrustGrantView[];
+  missionTrustable: Readonly<Record<string, Readonly<{ category: ApprovalTrustCategory; label: string }>>>;
+}>;
 export type ChatApprovalCard = Readonly<{
+  trustCategory?: ApprovalTrustCategory;
+  trustLabel?: string;
   id: string; runId: RunId; tool: string; summary: string;
   parameters: Readonly<Record<string, string>>;
   createdAt: number; expiresAt: number;
@@ -118,7 +128,9 @@ export type PiFeaturesCommand = Readonly<
   | { kind: "department.workspace.list" }
   | { kind: "department.workspace.set"; departmentId: DepartmentId; path?: string | null }
   | { kind: "chat.approvals.list" }
-  | { kind: "chat.approval.respond"; id: string; decision: "approved" | "denied"; note?: string }
+  | { kind: "chat.approval.respond"; id: string; decision: "approved" | "denied"; note?: string; scope?: "once" | "session" }
+  | { kind: "chat.approval.grants.list" }
+  | { kind: "chat.approval.grants.clear"; scope?: "session" | "mission" | "all"; category?: ApprovalTrustCategory; missionId?: MissionId }
   | { kind: "mcp.stdio.list" }
   | ({ kind: "mcp.stdio.put" } & PiMcpServerInput)
   | { kind: "mcp.stdio.remove"; id: string }
@@ -151,6 +163,8 @@ export type PiFeaturesReplies = {
   "department.workspace.set": DepartmentWorkspaceEntry;
   "chat.approvals.list": readonly ChatApprovalCard[];
   "chat.approval.respond": ChatApprovalCard;
+  "chat.approval.grants.list": ApprovalTrustSnapshot;
+  "chat.approval.grants.clear": ApprovalTrustSnapshot;
   "mcp.stdio.list": readonly PiMcpServerView[];
   "mcp.stdio.put": PiMcpServerView;
   "mcp.stdio.remove": Readonly<{ id: string; removed: true }>;

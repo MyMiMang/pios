@@ -108,11 +108,12 @@ function confirmPolicy(rules: readonly string[], name: string, detail: Permissio
     if (detail.action.parameters.egress !== "offline") requireOutboundAllowed(rules);
   }
 }
-export type AskToolOptions = Readonly<{ forceConfirm?: boolean }>;
+export type AskToolOptions = Readonly<{ forceConfirm?: boolean; sessionTrustNote?: string }>;
 export function askTool(l: Ledger, runId: RunId, name: string, rev: number, details: Permission,
   options?: AskToolOptions) {
   if (options !== undefined) {
-    shape(options, ["forceConfirm"]);
+    shape(options, ["forceConfirm", "sessionTrustNote"]);
+    input(options.sessionTrustNote === undefined || typeof options.sessionTrustNote === "string");
     input(options.forceConfirm === undefined || typeof options.forceConfirm === "boolean");
   }
   const actor = liveTool(l, runId, name, rev);
@@ -120,7 +121,7 @@ export function askTool(l: Ledger, runId: RunId, name: string, rev: number, deta
   confirmPolicy(actor.root!.hardConstraints, name, details);
   const sandboxEgress = name === "sandbox.exec" && details.action.parameters.egress !== "offline";
   const allowAuto = !sandboxEgress && !options?.forceConfirm;
-  const ticket = createApproval(l, { runId, ...details, expiresAt: now(l) + 300_000 }, { allowAuto });
+  const ticket = createApproval(l, { runId, ...details, expiresAt: now(l) + 300_000 }, { allowAuto, ...(allowAuto && options?.sessionTrustNote ? { sessionTrustNote: options.sessionTrustNote } : {}) });
   audit(l, runId, name, ticket.id, "waiting");
   return ticket;
 }

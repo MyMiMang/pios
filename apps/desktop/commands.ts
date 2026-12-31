@@ -14,7 +14,7 @@ import type {
 } from "../../packages/pi-adapter/src/index.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import { createAsyncWork, readOnlyWork } from "./async-work.ts";
-import type { ChatApprovals } from "./chat-approvals.ts";
+import { respondWithTrust, type ChatApprovals } from "./chat-approvals.ts";
 import {
   COORDINATION_FIELDS, createCoordinationHandlers, isCoordinationCommand, type AsyncWorkService,
 } from "./coordination-commands.ts";
@@ -94,7 +94,8 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "segment.rename": "segmentId title", "segment.remove": "segmentId",
   "workspace.dir.get": "", "workspace.dir.set": "path",
   "department.workspace.list": "", "department.workspace.set": "departmentId path?",
-  "chat.approvals.list": "", "chat.approval.respond": "id decision note?",
+  "chat.approvals.list": "", "chat.approval.respond": "id decision note? scope?",
+  "chat.approval.grants.list": "", "chat.approval.grants.clear": "scope? category? missionId?",
   "mcp.list": "", "mcp.put": "id endpoint token? tools", "mcp.remove": "id", "mcp.test": "id? endpoint token?",
   "mcp.stdio.list": "", "mcp.stdio.put": "id transport command? args? env? url? headers? exposure? enabled? description?",
   "mcp.stdio.remove": "id", "mcp.stdio.test": "id? transport command? args? env? url? headers? exposure? enabled? description?",
@@ -138,7 +139,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "company.initialize": "setup", "message.submit": "message", "message.result": "messageId",
   "executive.configure": "expectedRev selection", "company.models": "models expectedRulesEpoch",
   "mission.tree": "missionId", "mission.pause": "missionId expectedEpoch", "mission.resume": "missionId expectedEpoch",
-  "mission.restore": "missionId expectedEpoch note?", "mission.cancel": "missionId expectedEpoch", "decision.respond": "response",
+  "mission.restore": "missionId expectedEpoch note?", "mission.cancel": "missionId expectedEpoch", "decision.respond": "response trustScope?",
   "effects.confirm": "runId missionId expectedEpoch note",
   "artifact.accept": "id note", "artifact.export": "id", "artifact.list": "missionId?",
   "tools.policy.get": "", "tools.policy.set": "expectedRev patch", "scene.list": "",
@@ -367,7 +368,9 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
         return pi.missionWorkspaces.bindForDepartment(dept.id, dept.name, c.path ?? null, store.fullAccessState().enabled);
       }
       case "chat.approvals.list": return pi.approvals.list();
-      case "chat.approval.respond": return pi.approvals.respond(c.id, c.decision, c.note);
+      case "chat.approval.respond": return pi.approvals.respond(c.id, c.decision, c.note, c.scope);
+      case "chat.approval.grants.list": return pi.approvals.listGrants();
+      case "chat.approval.grants.clear": return pi.approvals.clearGrants(c);
       case "mcp.list": return kit.mcp.list();
       case "mcp.put": return kit.mcp.put(c.id, c.endpoint, c.tools, c.token);
       case "mcp.remove": return kit.mcp.remove(c.id);
@@ -522,7 +525,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
         else if (result.decision.state === "answered") host.scheduleMission(result.decision.missionId);
         return result;
       }
-      case "decision.respond": return host.respondApproval(c.response);
+      case "decision.respond": return respondWithTrust(store, pi.approvals?.trustStore, host.respondApproval, c.response, c.trustScope);
       case "artifact.accept": return store.verifyArtifact(c.id, { level: "owner_accepted", note: c.note });
       case "artifact.list": return store.listArtifacts(c.missionId);
       case "artifact.export": return { encoding: "base64", data: Buffer.from(store.exportArtifact(c.id)).toString("base64") };

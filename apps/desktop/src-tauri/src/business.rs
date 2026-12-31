@@ -19,6 +19,7 @@ fn requires_verification(kind: &str) -> bool {
     is_voice_mode(kind)
         || kind.starts_with("desktop.")
         || kind.starts_with("permissions.")
+        || kind.starts_with("chat.approval.") || kind == "decision.respond"
         || kind.starts_with("memory.hindsight.")
         || kind.starts_with("remote.")
         || kind.starts_with("peer.")
@@ -230,6 +231,7 @@ mod tests {
 
     #[test]
     fn hindsight_commands_require_verification_and_allow_cold_start() {
+        assert!(requires_verification("chat.approval.grants.clear"));
         for (action, seconds) in [("start", 240), ("install", 30), ("status", 30), ("stop", 180),
             ("configure", 180), ("cancel", 180), ("rebuild", 180), ("consolidate", 180)] {
             let kind = format!("memory.hindsight.{action}");

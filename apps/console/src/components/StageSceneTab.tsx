@@ -43,7 +43,12 @@ export interface StageSceneTabProps {
   readonly headDecisionBusyId?: string | null | undefined;
   readonly onSelectRole: (roleId: RoleId) => void;
   readonly onOpenBrowserTakeover: (roleId: RoleId) => void;
-  readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
+  readonly onRespondApproval: (
+    id: ApprovalId,
+    approve: boolean,
+    answer?: string,
+    trustScope?: "once" | "mission",
+  ) => void;
   readonly onRespondHeadDecision?: ((input: RespondHeadDecisionInput) => Promise<boolean>) | undefined;
   readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
   readonly onPauseMission: (id: MissionId) => void;
@@ -147,11 +152,16 @@ export function StageSceneTab({
         <ChatApprovalInline
           approvals={pendingChatApprovals}
           busyId={piSession.approvalBusyId}
-          onRespond={piSession.respondChatApproval}
+          onRespond={(id, dec, scope) => piSession.respondChatApproval(id, dec, undefined, scope)}
         />
       )}
       {pendingApprovals.map(card => (
-        <InlineConfirmCard key={card.id} approval={card} onRespond={onRespondApproval} />
+        <InlineConfirmCard
+          key={card.id}
+          approval={card}
+          missionTrustable={piSession.approvalTrust?.missionTrustable}
+          onRespond={onRespondApproval}
+        />
       ))}
       {data.unresolvedEffects.map(u => (
         <UnresolvedEffectCard key={u.runId} item={u} onConfirm={onConfirmEffects} />

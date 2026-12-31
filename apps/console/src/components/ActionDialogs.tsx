@@ -16,7 +16,12 @@ interface ActionDialogsProps {
   readonly topicBusy?: boolean | undefined;
   readonly onCloseModal: () => void;
   readonly onCloseDrawer: () => void;
-  readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
+  readonly onRespondApproval: (
+    id: ApprovalId,
+    approve: boolean,
+    answer?: string,
+    trustScope?: "once" | "mission",
+  ) => void;
   readonly onRevise: (artifactId: ArtifactId, instructions: string) => void;
   readonly onPauseAll: () => void;
   readonly onConfirmCancelMission?: ((missionId: MissionId) => void) | undefined;

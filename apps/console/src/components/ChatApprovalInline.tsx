@@ -4,7 +4,11 @@ interface ChatApprovalInlineProps {
   readonly approvals: readonly ChatApprovalCard[];
   readonly busyId: string | null;
   readonly ownerLabel?: string | ((card: ChatApprovalCard) => string) | undefined;
-  readonly onRespond: (id: string, decision: "approved" | "denied") => Promise<boolean>;
+  readonly onRespond: (
+    id: string,
+    decision: "approved" | "denied",
+    scope?: "once" | "session",
+  ) => Promise<boolean>;
 }
 
 export function formatChatApprovalActionLabel(tool: string): string {
@@ -79,6 +83,18 @@ export function ChatApprovalInline({
               >
                 {isBusy ? "处理中…" : "允许这一次"}
               </button>
+              {card.trustCategory && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-soft"
+                  data-chat-approval-allow-session={card.id}
+                  disabled={isBusy}
+                  title={`本次会话内自动放行「${card.trustLabel ?? "同类安全操作"}」（高危与外发操作仍会拦截）`}
+                  onClick={() => void onRespond(card.id, "approved", "session")}
+                >
+                  本会话同类放行
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-sm"

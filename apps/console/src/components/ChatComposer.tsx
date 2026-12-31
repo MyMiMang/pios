@@ -1,8 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import {
   ATTACHMENT_MAX_COUNT,
-  type ArtifactId, type ArtifactSummary, type ImportedFileRef, type ImportedFileSummary, type Mission,
-  type ModelPick, type PiSkillView, type PromptTemplateView, type RunId, type SegmentId,
+  type ArtifactId, type ArtifactSummary, type DepartmentView, type ImportedFileRef,
+  type ImportedFileSummary, type Mission, type ModelPick, type PiSkillView,
+  type PromptTemplateView, type RunId, type SegmentId,
 } from "@pios/contracts";
 import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../api/catalog.ts";
 import {
@@ -14,10 +15,12 @@ import { toImportedFileRef } from "../api/tools-admin-format.ts";
 import type { ActiveHostActionsByRun } from "../api/voice-control.ts";
 import type { ComposerDraftSnapshot } from "../state/optimistic-chat.ts";
 import { resolveRunControlHint, type RunControlTarget } from "../state/run-control-feedback.ts";
+import { useComposerMentions } from "../state/useComposerMentions.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { isImeEvent, useImeGuard } from "../utils/ime.ts";
+import { ApprovalTrustStrip } from "./ApprovalTrustStrip.tsx";
 import {
   ChatImageBar, countAttachmentsByCategory, prepareOutgoingAttachments, useChatImageUpload,
 } from "./ChatImageBar.tsx";
@@ -28,11 +31,14 @@ import { ComposerToolbar } from "./ComposerToolbar.tsx";
 import { VoiceControlBar } from "./VoiceControlBar.tsx";
 
 const ChatImportPicker = lazy(() => import("./ChatImportPicker.tsx").then(m => ({ default: m.ChatImportPicker })));
+const ChatMentionMenu = lazy(() => import("./ChatMentionMenu.tsx").then(m => ({ default: m.ChatMentionMenu })));
 const ChatSlashMenu = lazy(() => import("./ChatSlashMenu.tsx").then(m => ({ default: m.ChatSlashMenu })));
+const EMPTY_DEPARTMENTS: readonly DepartmentView[] = [];
 
 export interface ChatComposerDraftBridge {
   readonly isEmpty: () => boolean;
   readonly restore: (draft: ComposerDraftSnapshot) => void;
+  readonly setDraftText: (rawText: string) => boolean;
 }
 
 interface ChatComposerProps {
@@ -40,6 +46,7 @@ interface ChatComposerProps {
   readonly gmRoute: ModelPick;
   readonly importedFiles: readonly ImportedFileSummary[];
   readonly artifacts: readonly ArtifactSummary[];
+  readonly departments?: readonly DepartmentView[] | undefined;
   readonly skills: readonly PiSkillView[];
   readonly prompts: readonly PromptTemplateView[];
   readonly replyMission: Mission | null;
@@ -93,7 +100,7 @@ function formatWorkspaceShort(dir: string | null | undefined): string {
 }
 
 export function ChatComposer({
-  channels, gmRoute, importedFiles, artifacts, skills, prompts, replyMission, activeChatRunId,
+  channels, gmRoute, importedFiles, artifacts, departments = EMPTY_DEPARTMENTS, skills, prompts, replyMission, activeChatRunId,
   activeHostActions = null, currentSegmentId = null, hasPendingApproval = false,
   hostControlDisabled = false, latestAssistantReply = null,
   activeRunIsCli = false, runControlSending = false,
@@ -157,6 +164,13 @@ export function ChatComposer({
   const safeSlashIdx = slashItems.length > 0 ? Math.min(slashIdx, slashItems.length - 1) : 0;
   useEffect(() => { setSlashIdx(0); }, [slashRange?.query]);
 
+  const mention = useComposerMentions({
+    text, caretPos, slashActive: Boolean(slashRange), importedFiles, artifacts, departments,
+    inputRef, setText, setCaretPos, setSelectedImportIds, setSelectedArtifactIds, onShowToast,
+  });
+  const dismissMentionRef = useRef(mention.dismiss);
+  dismissMentionRef.current = mention.dismiss;
+
   const draftStateRef = useRef({
     text, selectedArtifactIds, selectedImportIds, quotedDraft, images: imgUpload.images,
   });
@@ -180,6 +194,7 @@ export function ChatComposer({
         setText(draft.rawText);
         setCaretPos(draft.rawText.length);
         setSlashDismissed(true);
+        dismissMentionRef.current();
         setSelectedArtifactIds(draft.selectedArtifactIds);
         setSelectedImportIds(draft.selectedImportIds);
         imgUpload.restoreImages(draft.pendingImages);
@@ -187,6 +202,19 @@ export function ChatComposer({
         else if (!draft.quotedDraft) onClearQuote?.();
         if (draft.replyMissionId) onSetReplyMission(draft.replyMissionId);
         requestAnimationFrame(() => inputRef.current?.focus());
+      },
+      setDraftText: (rawText: string) => {
+        const hadDraft = draftStateRef.current.text.trim().length > 0;
+        draftStateRef.current = { ...draftStateRef.current, text: rawText };
+        setText(rawText);
+        setCaretPos(rawText.length);
+        setSlashDismissed(true);
+        dismissMentionRef.current();
+        requestAnimationFrame(() => {
+          const el = inputRef.current;
+          if (el) { el.focus(); el.setSelectionRange(rawText.length, rawText.length); }
+        });
+        return hadDraft;
       },
     };
     draftBridgeRef.current = bridge;
@@ -213,6 +241,7 @@ export function ChatComposer({
       setFileMenuOpen(false);
       setPermMenuOpen(false);
       setSlashDismissed(true);
+      dismissMentionRef.current();
     };
     const onDocClick = (e: MouseEvent) => {
       if (composerRef.current && e.target instanceof Node && !composerRef.current.contains(e.target)) closeAll();
@@ -360,6 +389,11 @@ export function ChatComposer({
         onDragLeave={imgUpload.handleDragLeave}
         onDrop={e => { onClearExternalDrag?.(); imgUpload.handleDrop(e); }}
       >
+        <ApprovalTrustStrip
+          grants={piSession.approvalTrust?.grants ?? []}
+          busy={piSession.trustGrantBusy}
+          onClear={f => void piSession.clearApprovalGrants?.(f)}
+        />
         <VoiceControlBar {...voice.barProps} />
 
         {fileMenuOpen && (
@@ -381,6 +415,15 @@ export function ChatComposer({
             <ChatSlashMenu
               items={slashItems} activeIndex={safeSlashIdx}
               onHoverIndex={setSlashIdx} onSelect={handleSelectSlash}
+            />
+          </Suspense>
+        )}
+
+        {mention.range && mention.items.length > 0 && !modelPopOpen && !fileMenuOpen && !permMenuOpen && (
+          <Suspense fallback={null}>
+            <ChatMentionMenu
+              items={mention.items} activeIndex={mention.safeIdx}
+              onHoverIndex={mention.setActiveIdx} onSelect={mention.selectItem}
             />
           </Suspense>
         )}
@@ -436,6 +479,7 @@ export function ChatComposer({
             setText(e.target.value);
             setCaretPos(e.target.selectionStart ?? e.target.value.length);
             setSlashDismissed(false);
+            mention.reopen();
           }}
           onClick={e => setCaretPos(e.currentTarget.selectionStart ?? text.length)}
           onKeyUp={e => setCaretPos(e.currentTarget.selectionStart ?? text.length)}
@@ -454,6 +498,7 @@ export function ChatComposer({
               }
               if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(true); return; }
             }
+            if (!isImeEvent(e, ime) && mention.handleKeyDown(e.key)) { e.preventDefault(); return; }
             if (e.key === "Escape" && !isImeEvent(e, ime) && quotedDraft && !modelPopOpen && !fileMenuOpen && !permMenuOpen) {
               e.preventDefault();
               onClearQuote?.();
@@ -473,7 +518,7 @@ export function ChatComposer({
               ? "输入插话内容，或排队接着做…"
               : replyMission
                 ? "补充给这个项目的要求…"
-                : "输入消息、/ 指令，或拖入文件与截图…"
+                : "输入消息、/ 指令、@ 引用，或拖入文件与截图…"
           }
         />
 

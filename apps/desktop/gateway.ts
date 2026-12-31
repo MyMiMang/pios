@@ -1,4 +1,5 @@
 import { collectMissionDeliveryFacts } from "./mission-delivery-facts.ts";
+import type { ApprovalTrustStore } from "./approval-trust.ts";
 import { toolDispatcher } from "./tool-dispatch.ts";
 import { CompanyError, type CompanyStore, type Disposition } from "../../packages/company/src/index.ts";
 import {
@@ -91,7 +92,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
   chatTools?: ChatToolsService, fixedProxy?: () => string | null, heartbeat?: (phase: RunPhase) => void,
   worktrees?: WorkerWorktreesService, missionWorkspaces?: MissionWorkspacesService,
   scheduleMission?: (id: MissionId) => void, budget?: () => ContextBudgetSnapshot | undefined,
-  toolConclusions?: () => readonly string[]) {
+  toolConclusions?: () => readonly string[], trustStore?: ApprovalTrustStore) {
   const { run } = active;
   const actor = run.id;
   let disposition: Disposition | undefined;
@@ -124,7 +125,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       if (ctx.abortSignal.aborted) stop();
     });
   }
-  const hostTool = toolDispatcher(store, active, check, wait, chatTools);
+  const hostTool = toolDispatcher(store, active, check, wait, chatTools, trustStore);
   function end(result: Disposition): ToolReply {
     disposition = result;
     return { terminal: true, value: { accepted: true } };

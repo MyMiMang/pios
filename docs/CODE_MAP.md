@@ -2,7 +2,7 @@
 
 | 校验字段 | 值 |
 | --- | --- |
-| `lastVerifiedCommit` | `main@7f0d13a` + 方案 B（独立角色头像体系、视觉降噪组件、跨小组宽屏任务看板与中断工具自愈上下文）+ Windows 语义记忆国内源重定向/UA 403/Defender 锁/冷启动加固；前序涵盖 Muse Code 第五路受管 CLI、常设组长异步决策、远程网关与双机互联、无框平铺设置页与外部渠道双向聊天 |
+| `lastVerifiedCommit` | `main@15cdb67` + 人类自然协作三件套（分级信任授权、原生系统通知与未读角标、`⌘K` 全局命令面板、改写重发/换个说法重试与 `@` 快捷引用）+ 方案 B（独立角色头像、视觉降噪与跨小组任务看板）+ Windows 语义记忆加固 |
 | `lastVerifiedDate` | `2026-12-31` |
 | 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
 
@@ -45,6 +45,7 @@
 
 | 改什么 | 第一落点 | 接着核对 | 代表性回归 |
 | --- | --- | --- | --- |
+| 分级信任授权、原生通知/角标、`⌘K` 命令面板与对话 `@` 引用 | `apps/desktop/approval-trust.ts`、`apps/desktop/chat-approvals.ts`、`apps/desktop/src-tauri/src/native_notify.rs`、`apps/console/src/api/command-palette.ts`、`apps/console/src/components/{ApprovalTrustStrip,CommandPalette,ChatMentionMenu}.tsx`、`apps/console/src/state/{useDesktopAlerts,useGlobalShortcuts,useComposerMentions,useWorkbenchPaletteAndAlerts}.ts`、`apps/console/src/styles/command-palette.css` | `packages/contracts/src/{pi-features,commands}.ts`、`packages/company/src/{approvals,tools}.ts`、`apps/desktop/{tool-dispatch,commands,host,orchestrator}.ts`、`apps/desktop/src-tauri/src/{main,business}.rs`、`apps/console/src/components/{ChatApprovalInline,OwnerPendingPanel,ChatCards,ChatMessageQuote,ChatMessageList,ChatComposer,OrcaTopBar}.tsx`；严守高危命令/外发/本机操控/`forceConfirm` 绝不批量放行、策略变更与重启自动失效、通知失焦限流零新 Cargo 依赖 | `test/approval-trust-and-grants.test.ts`、`test/console-collab-wave1.test.ts` |
 | 角色独立头像、视觉降噪、跨小组任务看板与中断工具自愈上下文 | `apps/desktop/role-avatars.ts`、`packages/runtime/src/tool-conclusions.ts`、`apps/console/src/api/{role-avatars,mission-board-format}.ts`、`apps/console/src/components/{RoleAvatar,RoleAvatarContext,RoleAvatarGlyphs,MemberAvatarStrip,LiveActivityPill,MissionKanbanView}.tsx`、`apps/console/src/styles/{role-avatars,mission-board}.css` | `packages/contracts/src/pi-features.ts`、`packages/runtime/src/session.ts`、`apps/desktop/{commands,host,gateway,context-handoff,supervisor,self-heal,orchestrator}.ts`、`apps/console/src/{App.tsx,components/{OrcaSidebar,OrcaTopBar,OrcaInspectorConfigTab,GlobalMissionsBoard,ActiveWorkSummaryBar,ChatMissionProgressCard,ChatMessageList,ChatCards,DepartmentManageDialogs,ToolTraceBlock}.tsx}`；头像偏好原子存 `<writerRoot>/run/role-avatars.json`（零迁移，桌面与远程端同步），看板为中栏宽标签 `view:board`（仅正式项目，不改右栏 5 固定标签），中断在途工具现场经 `interrupted_context` 注入自愈续跑且不绕过 `unknown_effects` 闸门 | `test/role-avatars-and-interrupted-resume.test.ts`、`test/console-avatars-and-mission-board.test.ts`、`test/self-heal-orchestrator-e2e.test.ts` |
 | 主对话与小组顶部单行“正在干的活”摘要 | `apps/console/src/components/ActiveWorkSummaryBar.tsx`、`apps/console/src/components/ChatView.tsx`、`apps/console/src/components/DepartmentMissionBanner.tsx`、`apps/console/src/styles/active-work-summary.css` | `apps/console/src/api/work-tray-format.ts`、`apps/console/src/components/OrcaTopBar.tsx`、`apps/console/src/App.tsx`；无活跃任务时零占位（`0px`），多条任务默认单行可展开、动作不在多处重复 | `test/console-top-summary-and-compact-receipt.test.ts`、`test/console-orca-workbench-and-settings.test.ts`、`test/console-role-worklog-and-live-progress.test.ts` |
 | 对话流的紧凑结项回执与去重复 | `apps/console/src/components/ChatMessageList.tsx`、`apps/console/src/components/ChatCards.tsx`、`apps/console/src/api/completion-receipt-format.ts` | `apps/console/src/api/agent-chat-merge.ts`、`apps/console/src/styles/phase2.css`；四要素紧凑回执默认折叠核验原文，移除消息流重复大号项目状态卡，保留审批/未核实卡，历史与操控归右侧现场 | `test/console-top-summary-and-compact-receipt.test.ts`、`test/console-mission-completion-receipt.test.ts`、`test/console-stale-cards-and-retry-errors.test.ts` |
@@ -150,6 +151,7 @@
 
 | 入口 | 文件 | 职责 |
 | --- | --- | --- |
+| 分级信任条、原生通知/角标、`⌘K` 命令面板、改写重发与 `@` 引用 | `apps/console/src/api/command-palette.ts`、`apps/console/src/components/{ApprovalTrustStrip,CommandPalette,ChatMentionMenu}.tsx`、`apps/console/src/state/{useDesktopAlerts,useGlobalShortcuts,useComposerMentions,useWorkbenchPaletteAndAlerts}.ts`、`apps/console/src/styles/command-palette.css` | 安全白名单分级放行与一键收回、失焦桌面通知与未读角标同步、6 组全局快捷键与 `⌘K` 秒搜、消息改写重发/换个说法重试与 `@` 引用（含原生选目录）；回归见 `test/console-collab-wave1.test.ts`。 |
 | 角色独立头像、视觉降噪组件与宽屏任务看板 | `apps/console/src/api/{role-avatars,mission-board-format}.ts`、`apps/console/src/components/{RoleAvatarContext,RoleAvatarGlyphs,RoleAvatar,MemberAvatarStrip,LiveActivityPill,MissionKanbanView}.tsx`、`apps/console/src/styles/{role-avatars,mission-board}.css` | 13 套双主题几何矢量头像（同组零碰撞 + 持久化覆写）、顶部成员头像角标条、1 行悬停动态胶囊与懒加载四栏/列表跨小组任务看板（`view:board`）；回归见 `test/console-avatars-and-mission-board.test.ts`。 |
 | 应用组合与右栏开合 | `apps/console/src/App.tsx`、`apps/console/src/state/useOrcaWorkbenchLayout.ts` | 组装顶栏、主区、右栏，管理工作台布局。 |
 | 宿主对话投影和消息合流 | `apps/console/src/api/host-projection-chat.ts`、`apps/console/src/api/agent-chat-merge.ts` | 正式消息、运行回显和结项回执去重；不要把回执认作用户消息。 |

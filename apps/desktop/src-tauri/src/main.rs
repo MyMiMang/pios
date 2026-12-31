@@ -11,6 +11,7 @@ mod macos_perms;
 #[cfg(any(target_os = "macos", test))]
 mod macos_witness;
 mod native_ui;
+mod native_notify;
 mod protocol;
 mod session;
 mod sidecar;
@@ -175,6 +176,20 @@ async fn save_base64_file(window: tauri::WebviewWindow, default_name: String, ba
         .await.map_err(|_| "unavailable")?
 }
 
+#[tauri::command]
+fn set_app_badge(window: tauri::WebviewWindow, count: u32) -> Result<(), &'static str> {
+    require_local(&window)?;
+    native_notify::set_app_badge(&window, count)
+}
+
+#[tauri::command]
+fn send_native_notification(window: tauri::WebviewWindow, title: String, body: String, subtitle: Option<String>, urgent: bool)
+    -> Result<bool, &'static str>
+{
+    require_local(&window)?;
+    native_notify::send_native_notification(&window, &title, &body, subtitle.as_deref(), urgent)
+}
+
 fn main() {
     #[cfg(target_os = "windows")]
     win32_ffi::configure_dpi();
@@ -208,7 +223,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             verify_sidecar, company_command, host_macos_permissions, open_macos_privacy_pane,
-            host_witness_snapshot,
+            host_witness_snapshot, set_app_badge, send_native_notification,
             voice_hotkey::voice_hotkey_set, voice_hotkey::voice_hotkey_wait, sherpa_voice::voice_wake_probe, sherpa_voice::voice_wake_start,
             sherpa_voice::voice_wake_push, sherpa_voice::voice_wake_stop,
             voice_local::voice_local_probe, voice_local::voice_local_begin,

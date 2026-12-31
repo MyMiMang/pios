@@ -1,14 +1,16 @@
 import type {
-  ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId, DepartmentWorkspaceEntry, DiffLine,
-  MessageId, PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PiSkillCatalog,
-  PiSkillDiagnostic, PiSkillView, PromptTemplateInput, PromptTemplateRemoveResult,
-  PromptTemplateView, RoleId, RunControlResult, RunId, RunTextControlInput, SegmentId, SegmentSummary,
-  SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent, SkillFilesResult,
-  SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
+  ApprovalTrustSnapshot, ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId,
+  DepartmentWorkspaceEntry, DiffLine, MessageId, MissionId, PiMcpServerInput, PiMcpServerView,
+  PiMcpTestInput, PiMcpTestResult, PiSkillCatalog, PiSkillDiagnostic, PiSkillView,
+  PromptTemplateInput, PromptTemplateRemoveResult, PromptTemplateView, RoleId, RunControlResult,
+  RunId, RunTextControlInput, SegmentId, SegmentSummary, SkillBundleImportInput,
+  SkillDirectoryImportResult, SkillFileContent, SkillFilesResult, SkillRemoveResult,
+  SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
+import { createDemoApprovalTrustStore } from "./demo-approval-trust.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import { ROLE_AVATAR_ID_RE } from "./role-avatars.ts";
-import type { PiExtrasTransport } from "./pi-extras-types.ts";
+import type { ApprovalGrantClearFilter, PiExtrasTransport } from "./pi-extras-types.ts";
 import {
   deriveSkillDescription, parseSkillFrontmatterPreview, utf8ByteLength,
 } from "./skill-catalog-helpers.ts";
@@ -120,17 +122,13 @@ export function createDemoPiExtras(deps: {
   readonly set: (next: ConsoleProjection) => void;
   readonly nextId: (prefix: string) => string;
   readonly nowHHMM: () => string;
-}): PiExtrasTransport & { readonly reset: () => void } {
+}): PiExtrasTransport & { readonly reset: () => void; readonly recordMissionTrust: (missionId: MissionId) => void } {
   let dirSkills = initialDirSkills();
   let prompts = initialPrompts();
   let mcpServers = initialPiMcp();
-  let workspaceDir: WorkspaceDirView = {
-    path: DEMO_DEFAULT_WS,
-    defaultPath: DEMO_DEFAULT_WS,
-    isCustom: false,
-    agentsFiles: ["AGENTS.md"],
-  };
+  let workspaceDir: WorkspaceDirView = { path: DEMO_DEFAULT_WS, defaultPath: DEMO_DEFAULT_WS, isCustom: false, agentsFiles: ["AGENTS.md"] };
   let chatApprovals: ChatApprovalCard[] = [];
+  const trustStore = createDemoApprovalTrustStore(deps.get);
   let departmentWorkspaces = new Map<string, string>();
   let roleAvatars = new Map<string, string>();
   let segments: SegmentSummary[] = [];
@@ -233,10 +231,12 @@ export function createDemoPiExtras(deps: {
       mcpServers = initialPiMcp();
       workspaceDir = { path: DEMO_DEFAULT_WS, defaultPath: DEMO_DEFAULT_WS, isCustom: false, agentsFiles: ["AGENTS.md"] };
       chatApprovals = [];
+      trustStore.reset();
       departmentWorkspaces = new Map();
       segments = [];
       segmentChats = new Map();
     },
+    recordMissionTrust(missionId: MissionId) { trustStore.recordMissionGrant(missionId); },
 
     async importSkillBundle(input: SkillBundleImportInput): Promise<{ readonly result: SkillDirectoryImportResult; readonly projection: ConsoleProjection }> {
       if (!input.files.length) throw new ConsoleApiError("bad_request", "tools_skills");
@@ -476,11 +476,8 @@ export function createDemoPiExtras(deps: {
       return { departmentId, projectDir, autoCreated, updatedAt: Date.now() };
     },
 
-    async listChatApprovals(): Promise<readonly ChatApprovalCard[]> {
-      return [...chatApprovals];
-    },
-
-    async respondChatApproval(id: string, decision: "approved" | "denied"): Promise<ChatApprovalCard> {
+    async listChatApprovals(): Promise<readonly ChatApprovalCard[]> { return [...chatApprovals]; },
+    async respondChatApproval(id: string, decision: "approved" | "denied", _note?: string, scope?: "once" | "session"): Promise<ChatApprovalCard> {
       const idx = chatApprovals.findIndex(c => c.id === id);
       if (idx < 0) throw new ConsoleApiError("not_found", "approval");
       const card = chatApprovals[idx]!;
@@ -491,8 +488,11 @@ export function createDemoPiExtras(deps: {
       if (card.state !== "pending") throw new ConsoleApiError("conflict", "approval", "approval_already_settled");
       const updated: ChatApprovalCard = { ...card, state: decision };
       chatApprovals[idx] = updated;
+      if (decision === "approved" && scope === "session") trustStore.recordChatGrant(card);
       return updated;
     },
+    async listApprovalGrants(): Promise<ApprovalTrustSnapshot> { return trustStore.list(); },
+    async clearApprovalGrants(filter?: ApprovalGrantClearFilter): Promise<ApprovalTrustSnapshot> { return trustStore.clear(filter); },
 
     async listPiMcp(): Promise<readonly PiMcpServerView[]> {
       return [...mcpServers.values()].sort((a, b) => a.id.localeCompare(b.id)).map(toMcpView);

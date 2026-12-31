@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { PRODUCT_MANIFEST as product } from "@pios/contracts";
 import type { ContextMenuPoint } from "../api/context-menu.ts";
+import { detectConsolePlatform, formatPlatformShortcut } from "../api/platform.ts";
 import type { RemoteWebSession } from "../api/remote-web-client.ts";
 import type { WorkbenchTab } from "../api/workbench-tabs.ts";
 import {
-  ArrowLeftIcon, ArrowRightIcon, BrandIcon, InspectorPanelIcon, SidebarPanelIcon,
+  ArrowLeftIcon, ArrowRightIcon, BrandIcon, InspectorPanelIcon, SearchIcon, SidebarPanelIcon,
 } from "./Icons.tsx";
 
 interface OrcaTopBarProps {
@@ -29,6 +30,7 @@ interface OrcaTopBarProps {
   readonly onOpenAutomation: () => void;
   readonly onOpenGrowth: () => void;
   readonly onOpenFiles: () => void;
+  readonly onOpenCommandPalette?: (() => void) | undefined;
   readonly onToggleInspector: () => void;
   readonly remoteSession?: RemoteWebSession | null | undefined;
   readonly onRunDemoScenario?: ((scenario: "onboarding" | "empty" | "pause" | "dept" | "growth" | "reset") => void) | undefined;
@@ -56,6 +58,7 @@ export function OrcaTopBar({
   onOpenAutomation,
   onOpenGrowth,
   onOpenFiles,
+  onOpenCommandPalette,
   onToggleInspector,
   remoteSession = null,
   onRunDemoScenario,
@@ -80,6 +83,8 @@ export function OrcaTopBar({
       document.removeEventListener("keydown", onKey);
     };
   }, [addMenuOpen]);
+
+  const cmdShortcut = formatPlatformShortcut("⌘K", detectConsolePlatform());
 
   const tabDotClass = (tab: WorkbenchTab): string => {
     if (tab.kind === "main") return pendingCount > 0 ? "dot warn" : "dot";
@@ -225,6 +230,19 @@ export function OrcaTopBar({
       </div>
 
       <div className="orca-top-right">
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            className="orca-cmd-trigger"
+            data-open-command-palette="true"
+            aria-label={`打开命令面板 (${cmdShortcut})`}
+            title={`命令面板 (${cmdShortcut})`}
+            onClick={onOpenCommandPalette}
+          >
+            <SearchIcon />
+            <kbd className="orca-cmd-kbd">{cmdShortcut}</kbd>
+          </button>
+        )}
         {remoteSession && (
           <>
             <span className="orca-remote-chip" data-remote-session-badge="true" title={`远程连接到 ${remoteSession.nodeName}`}>

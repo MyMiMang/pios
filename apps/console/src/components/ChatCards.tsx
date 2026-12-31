@@ -1,6 +1,8 @@
 import { isImeEvent } from "../utils/ime.ts";
 import { useContext, useEffect, useRef, useState } from "react";
-import type { ApprovalId, DepartmentView, MissionId, ModelReceipt, RunId } from "@pios/contracts";
+import type {
+  ApprovalId, ApprovalTrustSnapshot, DepartmentView, MissionId, ModelReceipt, RunId,
+} from "@pios/contracts";
 import { formatModelReceiptSummary, formatThinkingLabel } from "../api/catalog.ts";
 import { buildRunDiagnosticSummary } from "../api/chat-format.ts";
 import { copyPlainText } from "../api/context-menu.ts";
@@ -14,14 +16,22 @@ export { ChatCompletionReceiptCard } from "./ChatCompletionReceiptCard.tsx";
 
 export function InlineConfirmCard({
   approval,
+  missionTrustable,
   onRespond,
 }: {
   readonly approval: ApprovalDisplay;
-  readonly onRespond: (id: ApprovalId, approve: boolean, answer?: string) => void;
+  readonly missionTrustable?: ApprovalTrustSnapshot["missionTrustable"] | undefined;
+  readonly onRespond: (
+    id: ApprovalId,
+    approve: boolean,
+    answer?: string,
+    trustScope?: "once" | "mission",
+  ) => void;
 }) {
   const [answerText, setAnswerText] = useState("");
   const isPending = approval.state === "pending";
   const isQuestion = approval.kind === "question";
+  const trustMeta = approval.kind === "tool" ? missionTrustable?.[approval.id] : undefined;
 
   return (
     <div className={`confirm-inline${isPending ? "" : " is-done"}`} data-confirm-id={approval.id}>
@@ -65,6 +75,17 @@ export function InlineConfirmCard({
             <button type="button" className="btn btn-sm btn-primary" onClick={() => onRespond(approval.id, true)}>
               {approval.yesText}
             </button>
+            {trustMeta && (
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                data-approval-allow-mission={approval.id}
+                title={`本项目内自动放行「${trustMeta.label}」（高危与外发操作仍会拦截）`}
+                onClick={() => onRespond(approval.id, true, undefined, "mission")}
+              >
+                本项目同类放行
+              </button>
+            )}
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => onRespond(approval.id, false)}>
               {approval.noText}
             </button>

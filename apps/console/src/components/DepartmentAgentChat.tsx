@@ -532,7 +532,7 @@ export function DepartmentAgentChat({
                 approvals={scopedApprovals}
                 busyId={piSession.approvalBusyId}
                 ownerLabel={displayName}
-                onRespond={piSession.respondChatApproval}
+                onRespond={(id, dec, scope) => piSession.respondChatApproval(id, dec, undefined, scope)}
               />
             )}
           </>

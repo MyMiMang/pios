@@ -102,7 +102,7 @@ interface ChatViewProps {
   readonly onCancelMission: (id: MissionId) => void;
   readonly onRestoreMission?: ((id: MissionId) => void) | undefined;
   readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
-  readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
+  readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string, trustScope?: "once" | "mission") => void;
   readonly headDecisionBusyId?: string | null | undefined;
   readonly onRespondHeadDecision?: ((input: RespondHeadDecisionInput) => Promise<boolean>) | undefined;
   readonly onPeekSpecialist: (roleId: RoleId) => void;
@@ -398,6 +398,15 @@ export function ChatView({
   }, [onRestoreOptimistic]);
   const handleClearQuote = useCallback(() => setQuotedDraft(null), []);
   const handleRestoreQuote = useCallback((draft: QuotedMessageDraft | null) => setQuotedDraft(draft), []);
+  const handleEditResendText = useCallback((rawText: string) => {
+    if (!rawText.trim()) return;
+    const replacedExisting = draftBridgeRef.current?.setDraftText(rawText) ?? false;
+    if (replacedExisting) onShowToast("已填入原消息，修改后即可重新发送");
+  }, [onShowToast]);
+  const handleRegenerateReply = useCallback((promptText: string) => {
+    if (activeChatRunId || frontStreams.length > 0 || !promptText.trim()) return;
+    void handleSend(promptText, [], []);
+  }, [activeChatRunId, frontStreams.length, handleSend]);
   const dragOverlayPresence = usePresence(viewDragOver, 150);
 
   return (
@@ -435,7 +444,11 @@ export function ChatView({
                 roleNames={roleNames} toolTraces={toolTraces} voiceTtsEnabled={voiceTtsEnabled}
                 speakingId={phase3.speakingId} voiceBusyKey={phase3.voiceBusyKey}
                 onSpeakText={handleSpeakText} onCopyText={handleCopyMessage}
-                onQuoteText={handleQuoteMessage} onContextMenuText={handleBubbleContextMenu}
+                onQuoteText={handleQuoteMessage} onEditResendText={handleEditResendText}
+                onRegenerateReply={handleRegenerateReply}
+                regenerateDisabled={Boolean(activeChatRunId || frontStreams.length > 0)}
+                missionTrustable={piSession.approvalTrust?.missionTrustable}
+                onContextMenuText={handleBubbleContextMenu}
                 onRetryOptimistic={onRetryOptimistic}
                 onRestoreOptimistic={onRestoreOptimistic ? handleRestoreFromBubble : undefined}
                 onDismissOptimistic={onDismissOptimistic}
@@ -447,7 +460,12 @@ export function ChatView({
               />
 
               {orphanPendingApprovals.map(card => (
-                <InlineConfirmCard key={card.id} approval={card} onRespond={onRespondApproval} />
+                <InlineConfirmCard
+                  key={card.id}
+                  approval={card}
+                  missionTrustable={piSession.approvalTrust?.missionTrustable}
+                  onRespond={onRespondApproval}
+                />
               ))}
 
               {frontStreams
@@ -505,7 +523,7 @@ export function ChatView({
           <ChatApprovalInline
             approvals={mainChatApprovals} busyId={piSession.approvalBusyId}
             ownerLabel={card => resolveChatApprovalOwner(card, approvalCtx).label}
-            onRespond={piSession.respondChatApproval}
+            onRespond={(id, dec, scope) => piSession.respondChatApproval(id, dec, undefined, scope)}
           />
         </div>
       </div>
@@ -514,7 +532,8 @@ export function ChatView({
 
       <ChatComposer
         channels={channels} gmRoute={gmRoute} importedFiles={data.importedFiles}
-        artifacts={data.artifacts} skills={data.skillCatalog?.skills ?? []} prompts={prompts}
+        artifacts={data.artifacts} departments={data.snapshot.departments}
+        skills={data.skillCatalog?.skills ?? []} prompts={prompts}
         replyMission={replyMission} activeChatRunId={activeChatRunId}
         activeHostActions={activeHostActions} currentSegmentId={currentSegmentId}
         hasPendingApproval={hasPendingApproval} hostControlDisabled={!data.settings.hostControl}

@@ -1,11 +1,18 @@
 import type {
-  ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId, DepartmentWorkspaceEntry,
-  PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PromptTemplateInput,
-  PromptTemplateRemoveResult, PromptTemplateView, RoleId, RunControlResult, RunId, RunTextControlInput, SegmentId,
+  ApprovalTrustCategory, ApprovalTrustSnapshot, ArtifactDiff, ArtifactId, ChatApprovalCard,
+  DepartmentId, DepartmentWorkspaceEntry, MissionId, PiMcpServerInput, PiMcpServerView,
+  PiMcpTestInput, PiMcpTestResult, PromptTemplateInput, PromptTemplateRemoveResult,
+  PromptTemplateView, RoleId, RunControlResult, RunId, RunTextControlInput, SegmentId,
   SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
   SkillFilesResult, SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
 import type { ConsoleProjection } from "./types.ts";
+
+export type ApprovalGrantClearFilter = Readonly<{
+  scope?: "session" | "mission" | "all";
+  category?: ApprovalTrustCategory;
+  missionId?: MissionId;
+}>;
 
 export interface PiExtrasTransport {
   importSkillBundle(
@@ -50,7 +57,10 @@ export interface PiExtrasTransport {
     id: string,
     decision: "approved" | "denied",
     note?: string,
+    scope?: "once" | "session",
   ): Promise<ChatApprovalCard>;
+  listApprovalGrants?(): Promise<ApprovalTrustSnapshot>;
+  clearApprovalGrants?(filter?: ApprovalGrantClearFilter): Promise<ApprovalTrustSnapshot>;
 
   listPiMcp(): Promise<readonly PiMcpServerView[]>;
   putPiMcp(input: PiMcpServerInput): Promise<PiMcpServerView>;

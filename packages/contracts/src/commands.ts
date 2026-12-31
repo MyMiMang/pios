@@ -69,7 +69,7 @@ export type CompanyCommand = Readonly<
   | { kind: "mission.tree"; missionId: MissionId }
   | { kind: "mission.restore"; missionId: MissionId; expectedEpoch: number; note?: string }
   | { kind: "mission.pause" | "mission.resume" | "mission.cancel"; missionId: MissionId; expectedEpoch: number }
-  | { kind: "decision.respond"; response: ApprovalResponse }
+  | { kind: "decision.respond"; response: ApprovalResponse; trustScope?: "once" | "mission" }
   | { kind: "effects.confirm"; missionId: MissionId; runId: RunId; expectedEpoch: number; note: string }
   | { kind: "artifact.accept"; id: ArtifactId; note: string }
   | { kind: "artifact.export"; id: ArtifactId }

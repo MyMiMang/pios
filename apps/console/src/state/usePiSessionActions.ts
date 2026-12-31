@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type {
-  ArtifactDiff, ArtifactId, ChatApprovalCard, RunControlResult, RunId, SegmentId, SegmentSummary,
+  ApprovalTrustSnapshot, ArtifactDiff, ArtifactId, ChatApprovalCard, RunControlResult, RunId,
+  SegmentId, SegmentSummary,
 } from "@pios/contracts";
+import type { ApprovalGrantClearFilter } from "../api/pi-extras-types.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
 import { formatRunControlActionToast, type RunControlMode, type RunTextControlExtra } from "./run-control-toast.ts";
+
+const EMPTY_APPROVAL_TRUST: ApprovalTrustSnapshot = { grants: [], missionTrustable: {} };
 
 interface UsePiSessionActionsParams {
   readonly transport: ConsoleTransport | null;
   readonly initialized: boolean;
+  readonly pendingApprovalsCount?: number | undefined;
   readonly setData: Dispatch<SetStateAction<ConsoleProjection | null>>;
   readonly syncSelectionDefaults: (proj: ConsoleProjection) => void;
   readonly onSegmentChanged?: () => void;
@@ -18,6 +23,7 @@ interface UsePiSessionActionsParams {
 export function usePiSessionActions({
   transport,
   initialized,
+  pendingApprovalsCount = 0,
   setData,
   syncSelectionDefaults,
   onSegmentChanged,
@@ -29,6 +35,8 @@ export function usePiSessionActions({
   const [segmentBusy, setSegmentBusy] = useState(false);
 
   const [chatApprovals, setChatApprovals] = useState<readonly ChatApprovalCard[]>([]);
+  const [approvalTrust, setApprovalTrust] = useState<ApprovalTrustSnapshot>(EMPTY_APPROVAL_TRUST);
+  const [trustGrantBusy, setTrustGrantBusy] = useState(false);
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
   const [runControlBusy, setRunControlBusy] = useState(false);
 
@@ -61,15 +69,54 @@ export function usePiSessionActions({
     }
   }, [pi]);
 
+  const refreshApprovalGrants = useCallback(async (): Promise<void> => {
+    if (!pi?.listApprovalGrants) {
+      setApprovalTrust(EMPTY_APPROVAL_TRUST);
+      return;
+    }
+    try {
+      const next = await pi.listApprovalGrants();
+      setApprovalTrust(next);
+    } catch {
+      // Keep prior trust grants on transient error.
+    }
+  }, [pi]);
+
+  const clearApprovalGrants = useCallback(async (filter?: ApprovalGrantClearFilter): Promise<boolean> => {
+    if (!pi?.clearApprovalGrants) return false;
+    setTrustGrantBusy(true);
+    try {
+      const next = await pi.clearApprovalGrants(filter);
+      setApprovalTrust(next);
+      const isAll = !filter || (!filter.category && !filter.missionId && (filter.scope ?? "all") === "all");
+      showToast(isAll ? "已收回全部临时信任授权，后续操作将恢复逐次确认" : "已收回该类临时信任授权");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setTrustGrantBusy(false);
+    }
+  }, [pi, showToast, handleApiError]);
+
   useEffect(() => {
     if (!pi || !initialized) {
       setSegments([]);
       setChatApprovals([]);
+      setApprovalTrust(EMPTY_APPROVAL_TRUST);
       return;
     }
     void refreshSegments();
     void refreshChatApprovals();
-  }, [pi, initialized, refreshSegments, refreshChatApprovals]);
+    void refreshApprovalGrants();
+  }, [pi, initialized, refreshSegments, refreshChatApprovals, refreshApprovalGrants]);
+
+  useEffect(() => {
+    if (!pi || !initialized) return;
+    if (chatApprovals.length > 0 || pendingApprovalsCount > 0) {
+      void refreshApprovalGrants();
+    }
+  }, [pi, initialized, chatApprovals, pendingApprovalsCount, refreshApprovalGrants]);
 
   const selectSegment = useCallback(async (segmentId: SegmentId): Promise<boolean> => {
     if (!pi) return false;
@@ -149,23 +196,32 @@ export function usePiSessionActions({
     id: string,
     decision: "approved" | "denied",
     note?: string,
+    scope?: "once" | "session",
   ): Promise<boolean> => {
     if (!pi) return false;
     setApprovalBusyId(id);
     try {
-      const updated = await pi.respondChatApproval(id, decision, note);
+      const updated = await pi.respondChatApproval(id, decision, note, scope);
       setChatApprovals(prev => prev.map(item => (item.id === id ? updated : item)));
-      showToast(decision === "approved" ? "已允许这次操作，派司正在继续执行" : "已拒绝这次操作");
+      showToast(
+        decision !== "approved"
+          ? "已拒绝这次操作"
+          : (scope === "session"
+            ? "已放行，本次会话内同类安全操作将自动放行（随时可收回）"
+            : "已允许这次操作，派司正在继续执行"),
+      );
       void refreshChatApprovals();
+      void refreshApprovalGrants();
       return true;
     } catch (err) {
       await handleApiError(err);
       void refreshChatApprovals();
+      void refreshApprovalGrants();
       return false;
     } finally {
       setApprovalBusyId(null);
     }
-  }, [pi, showToast, handleApiError, refreshChatApprovals]);
+  }, [pi, showToast, handleApiError, refreshChatApprovals, refreshApprovalGrants]);
 
   const abortActiveRun = useCallback(async (runId?: RunId): Promise<boolean> => {
     if (!pi) return false;
@@ -234,8 +290,12 @@ export function usePiSessionActions({
     renameSegment,
     removeSegment,
     chatApprovals,
+    approvalTrust,
+    trustGrantBusy,
     approvalBusyId,
     refreshChatApprovals,
+    refreshApprovalGrants,
+    clearApprovalGrants,
     respondChatApproval,
     runControlBusy,
     abortActiveRun,

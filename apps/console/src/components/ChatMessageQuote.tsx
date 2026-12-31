@@ -19,6 +19,23 @@ function QuoteMiniIcon() {
   );
 }
 
+export function EditResendMiniIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L6 12.2 3 13l.8-3 7.5-7.3Z" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function RegenerateMiniIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M13.2 2.8v2.9h-2.9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 interface MessageFooterBarProps {
   readonly align: "left" | "right";
   readonly timeLabel?: string | undefined;
@@ -187,6 +204,7 @@ interface UserMessageBubbleProps {
   readonly sendErrorText?: string | undefined;
   readonly onCopy: () => Promise<boolean> | boolean | void;
   readonly onQuote: () => void;
+  readonly onEditResend?: (() => void) | undefined;
   readonly onContextMenu: (e: ReactMouseEvent) => void;
   readonly onRetry?: (() => void) | undefined;
   readonly onRestore?: (() => void) | undefined;
@@ -206,6 +224,7 @@ export const UserMessageBubble = memo(function UserMessageBubble({
   sendErrorText,
   onCopy,
   onQuote,
+  onEditResend,
   onContextMenu,
   onRetry,
   onRestore,
@@ -308,6 +327,21 @@ export const UserMessageBubble = memo(function UserMessageBubble({
           canQuote={canQuote && !isFailed}
           onCopy={onCopy}
           onQuote={onQuote}
+          extra={!isFailed && !isSending && text.trim() && onEditResend ? (
+            <button
+              type="button"
+              className="msg-footer-btn is-icon-only"
+              data-msg-action="edit-resend"
+              aria-label="改写重发"
+              title="改写重发（填入输入框修改）"
+              onClick={e => {
+                e.stopPropagation();
+                onEditResend();
+              }}
+            >
+              <EditResendMiniIcon />
+            </button>
+          ) : undefined}
           trailing={statusExtra}
         />
       </div>

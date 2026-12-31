@@ -1,7 +1,11 @@
 import { useState, type RefObject } from "react";
-import type { ApprovalId, ConsoleSnapshot, IncidentId, MissionId, ModelPick, RoleId, RunId, TaskId } from "@pios/contracts";
+import type {
+  ApprovalId, ApprovalTrustSnapshot, ConsoleSnapshot, IncidentId, MissionId, ModelPick, RoleId,
+  RunId, TaskId,
+} from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 import type { RespondHeadDecisionInput } from "../api/host-head-decisions.ts";
+import type { ApprovalGrantClearFilter } from "../api/pi-extras-types.ts";
 import {
   formatApprovalActionHint,
   formatChatApprovalParamsForOwner,
@@ -13,6 +17,7 @@ import {
 } from "../api/pending-inbox-format.ts";
 import type { ApprovalDisplay } from "../api/types.ts";
 import { isImeEvent } from "../utils/ime.ts";
+import { ApprovalTrustStrip } from "./ApprovalTrustStrip.tsx";
 import { UnresolvedEffectCard } from "./ChatCards.tsx";
 import { HeadDecisionCard } from "./HeadDecisionCard.tsx";
 import { OwnerEscalationCardList } from "./OwnerEscalationCard.tsx";
@@ -27,11 +32,23 @@ export interface OwnerPendingPanelProps {
   readonly escalationBusyId?: string | null | undefined;
   readonly chatApprovalBusyId: string | null;
   readonly headDecisionBusyId?: string | null | undefined;
+  readonly approvalTrust?: ApprovalTrustSnapshot | undefined;
+  readonly trustGrantBusy?: boolean | undefined;
+  readonly onClearApprovalGrants?: ((filter?: ApprovalGrantClearFilter) => Promise<boolean> | void) | undefined;
   readonly onBackToScene: () => void;
   readonly onCloseInspector?: (() => void) | undefined;
   readonly onOpenTakeover: (roleId: RoleId) => void;
-  readonly onRespondChatApproval: (id: string, decision: "approved" | "denied") => Promise<boolean>;
-  readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
+  readonly onRespondChatApproval: (
+    id: string,
+    decision: "approved" | "denied",
+    scope?: "once" | "session",
+  ) => Promise<boolean>;
+  readonly onRespondApproval: (
+    id: ApprovalId,
+    approve: boolean,
+    answer?: string,
+    trustScope?: "once" | "mission",
+  ) => void;
   readonly onRespondHeadDecision?: ((input: RespondHeadDecisionInput) => Promise<boolean>) | undefined;
   readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
   readonly onOwnerRetryTask: (
@@ -43,13 +60,21 @@ export interface OwnerPendingPanelProps {
 
 function PendingApprovalItemCard({
   approval,
+  missionTrustable,
   onRespond,
 }: {
   readonly approval: ApprovalDisplay;
-  readonly onRespond: (id: ApprovalId, approve: boolean, answer?: string) => void;
+  readonly missionTrustable?: ApprovalTrustSnapshot["missionTrustable"] | undefined;
+  readonly onRespond: (
+    id: ApprovalId,
+    approve: boolean,
+    answer?: string,
+    trustScope?: "once" | "mission",
+  ) => void;
 }) {
   const [answerText, setAnswerText] = useState("");
   const isQuestion = approval.kind === "question";
+  const trustMeta = approval.kind === "tool" ? missionTrustable?.[approval.id] : undefined;
 
   return (
     <article className="owner-pending-card" data-pending-approval-id={approval.id}>
@@ -105,6 +130,17 @@ function PendingApprovalItemCard({
           >
             {approval.yesText}
           </button>
+          {trustMeta && (
+            <button
+              type="button"
+              className="btn btn-sm btn-soft"
+              data-pending-approval-mission={approval.id}
+              title={`本项目内自动放行「${trustMeta.label}」（高危与外发操作仍会拦截）`}
+              onClick={() => onRespond(approval.id, true, undefined, "mission")}
+            >
+              本项目同类放行
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-sm btn-ghost"
@@ -137,6 +173,9 @@ export function OwnerPendingPanel({
   escalationBusyId = null,
   chatApprovalBusyId,
   headDecisionBusyId = null,
+  approvalTrust,
+  trustGrantBusy = false,
+  onClearApprovalGrants,
   onBackToScene,
   onCloseInspector,
   onOpenTakeover,
@@ -148,6 +187,14 @@ export function OwnerPendingPanel({
   onOwnerResolveIncident,
 }: OwnerPendingPanelProps) {
   const pulseClass = focusSeq > 0 ? (focusSeq % 2 === 1 ? " is-pulse-a" : " is-pulse-b") : "";
+  const activeGrants = approvalTrust?.grants ?? [];
+  const pendingApprovalsList = summary.pendingApprovals ?? [];
+  const decideCount = (summary.pendingHeadDecisions?.length ?? 0)
+    + (summary.ownerEscalatedIncidents?.length ?? 0)
+    + pendingApprovalsList.filter(a => a.kind === "question").length;
+  const allowCount = (summary.pendingChatApprovals?.length ?? 0)
+    + pendingApprovalsList.filter(a => a.kind !== "question").length;
+  const handsOnCount = (summary.awaitingTakeoverItems?.length ?? 0) + (summary.unresolvedEffects?.length ?? 0);
 
   const actions = (
     <>
@@ -188,6 +235,14 @@ export function OwnerPendingPanel({
         "data-pending-focus-seq": focusSeq,
       }}
     >
+      {onClearApprovalGrants && (
+        <ApprovalTrustStrip
+          grants={activeGrants}
+          busy={trustGrantBusy}
+          onClear={onClearApprovalGrants}
+          className="is-pending-top"
+        />
+      )}
       {summary.totalPending === 0 ? (
         <StageEmptyState
           icon={CHECK_CIRCLE_ICON}
@@ -197,6 +252,20 @@ export function OwnerPendingPanel({
         />
       ) : (
         <div className="owner-pending-list" data-owner-pending-list="true">
+          <div className="pending-triage-bar" data-pending-triage-bar="true" aria-label="待办分类概览">
+            <span className={`pending-triage-chip${decideCount > 0 ? " is-active" : ""}`} data-triage-bucket="decide">
+              <span>请你拍板</span>
+              <span className="pending-triage-count tabular">{decideCount}</span>
+            </span>
+            <span className={`pending-triage-chip${allowCount > 0 ? " is-active" : ""}`} data-triage-bucket="allow">
+              <span>请你放行</span>
+              <span className="pending-triage-count tabular">{allowCount}</span>
+            </span>
+            <span className={`pending-triage-chip${handsOnCount > 0 ? " is-active" : ""}`} data-triage-bucket="hands-on">
+              <span>请你动手</span>
+              <span className="pending-triage-count tabular">{handsOnCount}</span>
+            </span>
+          </div>
           {summary.pendingHeadDecisions.length > 0 && (
             <div className="owner-pending-group" data-pending-group="head-decision">
               <div className="owner-pending-group-head">
@@ -327,6 +396,18 @@ export function OwnerPendingPanel({
                       >
                         {isBusy ? "处理中…" : "允许这一次"}
                       </button>
+                      {card.trustCategory && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-soft"
+                          data-chat-approval-allow-session={card.id}
+                          disabled={isBusy}
+                          title={`本次会话内自动放行「${card.trustLabel ?? "同类安全操作"}」（高危与外发操作仍会拦截）`}
+                          onClick={() => void onRespondChatApproval(card.id, "approved", "session")}
+                        >
+                          本会话同类放行
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn btn-sm"
@@ -353,6 +434,7 @@ export function OwnerPendingPanel({
                 <PendingApprovalItemCard
                   key={approval.id}
                   approval={approval}
+                  missionTrustable={approvalTrust?.missionTrustable}
                   onRespond={onRespondApproval}
                 />
               ))}

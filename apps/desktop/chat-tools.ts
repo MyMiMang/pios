@@ -20,6 +20,7 @@ import { APP_RESTART_TOOL_DEFINITION, APP_RESTART_TOOL_NAME, type AppRestartServ
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { createCoordinationTools } from "./coordination-tools.ts";
 import { checkAttempt } from "./gateway.ts";
+import { riskyOriginal } from "./approval-trust.ts";
 import { asText, cleanBrowserText, formatCaughtToolError, safeErrorText, sanitizeBrowserFrame, schema, summarizeArgs } from "./chat-tools-format.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import type { RepoQueueService } from "./repo-queue.ts";
@@ -228,7 +229,7 @@ export function createChatTools(
   ]);
   async function requireApproval(run: Run, tool: string, args: Obj, signal: AbortSignal): Promise<boolean> {
     const { summary, parameters } = tool === MEMORY_FORGET ? memoryForgetApproval(args).action : summarizeArgs(tool, args);
-    const res = await approvals.gate({ run, tool, summary, parameters, signal });
+    const res = await approvals.gate({ run, tool, summary, parameters, signal, unsafeForTrust: riskyOriginal(tool, args) });
     return res.approved;
   }
 
@@ -295,7 +296,7 @@ export function createChatTools(
     if (memoryToolNames.has(name)) return invokeMemoryTool(store, learning, ctx, name, args, invalidate,
       () => requireApproval(run, name, args, ctx.abortSignal));
     if (piMcp && MCP_CHAT_NAMES.has(name)) return invokeMcpBridge(piMcp, name, args, ctx.abortSignal, async action =>
-      (await approvals.gate({ ...action, run, tool: name, signal: ctx.abortSignal })).approved, workspaceOptions());
+      (await approvals.gate({ ...action, run, tool: name, signal: ctx.abortSignal, unsafeForTrust: riskyOriginal(name, args) })).approved, workspaceOptions());
     if (coordination?.names.has(name)) return await coordination.invoke(ctx, run, name, args);
     if (EXECUTIVE_TOOL_NAMES.has(name)) {
       if (ctx.role.kind !== "executive") throw new CompanyError("denied", "Executive tool requires executive role");

@@ -127,15 +127,10 @@ export function useConsoleApp() {
     if (events?.some(ev => ev.kind === "tools.policy.changed")) {
       transport.invalidateToolsCache?.();
     }
-    const proj = opts?.full && transport.forceFullSync
-      ? await transport.forceFullSync()
-      : await transport.load(opts);
+    const proj = opts?.full && transport.forceFullSync ? await transport.forceFullSync() : await transport.load(opts);
     if (isCurrent && !isCurrent()) return 0;
-    setData(proj);
-    syncSelectionDefaults(proj);
-    if (events?.some(isLearningTriggerEvent)) {
-      setMemorySyncSeq(n => n + 1);
-    }
+    setData(proj); syncSelectionDefaults(proj);
+    if (events?.some(isLearningTriggerEvent)) setMemorySyncSeq(n => n + 1);
     return proj.snapshot.cursor;
   }, [transport, syncSelectionDefaults]);
 
@@ -192,6 +187,7 @@ export function useConsoleApp() {
   const voiceTtsChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const voiceKwsChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const chatApprovalHandlerRef = useRef<() => Promise<void>>(async () => {});
+  const approvalGrantsHandlerRef = useRef<() => Promise<void>>(async () => {});
   const refreshSegmentsRef = useRef<() => Promise<unknown>>(async () => {});
   const fullResyncHandlerRef = useRef<(reason: LiveResyncReason) => Promise<number>>(async () => 0);
 
@@ -391,20 +387,23 @@ export function useConsoleApp() {
     } catch (err) { await handleApiError(err); }
   }, [transport, showToast, handleApiError]);
 
-  const respondApproval = useCallback(async (approvalId: ApprovalId, approve: boolean, answer?: string) => {
+  const respondApproval = useCallback(async (approvalId: ApprovalId, approve: boolean, answer?: string, trustScope?: "once" | "mission") => {
     const card = data?.approvals.find(w => w.id === approvalId);
     if (!transport || !card) return;
     try {
       const isQuestionAnswer = card.kind === "question" && approve;
       if (isQuestionAnswer && !answer?.trim()) { showToast("请先输入你的回答再发送"); return; }
+      const useMissionTrust = approve && !isQuestionAnswer && trustScope === "mission";
       const next = await transport.dispatch({
         kind: "decision.respond",
         response: isQuestionAnswer
           ? { id: approvalId, expectedEpoch: card.missionEpoch, targetRev: card.targetRev, actionDigest: card.actionDigest, decision: "answer", answer: answer!.trim() }
           : { id: approvalId, expectedEpoch: card.missionEpoch, targetRev: card.targetRev, actionDigest: card.actionDigest, decision: approve ? "approve" : "reject" },
+        ...(useMissionTrust ? { trustScope: "mission" as const } : {}),
       });
       setData(next); syncSelectionDefaults(next);
-      showToast(isQuestionAnswer ? "已把你的回答转给团队" : (approve ? "已允许这一次" : "已按你的意思拒绝"));
+      void approvalGrantsHandlerRef.current();
+      showToast(isQuestionAnswer ? "已把你的回答转给团队" : (useMissionTrust ? "已允许，本项目内同类安全操作将自动放行（随时可收回）" : (approve ? "已允许这一次" : "已按你的意思拒绝")));
     } catch (err) { await handleApiError(err); }
   }, [transport, data, syncSelectionDefaults, showToast, handleApiError]);
 
@@ -510,11 +509,13 @@ export function useConsoleApp() {
   hindsightChangedHandlerRef.current = hindsight.handleChanged;
 
   const clearReplyMission = useCallback(() => setReplyMissionId(null), []);
+  const pendingApprovalsCount = data?.approvals.filter(a => a.state === "pending").length ?? 0;
   const piSession = usePiSessionActions({
-    transport, initialized: Boolean(data?.initialized), setData, syncSelectionDefaults,
+    transport, initialized: Boolean(data?.initialized), pendingApprovalsCount, setData, syncSelectionDefaults,
     onSegmentChanged: clearReplyMission, showToast, handleApiError,
   });
   chatApprovalHandlerRef.current = piSession.refreshChatApprovals;
+  approvalGrantsHandlerRef.current = piSession.refreshApprovalGrants;
   refreshSegmentsRef.current = piSession.refreshSegments;
 
   const piSettings = usePiSettingsActions({
@@ -546,6 +547,7 @@ export function useConsoleApp() {
       coordination.refreshWorktrees(),
       piSession.refreshSegments(),
       piSession.refreshChatApprovals(),
+      piSession.refreshApprovalGrants(),
       piSettings.refreshWorkspaceDir(),
       piSettings.refreshDepartmentWorkspaces(),
       phase3.refreshRoutines(),
