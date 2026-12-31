@@ -1,3 +1,4 @@
+import { v16Statements } from "./schema-v16.ts";
 import { v14Statements } from "./schema-v14.ts";
 import { expectedV15Object, v15Statements } from "./schema-v15.ts";
 import { v9Statements } from "./schema-v9.ts";
@@ -67,6 +68,7 @@ const migrations = [
   { version: 13, statements: v13Statements },
   { version: 14, statements: v14Statements },
   { version: 15, statements: v15Statements },
+  { version: 16, statements: v16Statements },
 ] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 

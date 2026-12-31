@@ -40,7 +40,7 @@ test("真实 M1 库原地升至 v13：安装身份、旧摘要与时间不变；
     assert.equal(s.instanceId, original);
     assert.equal(db.prepare("SELECT created_schema FROM installation").get()?.created_schema, 1);
     const migrations = db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
-    assert.equal(migrations.length, 15);
+    assert.equal(migrations.length, 16);
     assert.deepEqual({ ...migrations[0] }, { version: 1, checksum: firstDigest, applied_at: 1234 });
     digest = String(migrations[1]?.checksum);
     assert.equal(digest, "77a93a0add78df17561dc60d2528c266ba58518573dd3264ed3568a28e091708");
@@ -74,6 +74,7 @@ test("真实 M1 库原地升至 v13：安装身份、旧摘要与时间不变；
       "tool_audit_log", "browser_sessions", "tool_policies", "memory_entries", "memory_tombstones",
       "version_heads", "version_history", "evolution_proposals", "evolution_events", "full_access_state",
       "incidents", "run_heartbeats", "task_reassignments", "department_memories", "department_purges", "proactive_items", "proactive_policy", "proactive_deliveries",
+      "origin", "origin_link", "progress", "effect_receipt", "release_attempt", "watch_state", "defect", "qa_receipt",
     ].sort());
     assert.deepEqual(s.getDepartmentViews(), []);
     assert.equal(s.getEventsAfter(0).watermark, 0);
@@ -110,8 +111,8 @@ test("在用 v12 升级 v13：登记失败原子回滚，原有摘要、时间�
   db.exec("DROP TRIGGER temp.reject_thirteenth");
   migrate(db, s.instanceId);
   const after = snapshot();
-  assert.deepEqual(after[1]?.slice(0, -3), before[1]);
-  assert.deepEqual(after[1]?.slice(-3).map(row => row.version), [13, 14, 15]);
+  assert.deepEqual(after[1]?.slice(0, -4), before[1]);
+  assert.deepEqual(after[1]?.slice(-4).map(row => row.version), [13, 14, 15, 16]);
   assert.deepEqual(after.slice(2), before.slice(2));
   assert.equal(db.prepare("SELECT COUNT(*) n FROM department_purges").get()?.n, 0);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -282,7 +283,7 @@ test("写入迁移记录时突发失败：整版 DDL 连同索引和触发器一
   } finally { writer.close(); }
   const next = openCompany(f);
   try {
-    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 15);
+    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 16);
     assert.equal(next.instanceId, original);
   } finally { next.close(); }
 });
