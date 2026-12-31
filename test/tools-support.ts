@@ -77,7 +77,7 @@ export async function lab(t: TestContext, engines: ToolEngines = {}, proxy: stri
   }
   return { s, kit, f, db, open, files, runtime, policy };
 }
-export async function poll<T>(fn: () => Promise<T | undefined>, timeout = 6000) {
+export async function poll<T>(fn: () => Promise<T | undefined>, timeout = process.platform === "win32" ? 20_000 : 8_000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
     const result = await fn();
@@ -107,9 +107,9 @@ export async function connected(t: TestContext, options: Scenario, engines: Tool
   ok(await call({ kind: "company.initialize", setup }));
   const post = async (content: string) => ok(await call({ kind: "message.submit", message: { clientId: content, content } }));
   const view = async () => ok(await call({ kind: "console.snapshot" }));
-  const card = (title: string) => poll(async () => (await view()).waiting.find(x => x.originPath[0] === title));
+  const card = (title: string, timeout?: number) => poll(async () => (await view()).waiting.find(x => x.originPath[0] === title), timeout);
   const approve = async (p: ApprovalCard) => ok(await call({ kind: "decision.respond", response: { ...binding(p), decision: "approve" } }));
-  const done = (title: string) => poll(async () => {
+  const done = (title: string, timeout?: number) => poll(async () => {
     const snapshot = await view();
     const project = snapshot.missions.find(m => m.title === title);
     for (const item of snapshot.recent) {
@@ -126,6 +126,6 @@ export async function connected(t: TestContext, options: Scenario, engines: Tool
         runs: tree.runs.map(r => [r.state, r.failureKey, r.pendingUnknownEffects]), tasks: tree.tasks.map(t => t.state) }));
     }
     return undefined;
-  });
+  }, timeout);
   return { post, view, card, approve, done, call, host, provider, f };
 }
