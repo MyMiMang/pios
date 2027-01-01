@@ -21,6 +21,7 @@ import {
 } from "../api/supervision-format.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type { ChatItem, ConsoleProjection, StreamDraft, ToolTraceEntry } from "../api/types.ts";
+import { sanitizePublicAssistantText } from "../api/unified-persona.ts";
 import type { ActiveHostActionsByRun } from "../api/voice-control.ts";
 import {
   mergeChatTimelineWithOptimistic, type ComposerDraftSnapshot, type OptimisticChatEntry,
@@ -57,7 +58,7 @@ export function BrainBackgroundPill({ onOpenBrain }: { readonly onOpenBrain?: ((
     <div className="brain-bg-pill-bar">
       <button type="button" className="brain-bg-pill" data-brain-background-pill="true" onClick={() => onOpenBrain?.()}>
         <span className="brain-bg-pill-dot orca-dot-pulse" aria-hidden="true" />
-        <span>总控大脑后台推演中 · 点击查看</span>
+        <span>正在深度思考中 · 可切直聊查看</span>
       </button>
     </div>
   );
@@ -139,7 +140,10 @@ export function pickLatestAssistantReply(chat: readonly ChatItem[]): { readonly 
       && item.chatLane !== "brain"
       && item.text.trim().length > 0
     ) {
-      return { id: item.messageId ?? item.id, text: item.text };
+      const cleanText = sanitizePublicAssistantText(item.text);
+      if (cleanText.trim().length > 0) {
+        return { id: item.messageId ?? item.id, text: cleanText };
+      }
     }
   }
   return null;
@@ -209,9 +213,13 @@ export function ChatView({
       ?? Object.values(data.missionTrees).flatMap(t => buildMissionSupervisionSummary(t, roleNames).ownerEscalatedIncidents),
     [ownerEscalatedIncidents, data.missionTrees, roleNames],
   );
-  const { frontStreams, brainRunning, activeChatRunId } = useMemo(
+  const { frontStreams, escalatedBrainStreams, brainRunning, activeChatRunId } = useMemo(
     () => resolveExecutiveChatLaneState({ snapshot: data.snapshot, activeStreams, currentSegmentId }),
     [data.snapshot, activeStreams, currentSegmentId],
+  );
+  const mainStreams = useMemo(
+    () => (escalatedBrainStreams.length === 0 ? frontStreams : [...frontStreams, ...escalatedBrainStreams]),
+    [frontStreams, escalatedBrainStreams],
   );
   const activeRunIsCli = useMemo(
     () => resolveActiveRunIsCli({
@@ -231,7 +239,7 @@ export function ChatView({
     [data.chat, optimisticEntries, currentSegmentId],
   );
   const topicHeadDecisions = useMemo(() => selectTopicHeadDecisions(data), [data]);
-  const streamTextLen = frontStreams.reduce((sum, s) => sum + s.text.length, 0);
+  const streamTextLen = mainStreams.reduce((sum, s) => sum + s.text.length, 0);
   const voiceTtsEnabled = Boolean(phase3.voiceConfig?.enabled && phase3.voiceConfig.ttsMode !== "off");
 
   useEffect(() => {
@@ -244,11 +252,11 @@ export function ChatView({
     if (
       shouldAutoScrollRef.current
       && scrollRef.current
-      && (mergedChat.length > 0 || frontStreams.length > 0 || piSession.chatApprovals.length > 0 || topicHeadDecisions.length > 0)
+      && (mergedChat.length > 0 || mainStreams.length > 0 || piSession.chatApprovals.length > 0 || topicHeadDecisions.length > 0)
     ) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [mergedChat.length, frontStreams.length, streamTextLen, piSession.chatApprovals.length, topicHeadDecisions.length]);
+  }, [mergedChat.length, mainStreams.length, streamTextLen, piSession.chatApprovals.length, topicHeadDecisions.length]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -338,8 +346,8 @@ export function ChatView({
     [data.snapshot, data.scenes],
   );
   const streamedMessageIds = useMemo(
-    () => new Set(frontStreams.map(s => s.messageId).filter((id): id is MessageId => Boolean(id))),
-    [frontStreams],
+    () => new Set(mainStreams.map(s => s.messageId).filter((id): id is MessageId => Boolean(id))),
+    [mainStreams],
   );
   const activeWorkItems = useMemo(
     () => collectMainActiveWorkItems(data, workProgress, dismissedWorkKeys ?? EMPTY_DISMISSED),
@@ -434,7 +442,7 @@ export function ChatView({
       />
       <div className="chat-scroll scroller" ref={scrollRef} onScroll={handleScroll}>
         <div className="chat-stream">
-          {mergedChat.length === 0 && frontStreams.length === 0 ? (
+          {mergedChat.length === 0 && mainStreams.length === 0 ? (
             <ChatWelcomeEmpty onQuickSend={msg => void handleSend(msg)} />
           ) : (
             <>
@@ -468,15 +476,15 @@ export function ChatView({
                 />
               ))}
 
-              {frontStreams
-                .filter(draft => draft.messageId !== null || draft.text.trim().length > 0)
+              {mainStreams
+                .filter(draft => draft.messageId !== null || sanitizePublicAssistantText(draft.text).trim().length > 0)
                 .map(draft => {
                   const streamTraces = toolTraces.filter(
                     t => t.runId === draft.runId || (draft.messageId !== null && t.messageId === draft.messageId),
                   );
                   return (
                     <StreamingReplyCard
-                      key={draft.key} draft={draft} traces={streamTraces}
+                      key={draft.key} draft={draft} traces={streamTraces} unifiedPersona
                       teamPlanDepartments={data.snapshot.departments}
                       onOpenCreatedDepartment={dept => onPeekSpecialist(dept.head.id)}
                     />

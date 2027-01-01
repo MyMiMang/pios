@@ -14,6 +14,7 @@ import {
   type SelfHealEventLike, type SelfHealSignal,
 } from "./self-heal-format.ts";
 import { isActiveSupervisionIncident } from "./supervision-types.ts";
+import { isEscalatedMainBrainClientId, sanitizePublicAssistantText } from "./unified-persona.ts";
 import type {
   ApprovalDisplay, ChatItem, MissionProgressNote, StreamDraft, UnresolvedEffectItem,
 } from "./types.ts";
@@ -40,14 +41,10 @@ export function isInternalHandoffMessage(clientId: string): boolean {
     || parseMissionReceiptClientId(clientId) !== null;
 }
 
-function isBrainHandoffClientId(clientId: string | undefined): boolean {
-  if (!clientId) return false;
-  return clientId.startsWith("brain-escalate-") || clientId.startsWith("brain-supplement-");
-}
-
 export interface ExecutiveChatLaneState {
   readonly frontStreams: readonly StreamDraft[];
   readonly brainStreams: readonly StreamDraft[];
+  readonly escalatedBrainStreams: readonly StreamDraft[];
   readonly activeChatRunId: RunId | null;
   readonly brainRunning: boolean;
 }
@@ -70,6 +67,18 @@ export function resolveExecutiveChatLaneState(params: {
   );
 
   const msgById = new Map(snapshot.messages.map(m => [m.id, m]));
+  const runById = new Map(snapshot.running.map(r => [r.id, r]));
+  const escalatedBrainStreams = brainStreams.filter(s => {
+    if (s.missionId !== null) return false;
+    if (s.segmentId && s.segmentId !== segmentId) return false;
+    const run = runById.get(s.runId);
+    const msgId = s.messageId ?? (run?.target.kind === "chat" ? run.target.messageId : null);
+    if (!msgId) return false;
+    const msg = msgById.get(msgId);
+    if (!msg) return false;
+    if (msg.segmentId && msg.segmentId !== segmentId) return false;
+    return isEscalatedMainBrainClientId(msg.clientId);
+  });
   const brainRunIds = new Set(brainStreams.map(s => s.runId));
   const brainMsgIds = new Set(
     brainStreams.map(s => s.messageId).filter((id): id is MessageId => Boolean(id)),
@@ -80,7 +89,7 @@ export function resolveExecutiveChatLaneState(params: {
     if (brainRunIds.has(run.id) || brainMsgIds.has(run.target.messageId)) return true;
     const msg = msgById.get(run.target.messageId);
     if (!msg) return false;
-    return msg.chatLane === "brain" || isBrainHandoffClientId(msg.clientId);
+    return msg.chatLane === "brain" || isEscalatedMainBrainClientId(msg.clientId);
   };
 
   const activeExecRuns = snapshot.running.filter(
@@ -96,7 +105,7 @@ export function resolveExecutiveChatLaneState(params: {
     brainStreams.length > 0
     || activeExecRuns.some(r => r.target.kind === "mission" || isBrainChatRun(r));
 
-  return { frontStreams, brainStreams, activeChatRunId, brainRunning };
+  return { frontStreams, brainStreams, escalatedBrainStreams, activeChatRunId, brainRunning };
 }
 
 function missionUpdateText(
@@ -293,7 +302,7 @@ export function buildHostChatTimeline(params: {
           role: "gm",
           time: formatMessageClock(msg.createdAt),
           createdAt: msg.createdAt,
-          text: msg.content,
+          text: sanitizePublicAssistantText(msg.content),
           isVoiceReply: true,
           ...(tone === "warn" ? { proactiveTone: "warn" } : {}),
           ...lanePatch,
@@ -308,7 +317,7 @@ export function buildHostChatTimeline(params: {
         role: "gm",
         time: formatMessageClock(msg.createdAt),
         createdAt: msg.createdAt,
-        text: msg.content,
+        text: proactiveKind === "reminder" ? sanitizePublicAssistantText(msg.content) : msg.content,
         isSystemNotice: true,
         proactiveKind,
         ...(proactiveTone ? { proactiveTone } : {}),
@@ -346,13 +355,14 @@ export function buildHostChatTimeline(params: {
         ...(receiptStatusHint ? { receiptStatusHint } : {}),
       });
       for (const rep of msgReplies) {
+        const cleanReply = sanitizePublicAssistantText(rep.text);
         chat.push({
           id: `reply-${rep.runId}`,
           messageId: msg.id,
           role: "gm",
           time: formatMessageClock(rep.createdAt),
           createdAt: rep.createdAt,
-          text: rep.text || "项目已结项，详情见上方自动核验回执。",
+          text: cleanReply || "项目已结项，详情见上方自动核验回执。",
           gmModelLabel: formatModelWithThinking(rep.receipt.route.selected, catalog),
           receipt: rep.receipt,
           missionId: receiptMissionId,
@@ -401,13 +411,14 @@ export function buildHostChatTimeline(params: {
 
       visibleReplies.forEach((rep, idx) => {
         const isLast = idx === visibleReplies.length - 1;
+        const cleanReply = sanitizePublicAssistantText(rep.text);
         chat.push({
           id: `reply-${rep.runId}`,
           messageId: msg.id,
           role: "gm",
           time: formatMessageClock(rep.createdAt),
           createdAt: rep.createdAt,
-          text: rep.text || (effectiveMissionId ? "已安排对应小组开始推进这件事。" : "已收到并处理完成。"),
+          text: cleanReply || (effectiveMissionId ? "已安排对应小组开始推进这件事。" : "已收到并处理完成。"),
           gmModelLabel: formatModelWithThinking(rep.receipt.route.selected, catalog),
           receipt: rep.receipt,
           ...lanePatch,
@@ -512,7 +523,7 @@ export function buildHostChatTimeline(params: {
       role: "gm",
       time: formatMessageClock(rep.createdAt),
       createdAt: rep.createdAt,
-      text: rep.text,
+      text: sanitizePublicAssistantText(rep.text),
       gmModelLabel: formatModelWithThinking(rep.receipt.route.selected, catalog),
       receipt: rep.receipt,
       ...(rep.missionId ? { missionId: rep.missionId } : {}),
