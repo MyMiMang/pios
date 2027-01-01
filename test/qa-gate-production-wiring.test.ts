@@ -54,3 +54,74 @@ test("QA specialist session binds identity, read-only policy, target and superse
   assert(store.verifyQaGate(p.root.id, expected).ok);
   assert(!store.verifyQaGate(p.root.id, { ...expected, expectedCodeHead: input.codeHead }).ok);
 });
+
+import { acquireWriter, runtimeFiles } from "@pios/platform";
+import { createRuntime } from "@pios/runtime";
+import { createPiWorkspaceConfig } from "../packages/pi-adapter/src/index.ts";
+import { createGateway } from "../apps/desktop/gateway.ts";
+import { createMissionWorkspaces } from "../apps/desktop/mission-workspaces.ts";
+import { resolveQaRunPolicy } from "../apps/desktop/qa-target.ts";
+import { definitions } from "../apps/desktop/tool-definitions.ts";
+import { file, first } from "./company-support.ts";
+import { fixture } from "./support.ts";
+import { api, configure, model } from "./runtime-support.ts";
+
+for (const mode of ["clean", "missing", "changed"]) test(`QA gateway Git completion: ${mode}`, async t => {
+  const cleanup: (() => void)[] = [];
+  t.after(() => { for (const abort of cleanup) abort(); });
+  const { store } = harness(t), p = project(store, `QA-${mode}`);
+  const writer = acquireWriter(fixture(t));
+  t.after(() => writer.close());
+  const runtime = createRuntime(store.instanceId, runtimeFiles(writer));
+  for (const id of ["mock-api", "mock-cli"]) await configure(runtime, { ...api("http://127.0.0.1:1", "openai", [model("plain"), model("code", { supportsFast: true, exactThinkingLevels: ["high"] })]), id });
+  const ws = createMissionWorkspaces(writer.root, createPiWorkspaceConfig(writer));
+  const repo = mkdtempSync(resolve(".local/qa-git-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "-c", "commit.gpgSign=false", ...args],
+      { cwd: repo, encoding: "utf8", env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null" } });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  git("init"); git("commit", "--allow-empty", "-m", "base");
+  ws.bindForMission(p.root.id, p.root.title, repo, true);
+  const child = first(store.staffAndAssign(p.head.id, [{ task: { ...instruction("验收"), qaVerification: true }, hire: profile("验收") }]));
+  const qa = start(store, p.root, child);
+  function gateway(run: typeof qa) {
+    const role = store.getRoleVersion(run.roleVersionId), policy = resolveQaRunPolicy(store, run, role, ws);
+    const tools = allowedTools(role, run.target, [], policy), controller = new AbortController();
+    const session = runtime.createRunSession({ run, role, companyId: store.getCompany().id, tools, oneShot: false, ephemeral: false,
+      qaVerification: policy.qaVerification, abortSignal: controller.signal, assertLive() { assert.equal(store.getRun(run.id).state, "running"); } });
+    cleanup.push(() => session.abort());
+    const gw = createGateway(store, runtime, { run, controller, pending: new Set(), ended: Promise.resolve() }, new Map(), definitions(tools, new Map()), new Map(),
+      undefined, undefined, undefined, undefined, undefined, ws, undefined, undefined, undefined, undefined, policy.readonlySandboxVerified(tools), [qa.roleId]);
+    return { gw, call: async (name: string, args: Record<string, unknown>) => (await gw.invoke(session.context, name, args)).value };
+  }
+  const specialist = gateway(qa), head = gateway(p.head);
+  const record = (state: string) => specialist.call("qa.record", { state, evidence: state !== "passed" ? {} : {
+    device: "Mac", themes: ["light", "dark"], steps: ["切换"], expectedActual: "一致", evidenceRefs: ["qa/check.png"], counterexampleChecked: true, retestVerified: true } });
+  const dirty = join(repo, "new.txt");
+  if (mode !== "missing") {
+    await record("pending"); await record("testing");
+    writeFileSync(dirty, "change");
+    await assert.rejects(record("passed"), /dirty worktree/);
+    rmSync(dirty); await record("passed");
+  }
+  const result = store.submitArtifact(qa.id, file("验收记录")).id;
+  store.verifyArtifact(result, { level: "checked" }); store.finishRun(qa.id, result);
+  store.reviewTask(p.head.id, child.id, child.rev, "pass", "已核对");
+  const report = () => head.call("task.report", { result, completeMission: true });
+  writeFileSync(dirty, "change"); await assert.rejects(report(), /clean worktree/); rmSync(dirty);
+  if (mode === "clean") {
+    await report(); const disposition = head.gw.conclude();
+    assert(disposition.type === "complete_direct" && disposition.qaRequirement);
+    assert.equal(disposition.result, result);
+    return;
+  }
+  if (mode === "changed") git("commit", "--allow-empty", "-m", "next");
+  const blocked = { ok: false, reason: "mission_not_ready", error: "Current build has not passed QA" };
+  assert.deepEqual(await report(), blocked);
+  store.finishRun(p.head.id, result);
+  const gm = start(store, p.root);
+  store.reviewTask(gm.id, p.parent.id, p.parent.rev, "pass", "已核对");
+  assert.deepEqual(await gateway(gm).call("mission.complete", { result }), blocked);
+});
