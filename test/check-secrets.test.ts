@@ -80,7 +80,7 @@ test("literal bearer and high-risk quoted/unquoted token assignments, not variab
 });
 
 test("personal directories include unescaped and source-escaped Windows paths; placeholders are exact", () => {
-  for (const path of [home("realperson"), home("alice.private"), home("张三"), profile("realperson"),
+  for (const path of [["", "home", "realperson", "work"].join("/"), home("realperson"), home("alice.private"), home("张三"), profile("realperson"),
     profile("First Last", "\\\\"), profile("realperson", "/"), home("realperson").slice(0, -5)]) {
     assert.deepEqual(scanText(path, "README.md"), [{ file: "README.md", line: 1, rule: "personal-path" }]);
   }

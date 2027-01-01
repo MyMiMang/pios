@@ -19,16 +19,17 @@ const rules = [
 ];
 
 const placeholders = new Set([
-  "demo", "test", "test_user", "alice", "bob", "boss", "example", "user", "username", "runner",
+  "kasm-user", "demo", "test", "test_user", "alice", "bob", "boss", "example", "user", "username", "runner",
   "placeholder", "your-user", "your-username", "<user>", "<username>", "<your_username>", "shared", "public",
   "你", "用户名", "你的名字", "你的用户名", "…", "...",
 ]);
-const homePattern = /(?:\/Users\/|[a-z]:\\+Users\\+)([^\\/\r\n"'`:|,;]+?)(?=[\\/"'`,;]|$)/gi;
+const homePattern = /(?:\/home\/|\/Users\/|[a-z]:\\+Users\\+)([^\\/\r\n"'`:|,;]+?)(?=[\\/"'`,;]|$)/gi;
 
 // Only exact, reviewed synthetic lines in their original files. A change anywhere
 // on a line revokes its exception. Never exempt a directory, test or scanner file.
 // Fingerprint: SHA-256 of trimmed UTF-8 line, base64url.
 const fixtures = new Map([
+  ["test/learning-promotion.test.ts", ["5iBxqU25RJfqRfoR2SbF83pLNj8mQQiRsT7uV2uIf2I"]],
   ["test/audit-batch1-hardening.test.ts", [ // 267, 273 at 50f8343
     "6-XM6uRk7XGj5sY-cbDhtbDMebSudRCIBfIQXp-DTd8",
     "r-N94z5Rz-G0UJnGt6kmqjgOBGWhiXBGb8rh2dVm9YM",

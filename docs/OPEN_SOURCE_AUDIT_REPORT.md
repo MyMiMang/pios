@@ -76,7 +76,7 @@
 除 `scripts/check-secrets.mjs` 的 11 项默认规则外，另对全历史 2,649 个 blob 执行了补充交叉扫描：
 - **SSH 私钥/公钥、npm 令牌（`npm_`）、PyPI 令牌（`pypi-`）、GitLab PAT（`glpat-`）、PGP 私钥块**：**全部 0 命中**。
 - **X.509 证书标记**：仅 `packages/platform/src/desktop-boot.ts:37` 的格式校验正则表达式，无真实证书。
-- **Linux `/home/` 路径**：仅命中 Kasm 通用容器目录 `/home/kasm-user/Desktop/PiOS-Exchange`（5 个相关代码/文档文件）与合成测试样例 `/home/sample/work`（`test/learning-promotion.test.ts:14`），无真实个人账户路径。
+- **Linux 用户目录**：现已纳入自动扫描。Kasm 容器通用账户与占位账户按规则放行，`test/learning-promotion.test.ts:14` 合成路径按文件及整行摘要豁免。
 - **外部邮箱域名扫描**：除 `.local` / `example.*` / `invalid.test` / `github.com` / `registry.npmjs.org` 外，仅在 `test/runtime-cli-identity.test.ts:16` 检出 1 处第三方风格测试邮箱样例（`<REDACTED_GMAIL_ADDRESS>`）。
 
 ### 3. 历史大文件 Top 10（按路径去重最大 Blob 降序）
