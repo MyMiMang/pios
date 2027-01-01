@@ -2,6 +2,9 @@
 路径均相对仓库根。工作区包的入口为各自 `src/index.ts`，桌面侧车用显式相对导入，暂存后不依赖开发工作区链接。
 | 目录或文件 | 责任与依赖 |
 | --- | --- |
+| `apps/desktop/src-tauri/src/bin/pios_watchdog.rs`、`bin/watchdog/{mod,transaction,private,process,uds}.rs` | V4.1 私有单写锁、进程身份与 SQLite 锁探测、试启动握手、提交裁决及回交恢复 |
+| `apps/desktop/src-tauri/src/bin/watchdog/{digest,swap,tests}.rs` | 跨端包摘要、macOS 同卷原子交换、隔离双向交换与套接字回归 |
+| `apps/desktop/src-tauri/src/release_trial.rs` | 候选壳早期登记、回滚拦截及向侧车透传受限事务标识 |
 | `package.json`、`package-lock.json`、`.npmrc`、`tsconfig*.json` | 八个工作区、依赖闭包、安装行为和严格类型配置 |
 | `packages/contracts/src/product.json`、`product.ts`、`hard-guard/ports.json` | 产品事实、配置校验、禁止端口及冻结入口 |
 | `packages/contracts/src/organization.ts` | 品牌化 ID、模型池、技术保护常量、部门、岗位及不可变版本 |

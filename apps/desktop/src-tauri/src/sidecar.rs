@@ -88,7 +88,8 @@ impl Sidecar {
         cmd.arg(dir.join("apps").join("desktop").join("sidecar.ts"))
             .current_dir(dir).env_clear()
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        // A host may only restrict the transport; it cannot supply mirrors, CLIs or credentials.
+        #[cfg(target_os = "macos")]
+        if home_override.is_none() { crate::release_trial::forward(&mut cmd)?; }
         let p = protocol::product();
         let offline = p.offline_key();
         if home_override.is_some() || env::var(&offline).as_deref() == Ok("1") {
@@ -103,7 +104,6 @@ impl Sidecar {
                 }
             }
         }
-        // Override only this child. Concurrent tests must never change the parent's environment.
         for key in ["HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME"] {
             if let Some(home) = home_override {
                 cmd.env(key, home);

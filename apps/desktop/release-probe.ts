@@ -2,10 +2,10 @@ import { randomBytes } from "node:crypto";
 import { accessSync, constants } from "node:fs";
 import { join } from "node:path";
 import { CURRENT_SCHEMA_VERSION, openCompanyWithWriter, readReleaseRecoveryPlanReadOnly } from "../../packages/company/src/index.ts";
-import { BUNDLE_DIGEST_FORMAT, isValidUpdateTxId, PRODUCT_MANIFEST as product, UPDATE_DIR_NAME, UPDATE_TRIAL_LEASE_FILE,
+import { BUNDLE_DIGEST_FORMAT, isValidUpdateTxId, validPort, PRODUCT_MANIFEST as product, UPDATE_DIR_NAME, UPDATE_TRIAL_LEASE_FILE,
   updateDecisionFileName, updateSealedFileName, type ReleaseDecisionRecord, type ReleaseSealedRecord, type ReleaseTrialLease,
   type ReleaseTrialProbeReply, type ReleaseTrialPrepareReply, type ReleaseTrialCommitReply, type ReleaseTrialAbortReply } from "../../packages/contracts/src/index.ts";
-import { computeBundleDigest, acquireWriter, readPrivateJson, readRootIdentityReadOnly, startIpc, type CommandHandler, type Fixture, type Writer } from "../../packages/platform/src/index.ts";
+import { computeBundleDigest, acquireWriter, readPrivateJson, readRootIdentityReadOnly, routeInternalCommands, startIpc, type CommandHandler, type Fixture, type Writer } from "../../packages/platform/src/index.ts";
 import { startHost } from "./host.ts";
 import { resolveTargetMacApp } from "./app-restart.ts";
 import { startOwnerSocket } from "./owner-socket.ts";
@@ -46,7 +46,14 @@ export async function startReleaseProbeSidecar(txId: string, fixture?: Fixture, 
   let router: CommandHandler | undefined, writer: Writer | undefined;
   let host: Awaited<ReturnType<typeof startHost>> | undefined, owner: Awaited<ReturnType<typeof startOwnerSocket>> | undefined;
   let closing = false, promoting = false, pending: Promise<Awaited<ReturnType<typeof startHost>>> | undefined;
-  const ipc = await startIpc(instanceId, bootId, async (...args) => router ? router(...args) : { ok: false, code: "denied" });
+  let witnessPort: number | undefined;
+  const trialRouter = routeInternalCommands(async () => ({ ok: false, code: "ipc_restarting", retryAfterMs: 300 }), (boot, port) => {
+    if (!validPort(port) || port === boot.port) return "bad_request";
+    if (witnessPort !== undefined) return "conflict";
+    witnessPort = port;
+    return "bound";
+  });
+  const ipc = await startIpc(instanceId, bootId, (...args) => (router ?? trialRouter)(...args));
   async function close() {
     closing = true;
     if (pending) await pending.catch(() => {});
@@ -84,9 +91,17 @@ export async function startReleaseProbeSidecar(txId: string, fixture?: Fixture, 
           return { ok: false, code: "denied" };
         verify(); promoting = true;
         try {
+          let binding: ReturnType<CommandHandler> | undefined;
           pending = startHost(fixture, undefined, undefined, undefined, undefined, undefined, undefined,
-            { nativeWitness: true, ...(stop ? { requestExit: stop } : {}), trial: { writer, bundle, ipc, bind(fn) { router = fn; } } });
+            { nativeWitness: true, ...(stop ? { requestExit: stop } : {}), trial: { writer, bundle, ipc, bind(fn) {
+              router = fn;
+              if (witnessPort === undefined) return;
+              const port = witnessPort;
+              witnessPort = undefined;
+              binding = fn({ kind: "internal.host_witness.bind", port }, new AbortController().signal, ipc.bootstrap);
+            } } });
           host = await pending;
+          if (binding && !(await binding).ok) throw Error("witness_bind_failed");
           setImmediate(() => { void owner?.close(); });
           return { ok: true, value: { ok: true, txId, bootId, ...host.recovery } satisfies ReleaseTrialCommitReply };
         } catch (error) { setImmediate(() => { void close().finally(stop); }); throw error; }

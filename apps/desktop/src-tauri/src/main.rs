@@ -15,6 +15,8 @@ mod native_notify;
 mod ipc_policy;
 mod ipc_transport;
 mod protocol;
+#[cfg(target_os = "macos")]
+mod release_trial;
 mod session;
 mod sidecar;
 mod sidecar_log;
@@ -194,6 +196,8 @@ fn send_native_notification(window: tauri::WebviewWindow, title: String, body: S
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    if release_trial::start().is_err() { std::process::exit(1); }
     #[cfg(target_os = "windows")]
     win32_ffi::configure_dpi();
     tauri::Builder::default()

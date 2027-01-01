@@ -6,12 +6,13 @@ import { createReleaseBridge, createReleaseManager } from "../apps/desktop/relea
 import { startReleaseProbeSidecar } from "../apps/desktop/release-probe.ts";
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { commandProof } from "../packages/platform/src/business.ts";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openCompany, openCompanyWithWriter } from "@pios/company";
-import { PRODUCT_MANIFEST } from "@pios/contracts";
+import { BUSINESS_PATH, PRODUCT_MANIFEST, type PrivateBootstrap } from "@pios/contracts";
 import { acquireWriter, companyFile, computeBundleDigest, computeBundleDigestFromEntries } from "@pios/platform";
 import { action, binding, brief, chat, first, formation, omitSixteenth, pool, profile, start } from "./company-support.ts";
 import { fixture as makeFixture } from "./support.ts";
@@ -144,6 +145,20 @@ function socket<T>(root: string, command: object, badToken = false) {
     });
   });
 }
+async function bindWitness(boot: PrivateBootstrap, port: number | string) {
+  const origin = PRODUCT_MANIFEST.desktopOrigin, nonce = randomBytes(32).toString("hex"), stamp = String(Date.now());
+  const body = Buffer.from(JSON.stringify({ kind: "internal.host_witness.bind", port }));
+  const res = await fetch(`http://${PRODUCT_MANIFEST.host}:${boot.port}${BUSINESS_PATH}`, {
+    method: "POST", body, signal: AbortSignal.timeout(3000), headers: {
+      Origin: origin, "Content-Type": "application/json", "X-Pios-Challenge": nonce, "X-Pios-Time": stamp,
+      Authorization: "Pios-HMAC " + commandProof(boot, "command", origin, nonce, stamp, body),
+    },
+  });
+  const raw = Buffer.from(await res.arrayBuffer());
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("x-pios-proof"), commandProof(boot, "result", origin, nonce, stamp, raw, res.status));
+  return JSON.parse(raw.toString());
+}
 async function trial(t: TestContext) {
   const data = await sealedFixture(t), { fixture, txId, seal, dir, plan } = data;
   const { root } = fixture, challenge = "challenge-" + txId;
@@ -175,7 +190,12 @@ async function trial(t: TestContext) {
 test("V4.1 试启动独占准备，仅有效决定可提交；原 IPC 切换、排队重放和恢复幂等", { skip: process.platform === "win32" }, async t => {
   const { dir, txId, service, call, bootId, seal, fixture, file, receipt, actionKey } = await trial(t);
   const business = commandClient(service.bootstrap);
-  assert.equal((await business({ kind: "system.lifecycle.status" })).ok, false);
+  const boot = service.bootstrap, port = boot.port === 41234 ? 41235 : 41234;
+  for (const invalid of [0, 65536, 2.5, String(port), boot.port, first(PRODUCT_MANIFEST.forbiddenLegacyPorts)])
+    assert.deepEqual(await bindWitness(boot, invalid), { ok: false, code: "bad_request" });
+  assert.deepEqual(await bindWitness(boot, port), { ok: true });
+  assert.deepEqual(await bindWitness(boot, port), { ok: false, code: "conflict" });
+  assert.deepEqual(await business({ kind: "system.lifecycle.status" }), { ok: false, code: "ipc_restarting", retryAfterMs: 300 });
   assert.equal((await call("commit")).code, "denied");
   const decision = { version: 1, txId, outcome: "committed", decidedBy: "watchdog", bootId, reason: "ok",
     buildId: seal.newBuild, buildFingerprint: seal.newFingerprint, decidedAt: Date.now() };
@@ -187,6 +207,7 @@ test("V4.1 试启动独占准备，仅有效决定可提交；原 IPC 切换、�
   writePrivateJsonAtomic(path, decision);
   const reply = await call<ReleaseTrialCommitReply>("commit");
   assert.deepEqual(reply.value, { ok: true, txId, bootId, resumedMissions: 2, preservedApprovals: 1, replayedInputs: 1 });
+  assert.deepEqual(await bindWitness(boot, port), { ok: false, code: "conflict" });
   const state = await business({ kind: "system.lifecycle.status" });
   assert(state.ok); assert.equal(state.value.lastUpdate?.outcome, "committed");
   assert.equal(readPrivateJson<{bootId:string}>(join(fixture.root, "ctl", "ctl.json"))?.bootId, bootId);
