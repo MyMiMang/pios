@@ -12,10 +12,8 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-
 const FAILED: &str = "unavailable";
 const GRACEFUL: Duration = Duration::from_secs(8);
-
 pub(crate) fn normalize_runtime_dir(dir: &Path) -> PathBuf {
     #[cfg(windows)]
     if let Some(drive) = dir.to_str().and_then(|s| s.strip_prefix(r"\\?\"))
@@ -27,24 +25,21 @@ pub struct Sidecar {
     child: Mutex<Option<OwnedChild>>,
     transport: std::sync::Arc<IpcTransport>,
 }
-
 struct OwnedChild {
     child: Child,
     #[cfg(windows)]
-    _job: Option<crate::win32_job::Job>,
+    job: Option<crate::win32_job::Job>,
     drains: Vec<JoinHandle<()>>,
     stop: sidecar_log::Stop,
     bridge: Option<WitnessBridge>,
     ready: bool,
 }
-
 impl Sidecar {
     pub fn start(
         dir: &Path, diagnostics: &Diagnostics, deadline: Instant, previous: Option<&Identity>,
     ) -> Result<(std::sync::Arc<Self>, Identity), &'static str> {
         Self::start_at(dir, None, diagnostics, deadline, previous)
     }
-
     pub(super) fn start_at(
         dir: &Path, home: Option<&Path>, diagnostics: &Diagnostics, deadline: Instant,
         previous: Option<&Identity>,
@@ -55,7 +50,8 @@ impl Sidecar {
             return Err("identity_mismatch");
         }
         let bridge = child.bind_witness(deadline);
-        if !child.is_alive() || Instant::now() >= deadline { return Err(FAILED); }
+        if !child.is_alive() { return Err(FAILED); }
+        remaining(deadline, Duration::from_secs(1))?;
         let owned = child.child.get_mut().map_err(|_| FAILED)?.as_mut().ok_or(FAILED)?;
         owned.bridge = bridge;
         owned.ready = true;
@@ -64,7 +60,6 @@ impl Sidecar {
         }
         Ok((std::sync::Arc::new(child), identity))
     }
-
     fn bind_witness(&self, deadline: Instant) -> Option<WitnessBridge> {
         let bridge = WitnessBridge::start(self.transport.boot.witness_auth().ok()?, deadline).ok()?;
         let command = serde_json::json!({"kind": WITNESS_BIND, "port": bridge.port()});
@@ -75,14 +70,12 @@ impl Sidecar {
             _ => None,
         }
     }
-
     #[cfg(test)]
     fn launch_with_home(dir: &Path, home_override: Option<&Path>) -> Result<Self, &'static str> {
         let mut sidecar = Self::spawn(dir, home_override, &Diagnostics::disabled(), Instant::now() + Duration::from_secs(if cfg!(windows) { 35 } else { 10 }))?;
         sidecar.child.get_mut().map_err(|_| FAILED)?.as_mut().ok_or(FAILED)?.ready = true;
         Ok(sidecar)
     }
-
     fn spawn(dir: &Path, home_override: Option<&Path>, diagnostics: &Diagnostics, deadline: Instant) -> Result<Self, &'static str> {
         let dir = normalize_runtime_dir(dir);
         let node = dir.join(if cfg!(windows) { "node.exe" } else { "node" });
@@ -134,7 +127,7 @@ impl Sidecar {
         let child = cmd.spawn().map_err(|_| FAILED)?;
         let mut owned = OwnedChild {
             #[cfg(windows)]
-            _job: crate::win32_job::Job::attach(&child),
+            job: crate::win32_job::Job::attach(&child),
             child, drains: Vec::new(),
             stop: sidecar_log::Stop::default(), bridge: None, ready: false,
         };
@@ -192,7 +185,7 @@ impl Sidecar {
 
 fn remaining(deadline: Instant, maximum: Duration) -> Result<Duration, &'static str> {
     let left = deadline.saturating_duration_since(Instant::now()).min(maximum);
-    if left.is_zero() { Err(FAILED) } else { Ok(left) }
+    if left.is_zero() { Err(crate::ipc_policy::IPC_TIMEOUT) } else { Ok(left) }
 }
 
 fn read_parent(stdout: impl Read, tx: mpsc::SyncSender<Result<protocol::ParentFrame, &'static str>>) {
@@ -231,6 +224,8 @@ impl Drop for OwnedChild {
             }
             thread::sleep(left.min(Duration::from_millis(25)));
         }
+        #[cfg(windows)]
+        drop(self.job.take());
         self.stop.finish();
         for drain in self.drains.drain(..) { let _ = drain.join(); }
     }
@@ -247,6 +242,10 @@ pub(super) mod tests {
         path::{Path, PathBuf},
     };
 
+    #[test]
+    fn elapsed_start_budget_is_timeout() {
+        assert_eq!(super::remaining(Instant::now(), std::time::Duration::from_secs(1)), Err(crate::ipc_policy::IPC_TIMEOUT));
+    }
     #[test]
     fn runtime_drive_prefix_only() {
         let plain = Path::new(r"C:\PiOS\runtime"); let verbatim = Path::new(r"\\?\C:\PiOS\runtime");
