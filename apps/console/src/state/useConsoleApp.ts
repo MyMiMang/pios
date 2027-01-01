@@ -5,9 +5,10 @@ import type {
 } from "@pios/contracts";
 import { CHANNEL_CATALOG, deriveExecutiveModelCatalog, findCatalogModel, formatThinkingLabel } from "../api/catalog.ts";
 import { bootstrapConsoleHost } from "../api/client.ts";
-import { isConsoleApiError } from "../api/ipc-errors.ts";
+import { isConsoleApiError, parseRawInvokeError } from "../api/ipc-errors.ts";
 import { saveBase64File } from "../api/native-bridge.ts";
 import type { RemoteWebInfo } from "../api/remote-web-client.ts";
+export { shouldSuppressStartupGateBlocked } from "../api/system-lifecycle-format.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type { ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref } from "../api/types.ts";
 import { scrollToSettingsAnchor, type ActiveHostActionsByRun } from "../api/voice-control.ts";
@@ -17,7 +18,7 @@ import { useDemoActions } from "./useDemoActions.ts";
 import { useDesktopActions } from "./useDesktopActions.ts";
 import { useHeadDecisionActions } from "./useHeadDecisionActions.ts";
 import { useHindsightActions } from "./useHindsightActions.ts";
-import { useHostLiveSync } from "./useHostLiveSync.ts";
+import { useHostLiveSync, useSystemLifecycleGuard } from "./useHostLiveSync.ts";
 import { useLearningActions } from "./useLearningActions.ts";
 import { useModelWorkbenchActions } from "./useModelWorkbenchActions.ts";
 import { useOptimisticChat } from "./useOptimisticChat.ts";
@@ -111,6 +112,9 @@ export function useConsoleApp() {
 
   const resync = useResyncHandlers({ transport, setData, syncSelectionDefaults, setMemorySyncSeq, showToast });
   const { refreshProjection, refreshScenes, handleApiError } = resync;
+  const hasDataRef = useRef(false);
+  hasDataRef.current = Boolean(data);
+  const lifecycle = useSystemLifecycleGuard({ transport, machine: resync.liveSyncMachine, showToast, startupRecovering: gate.state === "checking" && Boolean(gate.recoveringRestart) });
 
   const handleRemoteAuthLost = useCallback((info: RemoteWebInfo) => {
     setData(null); setSettingsOpen(false);
@@ -121,21 +125,33 @@ export function useConsoleApp() {
     });
   }, []);
 
-  const verifyHost = useCallback(async () => {
-    setGate({ state: "checking" });
+  const verifyHost = useCallback(async (manual = true) => {
+    if (manual) lifecycle.resetStartupRetry(true);
+    if (!hasDataRef.current) setGate({ state: "checking" });
+    const deferIfRestarting = (code: Parameters<typeof lifecycle.handleStartupFailure>[0], retryMs?: number): boolean => {
+      if (!lifecycle.handleStartupFailure(code, retryMs, hasDataRef.current, () => void verifyHost(false))) return false;
+      if (!hasDataRef.current) setGate({ state: "checking", recoveringRestart: true });
+      return true;
+    };
     const status = await bootstrapConsoleHost({ onRemoteUnauthorized: handleRemoteAuthLost });
+    if (status.state === "blocked" && deferIfRestarting(status.errorCode, status.retryAfterMs)) return;
     setGate(status);
     if (status.state === "ready") {
-      try { const proj = await status.transport.load(); setData(proj); syncSelectionDefaults(proj); }
-      catch (err) {
+      try {
+        const proj = await status.transport.load();
+        lifecycle.resetStartupRetry(false); setData(proj); syncSelectionDefaults(proj); void lifecycle.refreshLifecycle(status.transport);
+      } catch (err) {
         if (status.remoteSession && isConsoleApiError(err) && err.code === "unauthorized") return;
-        setGate({ state: "blocked" });
+        const errCode = isConsoleApiError(err) ? err.code : parseRawInvokeError(err).code;
+        if (deferIfRestarting(errCode, isConsoleApiError(err) ? err.retryAfterMs : undefined)) return;
+        setGate({ state: "blocked", errorCode: errCode });
         if (isConsoleApiError(err)) showToast(err.userMessage);
       }
     }
-  }, [handleRemoteAuthLost, syncSelectionDefaults, showToast]);
+  }, [handleRemoteAuthLost, syncSelectionDefaults, showToast, lifecycle.handleStartupFailure, lifecycle.refreshLifecycle, lifecycle.resetStartupRetry]);
 
-  useEffect(() => { void verifyHost(); }, [verifyHost]);
+  useEffect(() => { void verifyHost(false); }, [verifyHost]);
+  useEffect(() => { if (settingsOpen && settingsTab === "about") void lifecycle.refreshLifecycle(); }, [settingsOpen, settingsTab, lifecycle.refreshLifecycle]);
 
   const missionSignature = useMemo(
     () => (data?.snapshot.missions ?? []).map(m => `${m.id}:${m.controlState}:${m.epoch}`).join("|"),
@@ -164,6 +180,7 @@ export function useConsoleApp() {
     onPermissionsChanged: permissions.handleChanged, onChatApproval: resync.onChatApproval,
     onToolTrace: coordination.handleToolTrace, onWorkProgress: coordination.handleWorkProgress,
     onStageCard: stageCards.handleStageCardFrame, onHostActionsChange: setActiveHostActions,
+    onSystemLifecycle: lifecycle.applyLifecycle, onSystemLifecycleRefresh: lifecycle.refreshLifecycle,
   });
 
   const currentSegmentId = data?.snapshot.company.segmentId ?? null;
@@ -425,6 +442,8 @@ export function useConsoleApp() {
 
   return {
     gate, data, activeStreams, activeHostActions, coordination, stageCards, toolTraces: coordination.toolTraces, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop, piSession, piSettings, phase3,
+    systemLifecycle: lifecycle.rawLifecycle, effectiveSystemLifecycle: lifecycle.effectiveLifecycle,
+    dismissedRollbackKey: lifecycle.dismissedRollbackKey, dismissRollbackBanner: lifecycle.dismissRollback,
     view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
     drawerOpen, setDrawerOpen, exampleMenuOpen, setExampleMenuOpen,
     selectedRoleId, setSelectedRoleId, selectedArtifactId, setSelectedArtifactId,

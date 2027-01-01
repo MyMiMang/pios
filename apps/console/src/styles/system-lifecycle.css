@@ -1,0 +1,109 @@
+/* Restrained 32px hairline SystemLifecycleBanner & About update history (zero-reflow motion) */
+
+.sl-banner {
+  flex-shrink: 0;
+  width: 100%;
+  border-bottom: 1px solid var(--border-hairline);
+  background-color: var(--bg-rail);
+  color: var(--text-secondary);
+  font-size: var(--text-meta);
+  line-height: 1.4;
+  z-index: 25;
+  transition:
+    opacity var(--dur-fast) var(--ease-apple),
+    transform var(--dur-fast) var(--ease-apple),
+    background-color var(--dur-fast) var(--ease-snappy),
+    border-color var(--dur-fast) var(--ease-snappy),
+    color var(--dur-fast) var(--ease-snappy);
+}
+.sl-banner--warn {
+  background-color: var(--warn-soft);
+  border-bottom-color: var(--warn-border);
+  color: var(--text-primary);
+}
+.sl-banner[data-state="exiting"] { opacity: 0; transform: translateY(-2px); pointer-events: none; }
+.sl-banner:has(+ .gate-shell) { position: fixed; top: 0; left: 0; right: 0; }
+
+.sl-banner-row {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 14px;
+}
+
+.sl-banner-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+.sl-banner-dot--info { background-color: var(--accent); animation: sl-dot-pulse var(--dur-ambient) ease-in-out infinite; }
+.sl-banner-dot--warn { background-color: var(--warn); }
+
+.sl-banner-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-banner-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+.sl-banner-link,
+.sl-banner-dismiss {
+  padding: 2px 8px;
+  border-radius: var(--r-xs);
+  font-size: var(--text-meta);
+  color: var(--text-primary);
+  border: 1px solid transparent;
+  background-color: transparent;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-instant) var(--ease-snappy),
+    border-color var(--dur-instant) var(--ease-snappy),
+    color var(--dur-instant) var(--ease-snappy);
+}
+.sl-banner-link:hover,
+.sl-banner-dismiss:hover { background-color: var(--bg-hover); }
+.sl-banner-dismiss { border-color: var(--warn-border); }
+
+.sl-banner-detail {
+  margin: 0;
+  padding: 8px 14px 10px 28px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-meta);
+  animation: sl-detail-fade var(--dur-fast) var(--ease-apple) both;
+}
+.sl-detail-item { display: flex; align-items: baseline; gap: 10px; }
+.sl-detail-item dt { width: 56px; flex-shrink: 0; color: var(--text-tertiary); }
+.sl-detail-item dd { margin: 0; color: var(--text-secondary); min-width: 0; overflow-wrap: anywhere; }
+
+/* About panel flat update history (hairline rows, zero nested card boxes) */
+.sl-history-empty { padding: 12px 0 4px; font-size: 12.5px; color: var(--text-secondary); line-height: 1.55; }
+.sl-history-list { list-style: none; margin: 0; padding: 0; }
+.sl-history-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 0;
+  border-top: 1px solid var(--line-subtle);
+}
+.sl-history-row:first-child { border-top: none; padding-top: 6px; }
+.sl-history-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.sl-history-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--text-primary); }
+.sl-history-time { font-size: var(--text-meta); color: var(--text-tertiary); }
+.sl-history-meta { font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; }
+
+@keyframes sl-dot-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@keyframes sl-detail-fade {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 640px) {
+  .sl-banner-text { white-space: normal; }
+  .sl-banner-detail { padding-left: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sl-banner-dot--info,
+  .sl-banner-detail { animation: none; }
+  .sl-banner,
+  .sl-banner[data-state="exiting"] { transform: none; transition-duration: var(--dur-reduced); }
+}

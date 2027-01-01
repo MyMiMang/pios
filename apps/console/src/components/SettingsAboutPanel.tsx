@@ -1,7 +1,18 @@
-import { PRODUCT_MANIFEST as product } from "@pios/contracts";
+import { PRODUCT_MANIFEST as product, type SystemLifecycleState } from "@pios/contracts";
+import {
+  formatLifecyclePolicySummary,
+  formatUpdateHistoryItem,
+} from "../api/system-lifecycle-format.ts";
 import { SettingHelpTip } from "./SettingHelpTip.tsx";
 
-export function SettingsAboutPanel() {
+export interface SettingsAboutPanelProps {
+  readonly systemLifecycle?: SystemLifecycleState | null | undefined;
+}
+
+export function SettingsAboutPanel({ systemLifecycle = null }: SettingsAboutPanelProps) {
+  const policyView = formatLifecyclePolicySummary(systemLifecycle?.policy);
+  const recentUpdates = (systemLifecycle?.recentUpdates ?? []).map(formatUpdateHistoryItem);
+
   return (
     <>
       <div className="settings-page-head">
@@ -30,18 +41,26 @@ export function SettingsAboutPanel() {
           </div>
           <span className="tag tag-ok">已隔离</span>
         </div>
-        <div className="set-row">
+        <div className="set-row" data-lifecycle-policy-row="true">
           <div>
             <div className="set-row-name">
-              <span>自动更新</span>
+              <span>安全无人升级</span>
               <SettingHelpTip
-                label="自动更新说明"
-                text="默认不启用后台静默自动更新，版本变更完全由你本人决定。"
+                label="安全无人升级说明"
+                text="更新前先排空并保存所有在途任务检查点；新版本启动自检不通过时会自动退回上一版本并恢复任务续跑。"
               />
             </div>
-            <div className="set-row-desc">不静默升级，版本变更由你决定</div>
+            <div className="set-row-desc">
+              {policyView.summaryText}
+              {policyView.quarantineCount > 0 && `（已隔离 ${policyView.quarantineCount} 个异常版本，避免重复切换）`}
+            </div>
           </div>
-          <span className="tag">已禁用</span>
+          <span
+            className={policyView.badgeTone === "ok" ? "tag tag-ok" : "tag"}
+            data-lifecycle-policy-badge="true"
+          >
+            {policyView.badgeText}
+          </span>
         </div>
         <div className="set-row">
           <div>
@@ -56,6 +75,51 @@ export function SettingsAboutPanel() {
           </div>
           <span className="tag">开源</span>
         </div>
+      </section>
+
+      <section className="set-card" data-update-history-section="true">
+        <div className="set-card-title">
+          <span>最近更新与回退记录</span>
+          <span className="tag">{recentUpdates.length > 0 ? `共 ${recentUpdates.length} 条` : "暂无记录"}</span>
+        </div>
+        {recentUpdates.length === 0 ? (
+          <div className="sl-history-empty" data-update-history-empty="true">
+            暂无升级或回退记录。后续完成安全更新、自动回退或顺延切换时，会在这里留存时间、版本与任务续跑摘要。
+          </div>
+        ) : (
+          <ul className="sl-history-list" data-update-history-list="true">
+            {recentUpdates.map(item => (
+              <li
+                key={item.txId}
+                className="sl-history-row"
+                data-update-record={item.txId}
+                data-update-outcome={item.outcome}
+              >
+                <div className="sl-history-main">
+                  <div className="sl-history-head">
+                    <strong>{item.versionText}</strong>
+                    <span className="sl-history-time">{item.timeText}</span>
+                  </div>
+                  <div className="sl-history-meta">
+                    {item.reasonText} · {item.resumedText}
+                    {item.quarantined && " · 异常版本已隔离"}
+                  </div>
+                </div>
+                <span
+                  className={
+                    item.outcomeTone === "ok"
+                      ? "tag tag-ok"
+                      : item.outcomeTone === "warn"
+                        ? "tag tag-warn"
+                        : "tag"
+                  }
+                >
+                  {item.outcomeLabel}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </>
   );

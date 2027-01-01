@@ -7,12 +7,13 @@ import type {
   MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary,
   PiSkillCatalog, PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId,
   RoleProfile, RoleView, RuleBook, RunId, RuntimeQuotaRefreshResult, RuntimeView, SegmentId, SettingsChange, SkillImportInput,
-  SkillImportResult, SkillSummary, SkillVersion, StreamPage, TextPreview, ToolCapabilities,
+  SkillImportResult, SkillSummary, SkillVersion, StreamPage, SystemLifecycleState, TextPreview, ToolCapabilities,
   ToolPolicy, ToolSwitches, VideoFramesResult, WorkerScene,
 } from "@pios/contracts";
 import type { CoordinationTransport } from "./coordination-client.ts";
 import type { HeadDecisionsTransport } from "./host-head-decisions.ts";
 import type { RemotePeerTransport } from "./host-remote.ts";
+import type { ConsoleErrorCode } from "./ipc-errors.ts";
 import type { PrivateScopeOption } from "./learning-format.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
 import type { PiExtrasTransport } from "./pi-extras-types.ts";
@@ -485,13 +486,14 @@ export interface ConsoleTransport {
   switchAgyAccount(accountId: string): Promise<ConsoleProjection>;
   pauseAll(): Promise<ConsoleProjection>;
   resumeAll(): Promise<ConsoleProjection>;
+  getSystemLifecycleStatus?(): Promise<SystemLifecycleState>;
   loadScenario?(scenario: "default" | "empty" | "onboarding"): Promise<ConsoleProjection>;
 }
 
 export type HostGateStatus =
-  | { readonly state: "checking" }
+  | { readonly state: "checking"; readonly recoveringRestart?: boolean }
   | { readonly state: "external" }
-  | { readonly state: "blocked" }
+  | { readonly state: "blocked"; readonly errorCode?: ConsoleErrorCode; readonly retryAfterMs?: number }
   | { readonly state: "remote_pair"; readonly remoteInfo: RemoteWebInfo; readonly reason?: string }
   | {
     readonly state: "ready";
