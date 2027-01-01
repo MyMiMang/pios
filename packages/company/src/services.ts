@@ -85,10 +85,12 @@ export function services(base: Ledger) {
   } };
   const sealed = () => !!find(l, "SELECT 1 FROM release_attempt WHERE phase='sealed' LIMIT 1");
   if (!sealed()) expireTrials(l);
-  function bind<A extends unknown[], R>(op: (ledger: Ledger, ...args: A) => R, mode: "query" | "command" | "file") {
+  function bind<A extends unknown[], R>(op: (ledger: Ledger, ...args: A) => R, mode: "query" | "command" | "file" | "inbox") {
     return (...args: A): R => {
       requireThat(l.db.isOpen && !l.db.isTransaction, "Store closed or reentrant");
-      if (!sealed()) {
+      // Freeze approval/mission mutations until recovery; keep durable inbox admission live.
+      if (sealed()) requireThat(mode === "query" || mode === "inbox", "release_already_sealed");
+      else {
         expireDue(l);
         reconcileStaleCards(l);
       }
@@ -169,13 +171,13 @@ export function services(base: Ledger) {
         content: confirmText, segmentId: accepted.message.segmentId, replyToId: accepted.message.id });
       return { message: accepted.message, acknowledgement };
     }),
-    acceptMessage: command((ledger, data: MessageInput) => {
+    acceptMessage: bind((ledger, data: MessageInput) => {
       const { message, created } = receive(ledger, data);
       // Idempotent replays neither schedule work nor append a second receipt.
       const supplement = created && message.targetMissionId ? recordMissionSupplement(ledger, message) : null;
       const queued = created && !message.targetMissionId ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
       return { message, queued, supplement };
-    }),
+    }, "inbox"),
     acceptVoiceMessage: command((ledger, segmentId: SegmentId, utteranceId: string, content: string) => {
       const { message: accepted, created } = receive(ledger, {
         clientId: voiceClientPrefix + utteranceId, segmentId, content, chatLane: "front",
@@ -278,7 +280,7 @@ export function services(base: Ledger) {
       const queued = created ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
       return { message, queued };
     }),
-    acceptBrainEscalation: command((ledger, data: MessageInput, autoSnapshot?: string) => {
+    acceptBrainEscalation: bind((ledger, data: MessageInput, autoSnapshot?: string) => {
       // Persist both messages and the single brain run atomically. A replay must not hash a changed scene.
       const front = autoSnapshot === undefined ? null : receive(ledger, data);
       if (front && !front.created) {
@@ -297,7 +299,7 @@ export function services(base: Ledger) {
         inheritOriginLinks(ledger, "chat_message", escalated.replyToId, "chat_message", escalated.id);
       }
       return { source, message: escalated, queued, created };
-    }),
+    }, "inbox"),
     acceptBrainSupplement: command((ledger, data: MessageInput, redirectQueued?: RunId) => {
       const { message, created } = receive(ledger, data, "brain_supplement");
       const queued = created ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;

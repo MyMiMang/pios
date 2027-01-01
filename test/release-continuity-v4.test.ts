@@ -161,20 +161,20 @@ async function bindWitness(boot: PrivateBootstrap, port: number | string) {
   assert.equal(res.headers.get("x-pios-proof"), commandProof(boot, "result", origin, nonce, stamp, raw, res.status));
   return JSON.parse(raw.toString());
 }
-async function trial(t: TestContext) {
+async function trial(t: TestContext, ttl = 60_000, stop?: () => void) {
   const data = await sealedFixture(t), { fixture, txId, seal, dir, plan } = data;
   const { root } = fixture, challenge = "challenge-" + txId;
   const lease: ReleaseTrialLease = { version: 1, txId, challenge, swapBundle: true, expectedBuild: seal.newBuild,
     expectedFingerprint: seal.newFingerprint, oldBuild: seal.oldBuild, oldFingerprint: seal.oldFingerprint,
     previousBootId: seal.previousBootId, expectedInstanceId: seal.expectedInstanceId, expectedCheckpointCount: 2,
-    sealedManifestHash: seal.sealedManifestHash, deadline: Date.now() + 60_000, createdAt: Date.now() };
+    sealedManifestHash: seal.sealedManifestHash, deadline: Date.now() + ttl, createdAt: Date.now() };
   writePrivateJsonAtomic(join(dir, "trial-lease.json"), lease);
   renameSync(plan.targetApp, join(fixture.testBase, "slot")); renameSync(plan.stagePath, plan.targetApp);
   const lock = join(root, PRODUCT_MANIFEST.lockFile), original = readFileSync(lock);
   writePrivateJsonAtomic(join(dir, "trial-lease.json"), { ...lease, expectedSchemaVersion: CURRENT_SCHEMA_VERSION + 1 });
   await assert.rejects(startReleaseProbeSidecar(txId, fixture, undefined, plan.targetApp), /invalid_trial_lease/);
   writePrivateJsonAtomic(join(dir, "trial-lease.json"), { ...lease, expectedSchemaVersion: CURRENT_SCHEMA_VERSION });
-  const service = await startReleaseProbeSidecar(txId, fixture, undefined, plan.targetApp);
+  const service = await startReleaseProbeSidecar(txId, fixture, stop, plan.targetApp);
   t.after(() => service.close());
   const call = <T>(name: string) => socket<T>(root, { kind: "internal.release." + name, txId, challenge });
   assert.deepEqual(readFileSync(lock), original);
@@ -318,4 +318,24 @@ test("V4.1 排空桥等待在途动作结算及执行器退出，启动失败后
   assert(launched && resumed && !blocked);
   assert.equal(store.getRun(run.id).state, "queued");
   assert.equal(store.getRun(waitRun.id).state, "waiting_approval");
+});
+
+test("试启动准备后 watchdog 失联，租约到期自动释放写锁且保留封印", { skip: process.platform === "win32", timeout: 8000 }, async t => {
+  const stopped = Promise.withResolvers<void>();
+  const { fixture, txId, service } = await trial(t, 2000, stopped.resolve);
+  await stopped.promise;
+  await service.close();
+  const store = openCompany(fixture);
+  try { assert.deepEqual(store.pendingReleaseIds(), [txId]); } finally { store.close(); }
+});
+
+test("封存期间拒绝审批变更，但持久收件箱仍可幂等接收", async t => {
+  const { manager, plan, store, card } = setup(t);
+  const { txId } = await manager.beginRelease(plan);
+  assert.throws(() => store.respondApproval({ ...binding(card), decision: "approve" }), /release_already_sealed/);
+  const input = { clientId: "sealed-inbox", content: "重启后处理" };
+  assert(store.acceptMessage(input).queued);
+  assert(!store.acceptMessage(input).queued);
+  assert.equal(store.abortReleaseSeal(txId, "test").preservedApprovals, 1);
+  store.respondApproval({ ...binding(card), decision: "approve" });
 });

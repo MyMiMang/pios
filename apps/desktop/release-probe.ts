@@ -55,11 +55,26 @@ export async function startReleaseProbeSidecar(txId: string, fixture?: Fixture, 
     return "bound";
   });
   const ipc = await startIpc(instanceId, bootId, (...args) => (router ?? trialRouter)(...args));
-  async function close() {
+  let expiry: NodeJS.Timeout | undefined, cleanup: Promise<void> | undefined;
+  function close() { return cleanup ??= dispose(); }
+  async function dispose() {
+    clearTimeout(expiry);
     closing = true;
     if (pending) await pending.catch(() => {});
     try { if (host) await host.close(); else writer?.close(); }
     finally { await Promise.all([owner?.close(), ipc.close()]); }
+  }
+  function shutdown() {
+    void close().catch(() => process.emitWarning("Trial cleanup failed")).finally(stop);
+  }
+  // A vanished watchdog cannot send abort. Never retain the prepared writer past expiry.
+  const deadline = lease.deadline;
+  function armExpiry() {
+    if (closing || promoting) return;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return shutdown();
+    expiry = setTimeout(armExpiry, Math.min(remaining, 2_147_483_647));
+    expiry.unref();
   }
   try {
     owner = await startOwnerSocket({ root, info: { instanceId, bootNonce: bootId, startedAt: Date.now() } },
@@ -68,7 +83,7 @@ export async function startReleaseProbeSidecar(txId: string, fixture?: Fixture, 
         if (c.kind === "internal.release.abort") {
           if (decision()?.outcome === "committed") return { ok: false, code: "denied" };
           closing = true; writer?.close();
-          setImmediate(() => { void close().finally(stop); });
+          setImmediate(shutdown);
           return { ok: true, value: { ok: true, txId, aborted: true } satisfies ReleaseTrialAbortReply };
         }
         if (Date.now() >= lease.deadline || decision()?.outcome === "rollback" ||
@@ -90,7 +105,9 @@ export async function startReleaseProbeSidecar(txId: string, fixture?: Fixture, 
         const d = decision();
         if (c.kind !== "internal.release.commit" || !writer || !validCommit(d, txId, manifest) || d?.bootId !== bootId)
           return { ok: false, code: "denied" };
-        verify(); promoting = true;
+        verify();
+        if (Date.now() >= deadline) return { ok: false, code: "denied" };
+        promoting = true; clearTimeout(expiry);
         try {
           let binding: ReturnType<CommandHandler> | undefined;
           pending = startHost(fixture, undefined, undefined, undefined, undefined, undefined, undefined,
@@ -105,8 +122,9 @@ export async function startReleaseProbeSidecar(txId: string, fixture?: Fixture, 
           if (binding && !(await binding).ok) throw Error("witness_bind_failed");
           setImmediate(() => { void owner?.close(); });
           return { ok: true, value: { ok: true, txId, bootId, ...host.recovery } satisfies ReleaseTrialCommitReply };
-        } catch (error) { setImmediate(() => { void close().finally(stop); }); throw error; }
+        } catch (error) { setImmediate(shutdown); throw error; }
       }, { trialTx: txId, requireSocket: true });
   } catch (error) { await close(); throw error; }
+  armExpiry();
   return { bootstrap: ipc.bootstrap, close };
 }
