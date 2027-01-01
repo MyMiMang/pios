@@ -104,7 +104,7 @@ impl IpcTransport {
             *unsent = err.is_connect() && !err.is_timeout() && !alive();
             ipc_transport::classify(err)
         })?;
-        let res = ipc_transport::check_busy(res)?;
+        let res = ipc_transport::check_business_status(res)?;
         if res.status().as_u16() != 200 ||
             res.headers().get("content-type").and_then(|v| v.to_str().ok()) != Some("application/json") ||
             res.headers().get_all("x-pios-proof").iter().count() != 1 {
