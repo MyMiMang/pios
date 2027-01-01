@@ -114,7 +114,7 @@ qa_receipt(missionId,rev,buildHash,round,departmentId,actorId,state,evidenceJson
 |3C a7|C/reviews、organization、+qa-gate；qa-release-gate|按角色隔离，同部门非作者可退回和复验；作者自签、旧构建、缺主题、无设备证据均拒绝；连续两轮同因退回须重新设计|
 |4 总装 a2–a7|D/orchestrator、commands、+continuity-wiring，包出口、登记与文档由组长单写；continuity-e2e|跨渠道长单→工具续聊→换包→恢复→独立验收；断连与超限叠加时无重复效果、无漏单|
 
-Console、Rust 文件边界与收敛设计已并入下方专章。D/chat-tools 已 600 行，D/orchestrator 599、commands 584、brief 578、app-restart 559、ext-channels 534、gateway 526、R/transport 530、session 515：先迁出职责再接线，满档文件净减，transport 不承接 IPC；新模块目标 ≤350 行，全部 ≤600，零显式 any、零未登记依赖。公司层仅持久化与纯规则，不依赖模型 SDK/UI。组长同步 MODULES、CODE_MAP 与交接文档，串行全量离线门禁、桌面资源、Rust、主包 <500 kB、离线打包；独立组在操控提示可见的真机浅深双主题挑刺，失败回到对应波，验收通过后受保护换装、验活与推仓。
+Console、Rust 文件边界与收敛设计已并入下方专章。D/chat-tools 已 600 行，D/orchestrator 599、commands 584、brief 578、app-restart 559、ext-channels 534、gateway 526、R/transport 530、session 515：先迁出职责再接线，满档文件净减，transport 不承接 IPC；新模块目标 ≤350 行，全部 ≤600，零显式 any、零未登记依赖。公司层仅持久化与纯规则，不依赖模型 SDK/UI。组长同步 MODULES、CODE_MAP 与交接文档，串行全量离线门禁、桌面资源、Rust、主包 <500 kB、离线打包；非作者专职验收岗在操控提示可见的真机浅深双主题挑刺，失败回到对应波，验收通过后受保护换装、验活与推仓。
 
 ## 前端 Console 专章（波次 0-B 收敛设计）
 
