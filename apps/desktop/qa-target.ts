@@ -24,7 +24,7 @@ export function resolveQaRunPolicy(store: CompanyStore, run: Run, role: RoleVers
   const roots = new Set<string>();
   if (qaVerification && task) {
     for (const dir of [ws?.dirForMission(run.missionId), ws?.dirForDepartment?.(task.departmentId)]) {
-      if (!dir) continue;
+      if (!dir || !existsSync(dir)) continue;
       roots.add(resolve(dir)); roots.add(realpathSync.native(dir));
       const repo = repository(dir);
       if (repo) roots.add(repo);
