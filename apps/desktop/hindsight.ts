@@ -225,7 +225,7 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
       retry = undefined;
       if (operation || closed || paused || !config.enabled) return;
       try {
-        if (reserveRestart(store, Date.now())) void launch(true).catch(() => {});
+        if (config.mode === "remote" || reserveRestart(store, Date.now())) void launch(true).catch(() => {});
         else degradeLocal();
       } catch { degradeLocal(); }
     }, fixture ? 300 : Math.min(120000, 2000 * 2 ** Math.min(backoff, 6))).unref();

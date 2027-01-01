@@ -451,6 +451,7 @@ test("3. 三类意图端到端串联（纯问答/跨应用无AX视觉闭环/混�
   const started = ok(await call({ kind: "voice.mode.start", segmentId, stt: "local_streaming", send: "direct" }));
   const scope = { modeId: started.modeId, generation: started.generation };
   async function say(text: string) {
+    ok(await call({ kind: "voice.mode.keepalive", ...scope }));
     const utteranceId = randomUUID();
     ok(await call({ kind: "voice.mode.capture", ...scope, phase: "recognizing", utteranceId }));
     const accepted = ok(await call({ kind: "voice.mode.submit", ...scope, utteranceId, text }));

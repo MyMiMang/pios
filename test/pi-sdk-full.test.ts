@@ -273,7 +273,7 @@ test("持久 Pi 会话跨轮写入 pi-sessions/*.jsonl、多话题切换与运�
   const rev = ok(await call({ kind: "runtime.view" })).revision;
   ok(await call({ kind: "channel.update", expectedRevision: rev, channelId: "loop", channel: api(mockSteer.url), confirmEndpointChange: true }));
 
-  const mSteer = ok(await call({ kind: "message.submit", message: { clientId: "s-steer", content: "写个笔记" } }));
+  const mSteer = ok(await call({ kind: "message.submit", message: { clientId: "s-steer", chatLane: "brain", content: "写个笔记" } }));
   const card = await poll(async () => ok(await call({ kind: "chat.approvals.list" })).find(c => c.state === "pending"));
   const steerCommand = { kind: "run.steer", runId: card.runId, text: "改写为中文摘要", clientId: "sdk-steer" } as const;
   const steerRes = ok(await call(steerCommand));

@@ -205,10 +205,10 @@ test("ctx-5: overflow keeps WIP, records sanitized diagnostics and self-heals in
   assert.deepEqual(obj(resumed.worktreeWip).dirtyFiles, ["result.txt"]);
 });
 
-test("handoff circuit breaker stops a handoff loop per task revision", async t => {
+test("handoff circuit breaker stops a handoff loop per task revision", { timeout: 30_000 }, async t => {
   const h = await lab(t, "cap");
-  // This fixture must start and drain four fresh CLI processes, not just one retry.
-  await h.wait(() => h.runs().at(-1)?.state === "failed", 12_000);
+  // Each attempt up to and including the circuit breaker starts and drains a fresh CLI process.
+  await h.wait(() => h.runs().at(-1)?.state === "failed", 20_000);
   assert.equal(h.runs().length, MAX_HANDOFFS_PER_REV + 1);
   assert.equal(h.runs().at(-1)?.failureKey, "circuit_open");
   assert.equal(h.events().filter(e => e.kind === "task.handoff").length, MAX_HANDOFFS_PER_REV);

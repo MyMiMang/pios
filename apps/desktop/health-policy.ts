@@ -103,7 +103,7 @@ type Engine = {
 type Learning = Parameters<typeof reflectProposals>[0];
 export function createRoutineHealthGuard(deps: Hooks & { store: Ledger; hindsight: Engine; local: Learning }) {
   const { store, hindsight, local } = deps;
-  let nextCheck = 0, nextFiling = 0;
+  let nextCheck = -1, nextFiling = 0;
   function inspect(at: number) {
     const snapshot = hindsight.healthSnapshot();
     if (!snapshot.enabled) return;
@@ -132,9 +132,10 @@ export function createRoutineHealthGuard(deps: Hooks & { store: Ledger; hindsigh
   }
   function daily(at: number) {
     if (at < nextCheck) return;
-    nextCheck = at + 300_000;
+    const first = nextCheck === -1;
     const row = store.getWatchState(dailyScope);
-    if (row && row.nextAt > at) { nextCheck = row.nextAt; return; }
+    nextCheck = row && row.nextAt > at ? row.nextAt : at + 300_000;
+    if (first || (row && row.nextAt > at)) return;
     const seen = new Set<string>(row ? JSON.parse(row.cursor) : []);
     const { evidence, proposals } = local.proposals();
     const covered = new Set(proposals.filter(p => p.status !== "dismissed" && p.status !== "reverted").flatMap(p => p.evidence));
