@@ -60,7 +60,17 @@ export type SystemLifecycleFrame = Readonly<{
  * Staged runtime release manifest (`<runtimeDir>/release-manifest.json`).
  * Distinguishes builds sharing the same semver `buildId` across old/new bundles.
  */
+/** V4.1: recursively include regular files only (omit directories, reject links and special files).
+ * Relative POSIX / paths, UTF-8 without normalization, ascending Buffer.compare / Rust as_bytes().cmp.
+ * One SHA-256 stream of u64BE(pathBytes.length) || pathBytes || u64BE(fileBytes.length) || fileBytes
+ * per file, lowercase 64-character hex output for both oldBundleDigest and newBundleDigest.
+ */
+export const BUNDLE_DIGEST_FORMAT = "pios-bundle-sha256-v1";
+/** Reject candidate.schemaVersion !== currentSchemaVersion before draining (schema_migration_unsupported).
+ * Probe and prepare: allowMigration=false, no DDL or business writes. Only watchdog's committed
+ * decision-<txId>.json AND internal.release.commit unlock the live candidate. */
 export type ReleaseManifestRecord = Readonly<{
+  schemaVersion: number;
   version: 1;
   buildId: string;
   fingerprint: string;
@@ -204,6 +214,7 @@ export function updateCandidateShellFileName(txId: string): string {
  * old instance never writes `journal.json` or `trial-lease.json`.
  */
 export type ReleaseSealedRecord = Readonly<{
+  bundleDigestFormat?: typeof BUNDLE_DIGEST_FORMAT;
   version: 1;
   txId: string;
   swapBundle: boolean;

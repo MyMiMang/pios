@@ -1,3 +1,5 @@
+import { createReleaseManager } from "./release-manager.ts";
+import type { CommandHandler, Writer } from "../../packages/platform/src/index.ts";
 import { createHostOverlayCoordinator } from "./host-overlay-coordinator.ts";
 import { mirrorHeadDecisions } from "./head-decisions.ts";
 import { createRemoteGateway, type RemoteGateway } from "./remote-gateway.ts";
@@ -55,11 +57,13 @@ import { createWorkerWorktrees } from "./worker-worktree.ts";
 /** The only production composition root. No raw company handle or model credential crosses the pipe. */
 export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, semantic?: SemanticAdapter,
   cliFixtures?: { mirrors?: MirrorFixtures; terminal?: TerminalAuth } & Pick<RuntimeOptions, "probeTimeouts">, driverFixture?: CuaFixture,
-  hindsightFixture?: HindsightFixture, desktopCli?: DesktopCli | DesktopLifecycleFixture, internal?: { nativeWitness: true }, consoleDist?: string) {
+  hindsightFixture?: HindsightFixture, desktopCli?: DesktopCli | DesktopLifecycleFixture, internal?: { nativeWitness: true; requestExit?: () => void;
+    trial?: { writer: Writer; bundle: string; ipc: Awaited<ReturnType<typeof startIpc>>; bind(handler: CommandHandler): void } }, consoleDist?: string) {
   if ((consoleDist !== undefined || cliFixtures || driverFixture || hindsightFixture || desktopCli !== undefined) &&
     (!fixture || process.env[product.envPrefix + "OFFLINE"] !== "1")) throw Error("Not a fixture");
-  const writer = acquireWriter(fixture);
-  const store = openCompanyWithWriter(writer);
+  const writer = internal?.trial?.writer ?? acquireWriter(fixture);
+  const opened = openCompanyWithWriter(writer);
+  const store = internal?.trial ? Object.freeze({ ...opened, bootId: internal.trial.ipc.bootstrap.identity.bootId }) : opened;
   let gateway: RemoteGateway | undefined;
   let memory: ManagedHindsight | undefined;
   let asrService: LocalAsrService | undefined;
@@ -86,6 +90,10 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   const legacyFixture = !!(fixture && (engines.host || driverFixture) && !internal && process.env[product.envPrefix + "OFFLINE"] === "1");
   const guard = createHostActionGuard(witness, bridge.signal);
   try {
+    const releaseManager = createReleaseManager({ root: writer.root, store, offline: !!fixture,
+      bridge: () => controller!.releaseBridge(), ...(internal?.trial ? { bundle: internal.trial.bundle } : {}),
+      ...(internal?.requestExit ? { requestExit: internal.requestExit } : {}) });
+    const recovery = releaseManager.startupRecover();
     const stageCards = createStageCards(writer.root, store, (card, meta) => controller?.stageCard(card, meta), stageSandbox.revoke);
     // null explicitly disables discovery; only a production writer can select the real CLI.
     const desktop = lifecycle = createDesktopLifecycle(writer, fixture ? desktopCli ?? null : undefined);
@@ -196,7 +204,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const learning = createLearning(store, semantic ?? hindsight.adapter, { writer, kit, runtime });
     stopExpiry = learning.observeExpiry();
     const appRestart = appRestartService = createAppRestartService(writer, store, {
-      sessions: piSessions,
+      sessions: piSessions, releaseManager,
       submitMessage: input => {
         if (!controller) throw new Error("Host not ready");
         return controller.submitMessage(input);
@@ -286,6 +294,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
       missionWorkspaces, vault: assistantVault, repoQueue, voice, ...(hostOverlay ? { hostOverlay } : {}), ...(nativeBackend ? { nativeBackend } : {}),
     });
+    if (releaseManager.getStatus().txId) orchestrator.releaseBridge().publish(releaseManager.getStatus());
     localAsr.onChange(orchestrator.voiceAsrChanged);
     localTts.onChange(orchestrator.voiceTtsChanged);
     localKws.onChange(orchestrator.voiceKwsChanged);
@@ -304,7 +313,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     desktop.onChange(orchestrator.desktopChanged);
     stopDecisions = mirrorHeadDecisions(writer, store, orchestrator.headDecisionChanged);
     const commandHandler = handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
-      roleAvatars: createRoleAvatars(writer.root), remoteGateway, dockerHelper, skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
+      lifecycleStatus: releaseManager.getStatus, roleAvatars: createRoleAvatars(writer.root), remoteGateway, dockerHelper, skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
       mcp: piMcp, prompts: piPrompts, approvals, routines, proactiveEngine, voice, localAsr, localTts, localKws,
       ...(orchestrator.voiceMode ? { voiceMode: orchestrator.voiceMode } : {}), extChannels, vault: assistantVault, asyncWork,
       worktrees: workerWorktrees, repoQueue, stageCards, stageSandbox, dialogCache,
@@ -330,9 +339,9 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         return "bound" as const;
       }
       : undefined;
-    const service = ipc = await startIpc(store.instanceId, store.bootId,
-      routeInternalCommands(dispatchCommand, bindNativeBridge));
-    const localControl = ownerSocket = await startOwnerSocket(writer, dispatchCommand);
+    const router = routeInternalCommands(dispatchCommand, bindNativeBridge);
+    const service = ipc = internal?.trial?.ipc ?? await startIpc(store.instanceId, store.bootId, router);
+    const localControl = ownerSocket = await startOwnerSocket(writer, dispatchCommand, undefined, { bootId: store.bootId });
     await remoteGateway.start();
     void proactiveEngine.start();
     extChannels.start();
@@ -372,7 +381,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         for (const result of results) if (result.status === "rejected") throw result.reason;
       } finally { store.close(); }
     }
-    return { bootstrap: service.bootstrap, close: () => release ??= close() };
+    internal?.trial?.bind(router);
+    return { recovery, bootstrap: service.bootstrap, close: () => release ??= close() };
   } catch (error) {
     bridge.close();
     nativeClient.close();

@@ -159,7 +159,7 @@ export function createStream(bootId: string) {
     ).slice(-Math.min(limit, 200));
   }
   function weight(frame: StreamFrame) {
-    if (frame.kind === "stage.card" || frame.kind === "voice.mode") return Buffer.byteLength(JSON.stringify(frame));
+    if (frame.kind === "system.lifecycle" || frame.kind === "stage.card" || frame.kind === "voice.mode") return Buffer.byteLength(JSON.stringify(frame));
     return frame.text.length + (frame.kind === "tool.start" || frame.kind === "tool.end"
       ? frame.argsSummary.length + (frame.outputPreview?.length ?? 0) : 0);
   }
@@ -177,6 +177,9 @@ export function createStream(bootId: string) {
     return { bootId, frames: page, nextCursor: page.at(-1)?.seq ?? seq, watermark: seq, gap };
   }
   return Object.freeze({
+    lifecycle(lifecycle: import("../../packages/contracts/src/index.ts").SystemLifecycleState) {
+      append({ seq: ++seq, kind: "system.lifecycle", lifecycle, runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
+    },
     headDecisionChanged({ id, missionId, state }: import("../../packages/contracts/src/index.ts").HeadDecisionRecord) {
       append({ seq: ++seq, kind: "head.decision.changed", id, missionId, state, runId: null, attempt: 0, messageId: null, text: "" });
     },

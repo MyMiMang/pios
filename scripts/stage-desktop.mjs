@@ -3,6 +3,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync,
 import { execFileSync } from "node:child_process";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { assertCleanSyntax, below, entry, verifyChain } from "../packages/platform/src/hard-guard/index.ts";
+import { CURRENT_SCHEMA_VERSION } from "../packages/company/src/migrations.ts";
 import { PRODUCT_MANIFEST as product } from "../packages/contracts/src/index.ts";
 import { fileURLToPath } from "node:url";
 import { createIcons } from "./desktop-icons.mjs";
@@ -10,7 +11,7 @@ import { createIcons } from "./desktop-icons.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const desktopRuntime = join(root, "apps/desktop/src-tauri/runtime");
 const files = [
-  ...["sidecar", "host", "head-decisions", "docker-helper", "tailscale-helper", "remote-network", "remote-gateway", "remote-commands", "peer-tools", "owner-socket", "hindsight", "commands", "coordination-commands", "coordination-tools", "learning", "evolution-reflect", "orchestrator", "run-control", "dispatch", "supervisor", "stream", "tool-trace",
+  ...["sidecar", "host", "release-manager", "release-probe", "head-decisions", "docker-helper", "tailscale-helper", "remote-network", "remote-gateway", "remote-commands", "peer-tools", "owner-socket", "hindsight", "commands", "coordination-commands", "coordination-tools", "learning", "evolution-reflect", "orchestrator", "run-control", "dispatch", "supervisor", "stream", "tool-trace",
     "subscription", "gateway", "tool-dispatch", "tool-definitions", "context-handoff", "brief", "brief-compiler", "brief-policies", "prompt-layout", "standing-guard", "chat-approvals", "approval-trust", "chat-tools", "chat-tools-format", "context-memory", "mcp-bridge-tools", "executive-tools", "host-app-tools", "diff",
     "routines", "proactive-nlp", "proactive-engine", "proactive-tools", "voice", "voice-win32-tts", "voice-asr-clean", "local-asr", "local-tts", "local-kws", "voice-config", "voice-cloud-providers", "voice-mode", "voice-mode-ndjson", "voice-mode-routing", "voice-mode-runner", "voice-mode-orchestrator", "host-action-executor", "host-overlay-coordinator", "ext-channels", "ext-channel-voice-policy", "ext-channel-weixin", "ext-channel-feishu-proto", "ext-channel-feishu-ws", "ext-channel-telegram", "ext-channel-loops", "ext-channel-inbound", "ext-channel-delivery", "public-projection", "worker-worktree", "mission-workspaces", "role-avatars", "repo-queue", "mission-patrol", "mission-delivery-facts", "mission-completion-receipt", "desktop-prefs", "assistant-mail", "assistant-vault", "vault-tools", "app-restart", "async-work",
     "async-followup", "brain-supplement", "auto-memory", "auto-distill", "memory-tools", "self-heal", "head-tools", "runtime-ops-tools", "stage-cards", "stage-sandbox", "org-manage-tools", "self-manage-tools", "archived-department-purge", "host-witness-bridge", "host-native-backend", "host-app-aliases", "host-risk-policy", "host-screen-history"]
@@ -27,7 +28,7 @@ const files = [
   ...["index", "skills", "skills-zip", "skills-bundle", "session-store", "workspace-config", "pi-tools", "pi-terminal", "pi-patch", "pi-tools-guard", "mcp-hub",
     "prompts", "stream-bridge", "compaction-bridge", "dialog-prefix", "session-runner"]
     .map(x => "packages/pi-adapter/src/" + x + ".ts"),
-  ...["head-decisions.ts", "schema-v16.ts", "progress-ledger.ts", "schema-v15.ts", "schema-v9.ts", "chat-routes.ts", "chat-directory.ts", "route-standing.ts", "diagnoses.ts", "owner-supervision.ts",
+  ...["release-continuity.ts", "head-decisions.ts", "schema-v16.ts", "progress-ledger.ts", "schema-v15.ts", "schema-v9.ts", "chat-routes.ts", "chat-directory.ts", "route-standing.ts", "diagnoses.ts", "owner-supervision.ts",
     "schema-v14.ts", "proactive.ts", "schema-v13.ts", "department-purge.ts", "schema-v12.ts", "superseded.ts", "schema-v11.ts", "department-memory.ts", "schema-v8.ts", "incidents.ts", "supervision.ts", "schema-v7.ts", "permissions.ts", "schema-v6.ts", "schema-v5.ts",
     "memory.ts", "memory-merge.ts", "memory-query.ts", "evidence.ts", "evolution-records.ts", "evolution.ts", "version-heads.ts",
     "learning-ledger.ts", "learning-sources.ts", "trials.ts", "index.ts", "migrations.ts", "schema-v4.ts", "tools.ts", "revisions.ts", "schema-v2.ts", "ledger.ts", "validate.ts", "records.ts", "access.ts",
@@ -37,7 +38,7 @@ const files = [
     "runtime.ts", "context-budget.ts", "desktop.ts", "permissions.ts", "incidents.ts", "pi-features.ts", "phase3.ts", "voice-control-mode.ts", "voice-hotkey.ts", "proactive.ts", "vault.ts", "coordination.ts",
     "attachments.ts", "tools.ts", "tools-admin.ts", "host-execution.ts", "stage-cards.ts", "system-lifecycle.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
   ...["desktop-viewer.html", "desktop-viewer.js", "desktop-rfb.js"].map(x => "packages/platform/assets/" + x),
-  ...["index.ts", "client.ts", "proof.ts", "ipc.ts", "root.ts", "ownership.ts", "writer.ts", "housekeeping.ts", "artifact-storage.ts",
+  ...["index.ts", "client.ts", "proof.ts", "ipc.ts", "root.ts", "ownership.ts", "writer.ts", "writer-lease.ts", "bundle-digest.ts", "housekeeping.ts", "artifact-storage.ts",
     "local-voice-assets.ts", "local-tts-releases.json", "local-asr-install.ts", "local-asr-releases.json", "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts",
     "attachment-transform.ts", "import-upload.ts", "video-frames.ts",
     "cua-releases.json", "cua-install.ts", "managed-zip.ts", "cua-focus.ts", "cua-channel.ts", "cua-session.ts",
@@ -195,6 +196,7 @@ export function stageRuntime(testRoot) {
   writeFileSync(destination("release-manifest.json"), JSON.stringify({
     version: 1,
     buildId: product.buildId,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     fingerprint: manifestHash.digest("hex"),
   }) + "\n");
   const copy = JSON.parse(readFileSync(join(base, "packages/contracts/src/product.json"), "utf8"));

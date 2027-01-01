@@ -37,17 +37,20 @@ function businessCommand(command: Command): Command {
 
 /** Explicit POSIX-only listener under the live writer. Neither TCP nor the Rust IPC bootstrap is involved. */
 export async function startOwnerSocket(
-  writer: Writer,
+  writer: Writer | {root: string; info: Pick<Writer["info"], "instanceId" | "bootNonce" | "startedAt">},
   handler: Handler,
   releaseHandler?: Handler,
-  options?: Readonly<{ requireSocket?: boolean }>,
+  options?: Readonly<{ requireSocket?: boolean; trialTx?: string; bootId?: string }>,
 ) {
   const dir = join(writer.root, "ctl"), sockPath = join(dir, "ctl.sock"), metaPath = join(dir, "ctl.json");
   if (process.platform === "win32" || Buffer.byteLength(sockPath) >= 100) {
     if (options?.requireSocket) throw new Error("Owner socket unavailable for release probe");
     return { async close() {} };
   }
-  assertWriter(writer);
+  if (options?.trialTx) {
+    if (!releaseHandler || "close" in writer) throw Error("Invalid trial");
+  } else if ("close" in writer) assertWriter(writer);
+  else throw Error("Writer required");
   const dirStamp = privateDirectory(dir);
   if ((dirStamp.mode & 0o7777) !== 0o700) throw new Error("Invalid owner socket directory mode");
   function checkDir() {
@@ -126,7 +129,7 @@ export async function startOwnerSocket(
       if (!Object.hasOwn(message, "command") || !plain(command) || !Object.hasOwn(command, "kind") ||
           typeof command.kind !== "string") return reply(failure("unauthorized"));
       const isReleaseInternal = isOwnerSocketReleaseCommandKind(command.kind);
-      if (command.kind.startsWith("internal.") && (!isReleaseInternal || !releaseHandler)) return reply(failure("denied"));
+      if (options?.trialTx ? !isReleaseInternal : command.kind.startsWith("internal.")) return reply(failure("denied"));
       if (closing) return reply(failure("unavailable"));
       const targetHandler = isReleaseInternal ? releaseHandler! : handler;
       const dispatched = isReleaseInternal ? { ...command, kind: command.kind as string } : businessCommand({ ...command, kind: command.kind as string });
@@ -185,7 +188,8 @@ export async function startOwnerSocket(
       metaStamp = fstatSync(fd);
       fchmodSync(fd, 0o600);
       writeFileSync(fd, JSON.stringify({ version: 1, socket: sockPath, token: key.toString("hex"),
-        instanceId: writer.info.instanceId, bootId: writer.info.bootNonce, pid: process.pid }));
+        instanceId: writer.info.instanceId, bootId: options?.bootId ?? writer.info.bootNonce, pid: process.pid, startedAt: writer.info.startedAt, execPath: process.execPath,
+        ...(options?.trialTx ? { trialMode: true, txId: options.trialTx } : {}) }));
     } finally { closeSync(fd); }
     const current = stat(metaPath);
     if ((previous || current) && !sameEntry(current, previous)) throw new Error("Owner socket metadata path changed");

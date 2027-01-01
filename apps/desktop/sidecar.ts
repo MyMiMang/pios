@@ -1,5 +1,6 @@
+import { startReleaseProbeSidecar } from "./release-probe.ts";
 import { startHost } from "./host.ts";
-import { isHex32, PRODUCT_MANIFEST as product, type ParentFrame } from "../../packages/contracts/src/index.ts";
+import { isHex32, isValidUpdateTxId, PRODUCT_MANIFEST as product, type ParentFrame } from "../../packages/contracts/src/index.ts";
 import { type Fixture } from "../../packages/platform/src/index.ts";
 import { proof } from "../../packages/platform/src/proof.ts";
 
@@ -8,7 +9,7 @@ export async function runSidecar(fixture?: Fixture) {
   if (process.stdin.isTTY || process.stdout.isTTY) throw new Error("Private pipe required");
   const prefix = product.productId + ":" + product.protocolVersion + ":";
   const deadline = setTimeout(() => process.stdin.destroy(), 5_000);
-  let session: Awaited<ReturnType<typeof startHost>> | undefined;
+  let session: Pick<Awaited<ReturnType<typeof startHost>>, "bootstrap" | "close"> | undefined;
   let received = "";
   let stopping = false;
   const broken = () => process.stdin.destroy();
@@ -25,7 +26,10 @@ export async function runSidecar(fixture?: Fixture) {
       const nonce = received.slice(prefix.length, -1);
       if (!received.startsWith(prefix) || !received.endsWith("\n") || !isHex32(nonce)) throw new Error("Wrong parent frame");
       clearTimeout(deadline);
-      session = await startHost(fixture, undefined, undefined, undefined, undefined, undefined, undefined, { nativeWitness: true });
+      const txId = process.env.PIOS_RELEASE_TRIAL_TX;
+      if (txId !== undefined && !isValidUpdateTxId(txId)) throw Error("Invalid trial transaction");
+      session = txId ? await startReleaseProbeSidecar(txId, fixture, stop) :
+        await startHost(fixture, undefined, undefined, undefined, undefined, undefined, undefined, { nativeWitness: true, requestExit: stop });
       const frame: ParentFrame = {
         bootstrap: session.bootstrap, parentProof: proof(session.bootstrap, "parent", "pipe", nonce),
       };

@@ -1,3 +1,5 @@
+export { computeBundleDigest, computeBundleDigestFromEntries } from "./bundle-digest.ts";
+export { readPrivateJson, writePrivateJsonAtomic, readRootIdentityReadOnly } from "./writer-lease.ts";
 export { windowsSystemEnv } from "./ownership.ts";
 export { resolveDataRoot, type Fixture } from "./root.ts";
 export { acquireWriter, assertWriter, companyFile, writerFixtureBase, type Writer, type WriterInfo } from "./writer.ts";

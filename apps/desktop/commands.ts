@@ -268,6 +268,8 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
     return time.fireAt;
   }
   async function execute(c: BusinessCommand, signal?: AbortSignal): Promise<BusinessReplies[BusinessCommand["kind"]]> {
+    if (pi.lifecycleStatus?.().expectedRestart && !["message.submit", "system.lifecycle.status", "stream.after", "events.after"].includes(c.kind))
+      throw new CompanyError("busy", "更新交接中，请稍后再试");
     if (isRemotePeerCommand(c)) return handleRemote(c, signal);
     if (isCoordinationCommand(c)) {
       const res = await handleCoordination(c);

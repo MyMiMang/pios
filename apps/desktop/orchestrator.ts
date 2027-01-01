@@ -1,3 +1,4 @@
+import { createReleaseBridge } from "./release-manager.ts";
 import type { HostOverlayCoordinator } from "./host-overlay-coordinator.ts";
 import { isVoiceClient } from "../../packages/company/src/inbox.ts";
 import { createVoiceMode } from "./voice-mode.ts";
@@ -67,6 +68,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const events = createStream(store.bootId);
   const stopWatchingRuntime = runtime.onChange(events.runtimeChanged), stopWatchingCli = runtime.cli.onChange(events.cliChanged);
   const stopWatchingDriver = kit?.driverManager?.onChange(events.driverChanged);
+  let drainBarrier: ((data: MessageInput) => void) | null = null;
   let scheduled = false, closing = false, fault: unknown;
   const { repoQueue, worktrees } = piServices;
   const progress = (id: MissionId) => publishMissionProgress(store, id, events.workProgress, worktrees);
@@ -124,7 +126,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   }
   function pauseMission(id: MissionId, epoch: number) { const result = store.pauseMission(id, epoch); applyPaused(id, result.draining); return result; }
   function scheduleRoot(id: MissionId) {
-    if (closing || store.getMission(id).controlState !== "active") return;
+    if (closing || drainBarrier || store.getMission(id).controlState !== "active") return;
     const unmerged = selfHeal.unmergedForMission(id);
     const changed = store.reconcileSupersededTasks(id, unmerged);
     if (changed.length) progress(id);
@@ -189,6 +191,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   function submitMessage(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
     const validated = validateMessageImports(data, kit?.imports);
+    if (drainBarrier) { const accepted = store.acceptMessage(validated); drainBarrier(validated); return accepted.message; }
     const proactive = tryProactiveChat(validated);
     if (proactive) return proactive;
     const { message, queued, supplement } = store.acceptMessage(validated);
@@ -274,7 +277,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   }
   function respondApproval(response: ApprovalResponse) {
     const card = store.respondApproval(response);
-    waiters.get(card.id)?.(card);
+    const waiter = waiters.get(card.id);
+    if (waiter) waiter(card);
+    else if (!findActive(card.runId) && store.requeueReleaseRuns([card.runId])) { queue.add(card.runId); wake(); }
     return card;
   }
   async function execute(live: ActiveAttempt) {
@@ -423,7 +428,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     } catch (error) {
       const state = store.getRun(r.id).state;
       if (state === "succeeded") throw error;
-      if (!closing) {
+      if (!closing && !(drainBarrier && live.controller.signal.aborted)) {
         const cancelled = userAborted.delete(r.id);
         if (!cancelled && !(chat && isVoiceClient(chat.clientId)) && !live.pending.size && state === "running" && !live.controller.signal.aborted &&
           (failover ?? attemptFailover(runtime, r, !chat)).settleCapacityFailure(store, role.title, error)) scheduleRoot(r.missionId!);
@@ -477,7 +482,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   function pump() {
     scheduled = false;
     try {
-      if (!closing) for (const id of queue) {
+      if (!closing && !drainBarrier) for (const id of queue) {
         if (active.size >= RUN_LIMITS.concurrent) break;
         const r = store.getRun(id);
         if (r.state !== "queued") { queue.delete(id); continue; }
@@ -520,7 +525,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     setImmediate(pump);
   }
   function sweepWatchdog(at = Date.now(), fromTimer = false) {
-    if (closing) return;
+    if (closing || drainBarrier) return;
     supervisor.sweep(at, active, id => { queue.add(id); wake(); }, { fromTimer });
   }
   const watchdog = setInterval(() => { try { sweepWatchdog(Date.now(), true); } catch (error) { fault = error; wake(); } }, WATCHDOG.pollMs);
@@ -555,8 +560,12 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const recovered = store.schedulingWork(); for (const id of recovered.queued) queue.add(id);
   for (const id of recovered.missions) scheduleRoot(id); if (queue.size) wake();
   void whenIdle().then(() => deferMemory(() => closing, () => distillExperienceFromEvidence(store, invalidate))).catch(() => {});
+  const bridge = createReleaseBridge(store, active, id => worktrees?.worktreePathForRun(id) ?? null, {
+    setBarrier: fn => { drainBarrier = fn; }, publish: events.lifecycle,
+    resumeAfterRelease() { for (const id of store.schedulingWork().queued) queue.add(id); wake(); },
+  });
   return Object.freeze({
-    runHeartbeat: supervisor.toolHeartbeat, submitMessage, submitBrainEscalation, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission,
+    releaseBridge: () => bridge, runHeartbeat: supervisor.toolHeartbeat, submitMessage, submitBrainEscalation, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission,
     headDecisionChanged: events.headDecisionChanged, afterCancellation,
     cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); afterCancellation(id); return root; },
     recentToolTraces: events.recentToolTraces, publishProgress: progress, scheduleMission: scheduleRoot, onMissionOpened, applyPaused,

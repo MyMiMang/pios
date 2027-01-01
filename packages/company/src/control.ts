@@ -214,7 +214,7 @@ function hadFullAccess(l: Ledger, r: Run) {
     AND json_extract(payload_json,'$.enabled')=1`, start.seq);
 }
 
-function recoveryEvidence(l: Ledger, r: Run, reported: readonly string[], requireTracking: boolean) {
+export function recoveryEvidence(l: Ledger, r: Run, reported: readonly string[], requireTracking: boolean) {
   const effects = new Set([...r.pendingUnknownEffects, ...strings(reported)]);
   const confirmed = new Set<string>(), referenced = new Set<string>();
   const full = r.target.kind === "task" && hadFullAccess(l, r);
@@ -253,7 +253,7 @@ function recoveryEvidence(l: Ledger, r: Run, reported: readonly string[], requir
   return { effects: [...effects], confirmed: [...confirmed] };
 }
 
-function guardConfirmedEffects(l: Ledger, r: Run, tools: readonly string[]) {
+export function guardConfirmedEffects(l: Ledger, r: Run, tools: readonly string[]) {
   for (const tool of tools)
     emit(l, "run", r.id, r.attempt, replayGuard, "已确认执行的外部动作不会重放", r.missionId, { tool });
 }
@@ -266,6 +266,9 @@ function restartIncident(l: Ledger, r: Run, unknown: boolean, confirmed = false)
 
 /** No old adapter handle can be trusted, but eligible projects retain their current generation and work. */
 export function interruptForShutdown(l: Ledger, stopping: readonly { runId: RunId; pending: readonly string[] }[]) {
+  // A sealed handoff owns both project attempts and inbox work accepted during draining.
+  if (find(l, `SELECT 1 FROM release_attempt WHERE phase='sealed' OR
+    (phase IN ('committed','restored') AND rev=2 AND json_valid(barrier_json) AND json_extract(barrier_json,'$.txId')=id)`)) return;
   closeBrowsers(l);
   const pending = new Map(stopping.map(s => [s.runId, s.pending]));
   const interrupted = all(l, `SELECT * FROM runs WHERE state IN ${inFlight} OR (state='queued' AND target_kind='chat') ORDER BY rowid`).map(runRow);

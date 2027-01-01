@@ -8,6 +8,7 @@ import { sealedMissionsV12, sealedTasksV12, v12Statements } from "./schema-v12.t
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
+import { CompanyError } from "./ledger.ts";
 import { outputSchema } from "./outputs.ts";
 import { v2Statements } from "./schema-v2.ts";
 import { v4Statements } from "./schema-v4.ts";
@@ -94,6 +95,25 @@ function verify(db: DatabaseSync, instanceId: string, through: number) {
   if (row?.product !== product.productId || row.instance !== instanceId || row.created_schema !== 1)
     throw new Error("Foreign database");
   if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("Broken foreign keys");
+}
+
+export const CURRENT_SCHEMA_VERSION = 16;
+
+/** Trial startup: no bootstrap, DDL, journal mode switch or recovery writes. */
+export function verifyCurrentSchema(db: DatabaseSync, expectedInstanceId?: string): string {
+  try {
+    const instance = db.prepare("SELECT instance FROM installation WHERE singleton=1").get()?.instance;
+    if (typeof instance !== "string" || !instance || (expectedInstanceId !== undefined && instance !== expectedInstanceId))
+      throw new Error("Foreign database");
+    const done = db.prepare("SELECT version,checksum FROM schema_migrations ORDER BY version").all();
+    if (done.length !== CURRENT_SCHEMA_VERSION || done.length !== migrations.length || migrations.some((m, i) =>
+      done[i]?.version !== m.version || done[i]?.checksum !== checksum(m.statements.join(";\n")))) throw new Error("Migration drift");
+    verify(db, instance, CURRENT_SCHEMA_VERSION);
+    if (db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") throw new Error("Broken database");
+    return instance;
+  } catch {
+    throw new CompanyError("conflict", "schema_mismatch");
+  }
 }
 
 /** Validate the installed version *before* applying the next one. Never rewrite a published digest. */

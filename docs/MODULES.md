@@ -35,7 +35,11 @@
 | `apps/desktop/src-tauri/src/{main,sidecar,protocol}.rs` | 壳命令、私有进程生命周期、身份验证和 Rust 负测 |
 | `apps/desktop/src-tauri/runtime/README.md` | 暂存约定；二进制和源码副本不进入版本库 |
 | `scripts/{files,check-static,check-isolation}.mjs` | 目录遍历、源码长度、类型、层次、产品及隔离门禁 |
-| `scripts/{stage-desktop,desktop-icons}.mjs` | 暂存白名单、开发图标生成和 Node 版本复验 |
+| `scripts/{stage-desktop,desktop-icons}.mjs` | 暂存白名单、开发图标生成、Node 版本复验；发布清单使用迁移模块的 CURRENT_SCHEMA_VERSION |
+| `packages/platform/src/bundle-digest.ts` | 以 UTF-8 路径字节排序，按统一长度前缀格式计算目录或内存条目的 SHA-256 |
+| `packages/platform/src/writer-lease.ts` | 私有 JSON 限长读取、原子写入与不获取写锁的数据根身份检查 |
+| `packages/company/src/release-continuity.ts` | 发布前后的公司账本连续性检查 |
+| `apps/desktop/release-manager.ts`、`apps/desktop/release-probe.ts` | 桌面发布管理与发布探测 |
 | `scripts/test.mjs`、`test/{support,product,storage,ipc,process,gates}.test.ts`、`test/fixtures/legacy.ts` | 本仓隔离临时根、串行原生 TS 测试；名称、环境、存储、HTTP/私管道、崩溃恢复与隔离负测夹具 |
 | `test/company-support.ts` | 独立公司测试根、可控时钟、类型化岗位和任务构造、断言 |
 | `test/company-lifecycle.test.ts` | 全生命周期、重复收件、翻篇与一次性标记、批量任命失败回滚 |

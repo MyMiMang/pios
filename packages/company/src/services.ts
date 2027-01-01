@@ -31,6 +31,7 @@ import {
 } from "./control.ts";
 import { clearHeartbeat, escalateIncident, listActiveHeartbeats, listIncidents, notifyIncidents, openIncident,
   hasStaleIncidents, pendingIncidentIds, reconcileStaleIncidents, recordHeartbeat, resolveIncident } from "./incidents.ts";
+import { releaseContinuity } from "./release-continuity.ts";
 import { inheritOriginLinks, progressLedger } from "./progress-ledger.ts";
 import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
@@ -81,12 +82,15 @@ export function services(base: Ledger) {
     // Wake readers after COMMIT, never inside a transaction or on rollback.
     for (const ready of listeners) queueMicrotask(ready);
   } };
-  expireTrials(l);
+  const sealed = () => !!find(l, "SELECT 1 FROM release_attempt WHERE phase='sealed' LIMIT 1");
+  if (!sealed()) expireTrials(l);
   function bind<A extends unknown[], R>(op: (ledger: Ledger, ...args: A) => R, mode: "query" | "command" | "file") {
     return (...args: A): R => {
       requireThat(l.db.isOpen && !l.db.isTransaction, "Store closed or reentrant");
-      expireDue(l);
-      reconcileStaleCards(l);
+      if (!sealed()) {
+        expireDue(l);
+        reconcileStaleCards(l);
+      }
       const work = () => op(l, ...args);
       if (mode === "file") return work(); // owns rollback for the file AND the SQLite commit
       return mode === "query" ? read(l, work) : write(l, work);
@@ -96,6 +100,7 @@ export function services(base: Ledger) {
   const query = <A extends unknown[], R>(op: (l: Ledger, ...args: A) => R) => bind(op, "query");
   return {
     ...progressLedger(l),
+    ...releaseContinuity(l),
     chatRoutes: query(chatRoutes), setChatRoutes: command(setChatRoutes),
     chatTargets: query(chatTargets), chatHistory: query(chatHistory), routeStanding: command(routeStanding),
     dispatchTeam: command(dispatchTeam),

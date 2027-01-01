@@ -122,6 +122,7 @@ export type StartupResumeOutcome =
   | Readonly<{ resumed: true; messageId: MessageId; segmentId: SegmentId }>
   | Readonly<{ resumed: false; reason: string }>;
 export type AppRestartDeps = Readonly<{
+  releaseManager?: ReturnType<typeof import("./release-manager.ts").createReleaseManager>;
   sessions?: PiSessionStore;
   submitMessage: (input: MessageInput) => Readonly<{ id: MessageId }>;
   onChatSettled: (messageId: MessageId, listener: (event: ChatSettledEvent) => void) => () => void;
@@ -169,7 +170,7 @@ function checkPlistIdentity(bundleDir: string): boolean {
   return BUNDLE_ID_RE.test(content) && BUNDLE_EXEC_RE.test(content);
 }
 
-function checkBundleCoreFiles(bundleDir: string): boolean {
+export function checkBundleCoreFiles(bundleDir: string): boolean {
   if (!checkPlistIdentity(bundleDir)) return false;
   const binPath = join(bundleDir, "Contents", "MacOS", product.desktopBin);
   const binStat = lstatSync(binPath, { throwIfNoEntry: false });
@@ -351,8 +352,8 @@ export function createAppRestartService(
     const msg = store.getMessage(run.target.messageId);
     if (msg.ephemeral) return deny("ephemeral_not_supported");
     if (pending) return deny("restart_already_scheduled");
-    if (hasActiveMissions()) return deny("active_missions_running");
-    if (!launcher) return deny("restart_unavailable_in_fixture");
+    if (!deps.releaseManager?.supported && hasActiveMissions()) return deny("active_missions_running");
+    if (!launcher && !deps.releaseManager?.supported) return deny("restart_unavailable_in_fixture");
 
     const reason = cleanText(args.reason, MAX_REASON_LEN);
     if (!reason) return deny("invalid_reason");
@@ -402,7 +403,7 @@ export function createAppRestartService(
 
     ctx.abortSignal.throwIfAborted();
     if (closed || pending) return deny("restart_already_scheduled");
-    if (hasActiveMissions()) return deny("active_missions_running");
+    if (!deps.releaseManager?.supported && hasActiveMissions()) return deny("active_missions_running");
 
     let stagePath: string | null = null;
     if (validatedSource) {
@@ -417,6 +418,14 @@ export function createAppRestartService(
       }
     }
 
+    const plan: AppRestartPlan = { appPid, sidecarPid, targetApp, stagePath, reason, autoResume: Boolean(resumePrompt) };
+    if (deps.releaseManager?.supported) {
+      try { deps.releaseManager.preflight(plan); }
+      catch (err) {
+        if (stagePath) rmSync(stagePath, { recursive: true, force: true });
+        return deny(err instanceof CompanyError ? err.message : "invalid_bundle_path");
+      }
+    }
     let wroteTicket = false;
     if (resumePrompt) {
       const ts = now();
@@ -434,9 +443,6 @@ export function createAppRestartService(
       }
     }
 
-    const plan: AppRestartPlan = Object.freeze({
-      appPid, sidecarPid, targetApp, stagePath, reason, autoResume: Boolean(resumePrompt),
-    });
     const entry = {
       stagePath, wroteTicket, launched: false,
       graceTimer: null as ReturnType<typeof setTimeout> | null, unsubSettled: () => {},
@@ -448,7 +454,11 @@ export function createAppRestartService(
       entry.graceTimer = setTimeout(() => {
         if (pending !== entry || closed) return;
         entry.launched = true;
-        try { launcher(plan); }
+        if (deps.releaseManager?.supported) {
+          void deps.releaseManager.beginRelease(plan).catch(() => { entry.launched = false; cleanupPendingArtifacts(); });
+          return;
+        }
+        try { launcher!(plan); }
         catch { entry.launched = false; cleanupPendingArtifacts(); }
       }, Math.max(0, graceMs));
       entry.graceTimer.unref();
