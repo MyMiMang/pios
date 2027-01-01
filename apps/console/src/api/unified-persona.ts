@@ -25,7 +25,7 @@ export function resolveMainChatPersona(
 
 const LABEL =
   "(?:给(?:派司)?前台(?:（[^）]{1,12}）|\\([^)]{1,12}\\))?的?(?:执行|转达|转发|内部|回复|处理)?(?:提示|说明|指令|备注)"
-  + "|内部(?:执行|转达|转发)提示|前台(?:执行|转达|内部)提示)";
+  + "|内部(?:执行|转达|转发)提示|前台(?:执行|转达|内部)提示|内部(?:转达|转发)|转给前台|给(?:派司)?前台)";
 
 const BRACKETED_HEADER_RE = new RegExp(`^(?:【|\\[|（|\\()\\s*${LABEL}\\s*(?:\\*\\*|__|\\*)?\\s*(?:】|\\]|）|\\))`, "u");
 const BRACKETED_HEADER_ONLY_RE = new RegExp(
@@ -49,7 +49,7 @@ const PARTIAL_DIRECTIVE_STEMS: readonly string[] = [
   "给前台的执行提示", "给前台的转达提示", "给前台的内部提示", "给前台的回复提示", "给前台的提示",
   "给前台执行提示", "给前台转达提示", "给前台提示", "给前台说明",
   "给派司前台的执行提示", "给派司前台的转达提示",
-  "内部转达提示", "内部执行提示", "前台执行提示", "前台转达提示",
+  "内部转达提示", "内部执行提示", "前台执行提示", "前台转达提示", "内部转达", "转给前台",
   "请将下方正文原样转给老板", "请将以下正文原样转给老板", "请将下面正文原样转给老板",
   "请把下方正文原样转给老板", "请把以下内容原样转给老板",
   "请前台原样转达", "请前台将下方正文原样转给老板", "请原样转达给老板", "请原样转给老板",
@@ -58,7 +58,12 @@ const PARTIAL_DIRECTIVE_STEMS: readonly string[] = [
 type FenceState = { readonly char: "`" | "~"; readonly len: number };
 
 function stripLineDecorators(line: string): string {
-  return line.trim().replace(/^#{1,6}\s+/, "").replace(/^(?:\*\*|__|\*)\s*/, "").trim();
+  return line
+    .trim()
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^[-*•]\s+/, "")
+    .replace(/^(?:\*\*|__|\*)\s*/, "")
+    .trim();
 }
 
 function isInternalRelayDirective(line: string): boolean {

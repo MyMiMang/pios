@@ -128,9 +128,16 @@ export function runControlFallbackErrorText(
       return "本机服务响应超时，原操作已保留，请稍后重试。";
     case "transport_error":
     case "unavailable":
-    case "transport_failed":
-    case "request_timeout":
       return "暂时连不上本机服务，消息未发出，请确认服务正常后重试。";
+    case "transport_failed":
+      return "外网或所选模型渠道连接失败，消息未发出，请检查网络和固定代理设置后重试。";
+    case "request_timeout":
+      return "外网或所选模型渠道连接超时，消息未发出，请检查网络或代理设置后重试。";
+    case "proxy_unavailable":
+      return "固定代理连不上，消息未发出，请检查代理服务是否在线。";
+    case "rate_limited":
+    case "quota_exhausted":
+      return "当前模型渠道请求受限或额度不足，消息未发出，请稍后重试或切换模型。";
     case "denied":
     case "unauthorized":
     case "origin_denied":

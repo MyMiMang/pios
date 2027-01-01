@@ -374,12 +374,25 @@ export function resolveDirectTurnStableKey(
   return clientId ? `direct-client-${clientId}` : fallbackKey;
 }
 
-export function formatSendFailureMessage(err: unknown): {
+export function formatSendFailureMessage(
+  err: unknown,
+  opts?: { readonly restarting?: boolean },
+): {
   readonly message: string;
   readonly isBusy: boolean;
   readonly needsRefresh: boolean;
 } {
   if (isConsoleApiError(err)) {
+    if (
+      opts?.restarting
+      && (err.code === "unavailable" || err.code === "transport_error" || err.code === "ipc_restarting")
+    ) {
+      return {
+        message: "本机服务正在重启恢复，稍候片刻即可重试。",
+        isBusy: false,
+        needsRefresh: false,
+      };
+    }
     return {
       message: err.userMessage,
       isBusy: err.code === "busy",

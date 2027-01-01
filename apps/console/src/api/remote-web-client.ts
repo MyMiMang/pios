@@ -1,4 +1,4 @@
-import { ConsoleApiError } from "./ipc-errors.ts";
+import { ConsoleApiError, KNOWN_IPC_ERROR_CODES, normalizeRetryAfterMs } from "./ipc-errors.ts";
 import type { ConsoleTransport, HostGateStatus } from "./types.ts";
 
 export interface RemoteWebInfo {
@@ -230,14 +230,42 @@ export function createRemoteWebInvoke(
       throw new ConsoleApiError("unauthorized", "general", undefined, "远程登录已失效，请重新输入配对码连接");
     }
     const raw: unknown = await res.json().catch(() => null);
+    const rec = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+    const rawCode = typeof rec?.code === "string" ? rec.code.trim() : "";
+    const rawDetail = typeof rec?.detail === "string" ? rec.detail : (typeof rec?.reason === "string" ? rec.reason : undefined);
+    const retryAfterMs = normalizeRetryAfterMs(rec?.retryAfterMs ?? rec?.retry_after_ms);
     if (res.status === 403) {
-      const rec = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
-      const code = typeof rec?.code === "string" ? rec.code : "denied";
+      const code = rawCode && KNOWN_IPC_ERROR_CODES.has(rawCode) ? rawCode : "denied";
       const reason = typeof rec?.reason === "string" ? rec.reason : "该安全配置项仅允许在本机桌面端操作";
       return { ok: false, code, reason, detail: typeof rec?.detail === "string" ? rec.detail : reason };
     }
+    if (res.status === 413 || rawCode === "too_large") {
+      return {
+        ok: false,
+        code: "bad_request",
+        detail: "单次上传体积超出远程网页通道上限，请压缩后再试或在本机桌面端发送。",
+      };
+    }
+    if (res.status === 400) {
+      return { ok: false, code: "bad_request", ...(rawDetail ? { detail: rawDetail } : {}) };
+    }
+    if (res.status === 429) {
+      return {
+        ok: false,
+        code: "rate_limited",
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+        ...(rawDetail ? { detail: rawDetail } : {}),
+      };
+    }
+    if (res.status === 504 || rawCode === "timeout") {
+      return { ok: false, code: "ipc_timeout" };
+    }
+    if (res.status === 503) {
+      const code = rawCode === "ipc_busy" || rawCode === "ipc_restarting" ? rawCode : "unavailable";
+      return { ok: false, code, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) };
+    }
     if (!res.ok) {
-      if (raw && typeof raw === "object" && "ok" in raw) return raw;
+      if (rec && rec.ok === false && rawCode && KNOWN_IPC_ERROR_CODES.has(rawCode)) return raw;
       throw new ConsoleApiError("transport_error", "general");
     }
     return raw;

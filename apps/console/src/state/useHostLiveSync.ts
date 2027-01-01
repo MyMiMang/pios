@@ -265,6 +265,9 @@ export function useHostLiveSync(params: HostLiveSyncParams): readonly StreamDraf
     eventCursorRef.current = initCursorRef.current;
 
     async function runEventLoop() {
+      const waitErr = (e: unknown) => (hasStreamLoop
+        ? (activeMachine.shouldPauseBackgroundLoops() ? activeMachine.waitUntilConnected() : activeMachine.waitForBackoff(600))
+        : activeMachine.waitForBackoff(activeMachine.recordFailure(e)));
       while (!cancelled) {
         if (hasStreamLoop && activeMachine.shouldPauseBackgroundLoops()) {
           if (!(await activeMachine.waitUntilConnected()) || cancelled) return;
@@ -288,12 +291,8 @@ export function useHostLiveSync(params: HostLiveSyncParams): readonly StreamDraf
             try {
               const nextCursor = await cbRef.current.onReconcile();
               if (typeof nextCursor === "number" && nextCursor > 0) eventCursorRef.current = nextCursor;
-            } catch (recErr) {
-              if (!(await activeMachine.waitForBackoff(activeMachine.recordFailure(recErr))) || cancelled) return;
-            }
-          } else if (!(await activeMachine.waitForBackoff(activeMachine.recordFailure(err))) || cancelled) {
-            return;
-          }
+            } catch (recErr) { if (!(await waitErr(recErr)) || cancelled) return; }
+          } else if (!(await waitErr(err)) || cancelled) return;
         }
       }
     }
@@ -455,44 +454,45 @@ export function useSystemLifecycleGuard(opts: {
   readonly showToast: (msg: string) => void; readonly startupRecovering: boolean;
 }) {
   const { transport, machine, showToast, startupRecovering } = opts;
-  const transportRef = useRef(transport);
-  transportRef.current = transport;
-  const showToastRef = useRef(showToast);
-  showToastRef.current = showToast;
-  const machineRef = useRef(machine);
-  machineRef.current = machine;
+  const transportRef = useRef(transport); transportRef.current = transport;
+  const showToastRef = useRef(showToast); showToastRef.current = showToast;
+  const machineRef = useRef(machine); machineRef.current = machine;
   const [rawLifecycle, setRawLifecycle] = useState<SystemLifecycleState | null>(null);
   const [liveSyncPhase, setLiveSyncPhase] = useState<LiveSyncPhase>(() => machine.getSnapshot().phase);
   const [graceActive, setGraceActive] = useState(false);
   const [dismissedRollbackKey, setDismissedRollbackKey] = useState<string | null>(null);
-  const st = useRef<{ raw: SystemLifecycleState | null; until: number | null; gTimer: number | null; rTimer: number | null; attempt: number; toastKey: string | null }>({ raw: null, until: null, gTimer: null, rTimer: null, attempt: 0, toastKey: null });
+  const st = useRef<{ raw: SystemLifecycleState | null; until: number | null; gTimer: number | null; rTimer: number | null; attempt: number; toastKey: string | null; seq: number; mounted: boolean }>({ raw: null, until: null, gTimer: null, rTimer: null, attempt: 0, toastKey: null, seq: 0, mounted: true });
   const clearT = (k: "gTimer" | "rTimer") => { if (st.current[k] !== null && typeof window !== "undefined") { window.clearTimeout(st.current[k]!); st.current[k] = null; } };
-  const clearGrace = useCallback(() => { clearT("gTimer"); st.current.until = null; setGraceActive(false); }, []);
+  const clearGrace = useCallback(() => { clearT("gTimer"); st.current.until = null; if (st.current.mounted) setGraceActive(false); }, []);
   const openGrace = useCallback((refresh = true) => {
-    if (!refresh && st.current.until !== null) return;
+    if (!st.current.mounted || (!refresh && st.current.until !== null)) return;
     st.current.until = Date.now() + EXPECTED_RESTART_GRACE_MS; setGraceActive(true);
-    if (typeof window !== "undefined") { clearT("gTimer"); st.current.gTimer = window.setTimeout(() => { st.current.gTimer = null; setGraceActive(false); }, EXPECTED_RESTART_GRACE_MS); }
+    if (typeof window !== "undefined") { clearT("gTimer"); st.current.gTimer = window.setTimeout(() => { st.current.gTimer = null; st.current.until = null; if (st.current.mounted) setGraceActive(false); }, EXPECTED_RESTART_GRACE_MS); }
   }, []);
-  const applyLifecycle = useCallback((next: SystemLifecycleState) => {
+  const commitLifecycle = useCallback((next: SystemLifecycleState) => {
+    if (!st.current.mounted) return;
     st.current.raw = next; setRawLifecycle(next);
     if (isLifecycleExpectingRestart(next)) openGrace(true);
     else if (next.phase === "recovered" || next.phase === "rolled_back" || next.phase === "idle") clearGrace();
     const toast = resolveRecoveredToast(next, st.current.toastKey);
     if (toast) { st.current.toastKey = toast.key; showToastRef.current(toast.message); }
   }, [openGrace, clearGrace]);
+  const applyLifecycle = useCallback((next: SystemLifecycleState) => { st.current.seq += 1; commitLifecycle(next); }, [commitLifecycle]);
   const refreshLifecycle = useCallback(async (overrideTransport?: ConsoleTransport | null) => {
     const t = overrideTransport ?? transportRef.current;
-    if (t?.getSystemLifecycleStatus) try { applyLifecycle(await t.getSystemLifecycleStatus()); } catch { /* retry later */ }
-  }, [applyLifecycle]);
+    if (!t?.getSystemLifecycleStatus) return;
+    const seq = ++st.current.seq;
+    try { const next = await t.getSystemLifecycleStatus(); if (st.current.mounted && seq === st.current.seq) commitLifecycle(next); } catch { /* retry later */ }
+  }, [commitLifecycle]);
   const resetStartupRetry = useCallback((dropGrace = false) => { clearT("rTimer"); st.current.attempt = 0; if (dropGrace) clearGrace(); }, [clearGrace]);
   const handleStartupFailure = useCallback((errCode: ConsoleErrorCode | null | undefined, retryAfterMs: number | undefined, hasLoadedWorkbench: boolean, onRetry: () => void): boolean => {
     if (!shouldSuppressStartupGateBlocked({ errorCode: errCode, hasLoadedWorkbench, lifecycle: st.current.raw, liveSyncPhase: machineRef.current.getSnapshot().phase, graceWindowUntilMs: st.current.until })) { resetStartupRetry(true); return false; }
     openGrace(false); st.current.attempt += 1;
     const delayMs = retryAfterMs ?? Math.min(3000, 900 * Math.min(st.current.attempt, 4));
-    if (typeof window !== "undefined") { clearT("rTimer"); st.current.rTimer = window.setTimeout(() => { st.current.rTimer = null; onRetry(); }, delayMs); }
+    if (typeof window !== "undefined") { clearT("rTimer"); st.current.rTimer = window.setTimeout(() => { st.current.rTimer = null; if (st.current.mounted) onRetry(); }, delayMs); }
     return true;
   }, [openGrace, resetStartupRetry]);
-  useEffect(() => machine.subscribe(s => { setLiveSyncPhase(s.phase); if (s.phase === "restarting") openGrace(true); else if (s.phase === "connected" && !isLifecycleExpectingRestart(st.current.raw)) clearGrace(); }), [machine, openGrace, clearGrace]);
-  useEffect(() => () => { clearT("gTimer"); clearT("rTimer"); }, []);
+  useEffect(() => machine.subscribe(s => { if (!st.current.mounted) return; setLiveSyncPhase(s.phase); if (s.phase === "restarting") openGrace(true); else if (s.phase === "connected" && !isLifecycleExpectingRestart(st.current.raw)) clearGrace(); }), [machine, openGrace, clearGrace]);
+  useEffect(() => () => { st.current.mounted = false; clearT("gTimer"); clearT("rTimer"); }, []);
   return { rawLifecycle, dismissedRollbackKey, dismissRollback: setDismissedRollbackKey, applyLifecycle, refreshLifecycle, handleStartupFailure, resetStartupRetry, effectiveLifecycle: deriveEffectiveSystemLifecycle({ lifecycle: rawLifecycle, liveSyncPhase, inGraceWindow: graceActive, startupRecovering }) };
 }

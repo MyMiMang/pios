@@ -6,7 +6,7 @@ import type {
   RunId, RuntimeQuotaRefreshResult, RuntimeView, SettingsChange, StreamPage, SystemLifecycleState, ToolSwitches,
 } from "@pios/contracts";
 import { connect } from "../handshake.ts";
-import { createFastMessageSubmitter } from "./client-optimistic.ts";
+import { createFastMessageSubmitter, createSubmittedMessagePatcher } from "./client-optimistic.ts";
 import { createHostCoordination } from "./coordination-client.ts";
 import { createHostDesktop } from "./host-desktop.ts";
 import { createHostHeadDecisions } from "./host-head-decisions.ts";
@@ -67,6 +67,7 @@ export function createHostTransport(
   let cliStatus: CliStatus | null = null;
   let initialized = false;
   let snapshot: ConsoleSnapshot = emptyHostSnapshot();
+  const submittedPatcher = createSubmittedMessagePatcher();
 
   async function invokeBusinessRaw<C extends BusinessCommand>(
     command: C,
@@ -136,6 +137,7 @@ export function createHostTransport(
   }
 
   async function executeSync(opts: { readonly full: boolean }): Promise<ConsoleProjection> {
+    const syncEpoch = submittedPatcher.beginSync();
     const [rtRes, , , , snapRes] = await Promise.allSettled([
       callBusiness({ kind: "runtime.view" }, "runtime_settings").then(v => { runtimeView = v; }),
       callBusiness({ kind: "cli.status" }, "cli_manage").then(v => { cliStatus = v; }),
@@ -149,12 +151,13 @@ export function createHostTransport(
       if (err instanceof ConsoleApiError && err.code === "not_found") {
         initialized = false;
         snapshot = emptyHostSnapshot();
+        submittedPatcher.clear();
         aux.resetOnUninitialized();
         return buildProjection();
       }
       throw err;
     }
-    snapshot = snapRes.value;
+    snapshot = submittedPatcher.applyToSnapshot(snapRes.value, syncEpoch);
     initialized = true;
     await aux.hydrateAuxiliary(snapshot, opts.full);
     return buildProjection();
@@ -335,6 +338,7 @@ export function createHostTransport(
       setSnapshot: next => { snapshot = next; },
       buildProjection,
       triggerBackgroundSync: () => syncAll(),
+      onReceiptAccepted: receipt => submittedPatcher.recordReceipt(receipt),
     }),
     async dispatch(command: CompanyCommand) {
       const ctx: CommandErrorContext = command.kind === "decision.respond"

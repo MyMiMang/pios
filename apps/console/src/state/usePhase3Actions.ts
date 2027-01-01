@@ -12,6 +12,7 @@ import {
   type PlayableAudioLike,
 } from "../api/voice-tts-queue.ts";
 import type { DirectChatTurn, DirectComposerDraftSnapshot } from "./optimistic-chat.ts";
+import type { LiveSyncMachine } from "./live-sync-machine.ts";
 import { useDirectChatOptimistic } from "./useDirectChatOptimistic.ts";
 import { useLocalAsrActions } from "./useLocalAsrActions.ts";
 import { useProactiveActions } from "./useProactiveActions.ts";
@@ -29,6 +30,8 @@ interface UsePhase3ActionsParams {
   readonly syncSelectionDefaults: (proj: ConsoleProjection) => void;
   readonly showToast: (msg: string) => void;
   readonly handleApiError: (err: unknown) => Promise<void>;
+  readonly liveSyncMachine?: LiveSyncMachine | null;
+  readonly isRestarting?: boolean;
 }
 
 export function usePhase3Actions({
@@ -40,6 +43,8 @@ export function usePhase3Actions({
   syncSelectionDefaults,
   showToast,
   handleApiError,
+  liveSyncMachine = null,
+  isRestarting = false,
 }: UsePhase3ActionsParams) {
   const [routines, setRoutines] = useState<readonly RoutineView[]>([]);
   const [routineBusyKey, setRoutineBusyKey] = useState<string | null>(null);
@@ -63,6 +68,8 @@ export function usePhase3Actions({
     setData,
     syncSelectionDefaults,
     showToast,
+    liveSyncMachine,
+    isRestarting,
   });
 
   const audioRef = useRef<HTMLAudioElement | null>(null);

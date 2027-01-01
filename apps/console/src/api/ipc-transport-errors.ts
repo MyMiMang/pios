@@ -142,6 +142,19 @@ export interface ParsedInvokeError {
 
 const COLON_RETRY_RE = /^(ipc_busy|ipc_restarting|ipc_timeout):(\d+)$/;
 
+function parseMappedTransportToken(token: string): ParsedInvokeError | null {
+  if (token === "invalid_scope") {
+    return { code: "denied", detail: "当前窗口未处于激活状态，请点击应用窗口后再试。" };
+  }
+  if (token === "too_large") {
+    return { code: "bad_request", detail: "单次上传体积超出传输上限，请压缩或拆分后再试。" };
+  }
+  if (token === "timeout") {
+    return { code: "ipc_timeout" };
+  }
+  return null;
+}
+
 function parseRawObjectError(obj: Readonly<Record<string, unknown>>): ParsedInvokeError | null {
   const rawCode = typeof obj.code === "string" ? obj.code.trim() : "";
   if (rawCode && (KNOWN_IPC_ERROR_CODES.has(rawCode) || rawCode === "transport_error")) {
@@ -155,7 +168,7 @@ function parseRawObjectError(obj: Readonly<Record<string, unknown>>): ParsedInvo
       ...(detail !== undefined ? { detail } : {}),
     };
   }
-  return null;
+  return rawCode ? parseMappedTransportToken(rawCode) : null;
 }
 
 function parseRawErrorString(raw: string): ParsedInvokeError {
@@ -164,6 +177,8 @@ function parseRawErrorString(raw: string): ParsedInvokeError {
   if (trimmed === "transport_error" || KNOWN_IPC_ERROR_CODES.has(trimmed)) {
     return { code: trimmed as ConsoleErrorCode };
   }
+  const mapped = parseMappedTransportToken(trimmed);
+  if (mapped) return mapped;
   const colonMatch = COLON_RETRY_RE.exec(trimmed);
   if (colonMatch) {
     const retryAfterMs = normalizeRetryAfterMs(colonMatch[2]);

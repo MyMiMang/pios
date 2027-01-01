@@ -96,13 +96,26 @@ export function useChatImageUpload(deps: {
   imagesRef.current = images;
   const depsRef = useRef(deps);
   depsRef.current = deps;
+  const mountedRef = useRef(true);
+  const uploadQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const activeBatchesRef = useRef(0);
+  const batchTotalRef = useRef(0);
+  const batchDoneRef = useRef(0);
 
-  useEffect(() => () => {
-    for (const img of imagesRef.current) safeRevokeObjectUrl(img.previewUrl);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      for (const img of imagesRef.current) safeRevokeObjectUrl(img.previewUrl);
+    };
   }, []);
 
   const appendVisualItems = useCallback((added: readonly PendingChatImage[]) => {
     if (added.length === 0) return;
+    if (!mountedRef.current) {
+      for (const next of added) safeRevokeObjectUrl(next.previewUrl);
+      return;
+    }
     setImages(prev => {
       const byId = new Map(prev.map(item => [item.id, item]));
       for (const next of added) {
@@ -116,16 +129,44 @@ export function useChatImageUpload(deps: {
     });
   }, []);
 
+  const enqueueUploadBatch = useCallback(<T,>(fileCount: number, run: (advance: () => void) => Promise<T>): Promise<T> => {
+    activeBatchesRef.current += 1;
+    batchTotalRef.current += fileCount;
+    if (mountedRef.current) {
+      setUploading(true);
+      setUploadProgress({ done: batchDoneRef.current, total: batchTotalRef.current });
+    }
+    const advance = () => {
+      batchDoneRef.current += 1;
+      if (mountedRef.current) {
+        setUploadProgress({ done: batchDoneRef.current, total: batchTotalRef.current });
+      }
+    };
+    const job = uploadQueueRef.current.catch(() => {}).then(async () => {
+      try {
+        return await run(advance);
+      } finally {
+        activeBatchesRef.current = Math.max(0, activeBatchesRef.current - 1);
+        if (activeBatchesRef.current === 0) {
+          batchTotalRef.current = 0;
+          batchDoneRef.current = 0;
+          if (mountedRef.current) {
+            setUploading(false);
+            setUploadProgress(null);
+          }
+        }
+      }
+    });
+    uploadQueueRef.current = job.then(() => undefined, () => undefined);
+    return job;
+  }, []);
+
   const addFiles = useCallback(async (rawFiles: readonly File[]): Promise<number> => {
     if (rawFiles.length === 0) return 0;
-    setUploading(true);
-    setUploadProgress({ done: 0, total: rawFiles.length });
-    try {
+    return enqueueUploadBatch(rawFiles.length, async advance => {
       const added: PendingChatImage[] = [];
-      let done = 0;
       for (const file of rawFiles) {
-        done += 1;
-        setUploadProgress({ done, total: rawFiles.length });
+        advance();
         const err = validateChatAttachmentFile(file);
         if (err) {
           depsRef.current.onNotify(err);
@@ -135,30 +176,23 @@ export function useChatImageUpload(deps: {
         if (!saved) continue;
         const kind = classifyAttachmentMediaType(saved.mediaType, saved.name);
         const category: "image" | "video" = kind === "video" ? "video" : "image";
-        const previewUrl = category === "image" ? safeCreateObjectUrl(file) : "";
+        const previewUrl = category === "image" && mountedRef.current ? safeCreateObjectUrl(file) : "";
         added.push({ id: saved.id, name: saved.name, previewUrl, category, ref: toImportedFileRef(saved) });
       }
       appendVisualItems(added);
       return added.length;
-    } finally {
-      setUploading(false);
-      setUploadProgress(null);
-    }
-  }, [appendVisualItems]);
+    });
+  }, [appendVisualItems, enqueueUploadBatch]);
 
   const ingestMixedFiles = useCallback(async (rawFiles: readonly File[]) => {
     if (rawFiles.length === 0) return;
-    setUploading(true);
-    setUploadProgress({ done: 0, total: rawFiles.length });
-    try {
+    await enqueueUploadBatch(rawFiles.length, async advance => {
       const addedVisual: PendingChatImage[] = [];
       const savedDocs: ImportedFileSummary[] = [];
       let imgAdded = 0;
       let vidAdded = 0;
-      let done = 0;
       for (const file of rawFiles) {
-        done += 1;
-        setUploadProgress({ done, total: rawFiles.length });
+        advance();
         const err = validateChatAttachmentFile(file);
         if (err) {
           depsRef.current.onNotify(err);
@@ -168,7 +202,7 @@ export function useChatImageUpload(deps: {
         if (!saved) continue;
         const kind = classifyAttachmentMediaType(saved.mediaType, saved.name);
         if (kind === "image" || kind === "video") {
-          const previewUrl = kind === "image" ? safeCreateObjectUrl(file) : "";
+          const previewUrl = kind === "image" && mountedRef.current ? safeCreateObjectUrl(file) : "";
           addedVisual.push({ id: saved.id, name: saved.name, previewUrl, category: kind, ref: toImportedFileRef(saved) });
           if (kind === "image") imgAdded += 1;
           else vidAdded += 1;
@@ -177,22 +211,19 @@ export function useChatImageUpload(deps: {
         }
       }
       appendVisualItems(addedVisual);
-      if (savedDocs.length > 0) {
+      if (mountedRef.current && savedDocs.length > 0) {
         depsRef.current.onAttachDocuments?.(savedDocs);
       }
       const totalAdded = imgAdded + vidAdded + savedDocs.length;
-      if (totalAdded > 1) {
+      if (mountedRef.current && totalAdded > 1) {
         const parts: string[] = [];
         if (imgAdded > 0) parts.push(`${imgAdded} 张图片`);
         if (vidAdded > 0) parts.push(`${vidAdded} 个视频`);
         if (savedDocs.length > 0) parts.push(`${savedDocs.length} 份文件`);
         depsRef.current.onNotify(`已加入待发：${parts.join("、")}`);
       }
-    } finally {
-      setUploading(false);
-      setUploadProgress(null);
-    }
-  }, [appendVisualItems]);
+    });
+  }, [appendVisualItems, enqueueUploadBatch]);
 
   const detachImage = useCallback((id: string) => {
     const target = imagesRef.current.find(i => i.id === id);
@@ -236,17 +267,18 @@ export function useChatImageUpload(deps: {
         const item = items[i]!;
         if (item.kind === "file") {
           const f = item.getAsFile();
-          if (f) files.push(normalizeClipboardFile(f));
+          if (f) files.push(f);
         }
       }
-    } else if (e.clipboardData?.files && e.clipboardData.files.length > 0) {
-      for (const f of Array.from(e.clipboardData.files)) {
-        files.push(normalizeClipboardFile(f));
-      }
+    }
+    if (files.length === 0 && e.clipboardData?.files && e.clipboardData.files.length > 0) {
+      files.push(...Array.from(e.clipboardData.files));
     }
     if (files.length > 0) {
       e.preventDefault();
-      void ingestMixedFiles(files);
+      const now = Date.now();
+      const normalized = files.map((f, idx) => normalizeClipboardFile(f, now, files.length > 1 ? idx + 1 : undefined));
+      void ingestMixedFiles(normalized);
     }
   }, [ingestMixedFiles]);
 

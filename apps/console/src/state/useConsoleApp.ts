@@ -8,7 +8,8 @@ import { bootstrapConsoleHost } from "../api/client.ts";
 import { isConsoleApiError, parseRawInvokeError } from "../api/ipc-errors.ts";
 import { saveBase64File } from "../api/native-bridge.ts";
 import type { RemoteWebInfo } from "../api/remote-web-client.ts";
-export { shouldSuppressStartupGateBlocked } from "../api/system-lifecycle-format.ts";
+import { isLifecycleExpectingRestart, shouldSuppressStartupGateBlocked } from "../api/system-lifecycle-format.ts";
+export { shouldSuppressStartupGateBlocked };
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type { ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref } from "../api/types.ts";
 import { scrollToSettingsAnchor, type ActiveHostActionsByRun } from "../api/voice-control.ts";
@@ -235,10 +236,8 @@ export function useConsoleApp() {
     } catch (err) { await handleApiError(err); }
   }, [transport, data, executiveChannels, showToast, handleApiError]);
 
-  const optimisticChat = useOptimisticChat({
-    transport, data, replyMissionId, setReplyMissionId, setData, syncSelectionDefaults, showToast,
-    onRefreshSegments: resync.onRefreshSegments,
-  });
+  const isRestartingLifecycle = isLifecycleExpectingRestart(lifecycle.effectiveLifecycle);
+  const optimisticChat = useOptimisticChat({ transport, data, replyMissionId, setReplyMissionId, setData, syncSelectionDefaults, showToast, onRefreshSegments: resync.onRefreshSegments, liveSyncMachine: resync.liveSyncMachine, isRestarting: isRestartingLifecycle });
   const submitChat = optimisticChat.submitChat;
 
   const turnTopic = useCallback(async () => {
@@ -413,9 +412,7 @@ export function useConsoleApp() {
     onSegmentChanged: clearReplyMission, showToast, handleApiError,
   });
   const piSettings = usePiSettingsActions({ transport, initialized: Boolean(data?.initialized), setData, showToast, handleApiError });
-  const phase3 = usePhase3Actions({
-    transport, initialized: Boolean(data?.initialized), data, activeStreams, setData, syncSelectionDefaults, showToast, handleApiError,
-  });
+  const phase3 = usePhase3Actions({ transport, initialized: Boolean(data?.initialized), data, activeStreams, setData, syncSelectionDefaults, showToast, handleApiError, liveSyncMachine: resync.liveSyncMachine, isRestarting: isRestartingLifecycle });
   const headDecisions = useHeadDecisionActions({ transport, setData, syncSelectionDefaults, showToast, handleApiError });
 
   resync.targetsRef.current = {

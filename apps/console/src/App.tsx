@@ -176,7 +176,7 @@ export function App() {
       <>
         <SystemLifecycleBanner lifecycle={app.effectiveSystemLifecycle} dismissedKey={app.dismissedRollbackKey} onDismiss={app.dismissRollbackBanner} />
         <Suspense fallback={<section className="gate-shell" data-state={gateState === "remote_pair" ? "checking" : gateState} aria-busy="true" />}>
-          <StartupGate state={gateState} errorCode={app.gate.state === "blocked" ? app.gate.errorCode : undefined} remoteInfo={app.gate.state === "remote_pair" ? app.gate.remoteInfo : undefined} reason={app.gate.state === "remote_pair" ? app.gate.reason : undefined} onRetry={() => void app.verifyHost()} />
+          <StartupGate state={gateState} errorCode={app.gate.state === "blocked" ? app.gate.errorCode : undefined} recoveringRestart={app.gate.state === "checking" && Boolean(app.gate.recoveringRestart)} remoteInfo={app.gate.state === "remote_pair" ? app.gate.remoteInfo : undefined} reason={app.gate.state === "remote_pair" ? app.gate.reason : undefined} onRetry={() => void app.verifyHost()} />
         </Suspense>
         {toastNode}
       </>
