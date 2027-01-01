@@ -95,7 +95,7 @@ qa_receipt(missionId,rev,buildHash,round,departmentId,actorId,state,evidenceJson
 3. `ingest(authenticatedEvent)→originId` 在 trim 前保存 UTF-8 原件、附件有序引用/摘要/类型/长度，转写另标派生来源；不能获得源附件则标缺失，不冒充完整。补充只追加。`route(originIds,reason,plan)` 由宿主从当前消息派生引用，模型不可传替代原文；逐层授权校验摘要，派工、重试、补充继承有序链。显式桌面直聊优先，普通问答快路，组内交既有组，跨组/重大分析或重复机制失败转深路，不改绑定模型。`publish({originId,seq,audience,kind,bodyRef})` 仅允许绑定入口的 public/final 或宿主固定进度，内部规划、工具流、回执、未分类旧记录默认不外发；深路独立产公开正文，禁止直接转发内部消息，校验失败只发安全状态。流式、历史、推送与渠道共用投影，按入口+seq 去重，直接会话独立 ACL。
 4. `prepareRelease(expectedBuild,manifest)`：自动离线打包验签、产品身份和空间检查→STAGED→FENCING→SEALED→TRIAL→COMMITTED 或 ROLLING_BACK→RESTORED。先预检所有项目、聊天、审批、同仓队列与工作树；停止新写入调度，入口有序持久排队，运行到安全点，逐项记录 target/epoch/seq/digest、原状态及队列位置。未知效果、无法迁移审批、超时或快照不足即撤屏障继续旧版，不强杀。单写退出后由独立签名守护者持久化槽位日志、同卷原子切换活动指针；试启动只在一致数据库副本做迁移，原库和旧槽保留，禁外发。首次部署先验证旧版能读原库。60s 内核对新 build、双向 IPC、库完整性、工具握手、全部检查点可解析及恢复队列一一对应，失败/崩溃/断电未提交则守护者复位旧槽原库并验活、隔离坏版本。通过后原子提交包与库配对指针再开放单写，按屏障逐项 CAS 接力和确认，保持原暂停/排队语义；已提交后不得用旧快照覆盖新写。守护日志独立于候选库，重启按日志幂等收敛。无可靠守护者的平台禁换装。
 5. 复用现有 tick 与 health，`observe(code,component,phase,buildFamily,evidenceRef)` 以产品域、组件、规范错误码、阶段、兼容版本族生成 fp，排除时间、用户文本和 runId。healthy→suspect→confirmed→filed→verifying→closed；10 分钟内两次独立证据或确定性最小帧复现才确认，鉴权、主动暂停、睡眠、断网分类排除。事务占位和建单关联，跨事务用 fp 幂等收件；每指纹 24h 最多一次，全局每小时最多两单，超额延迟，已有单追加证据。只在真实新缺陷唤醒大脑，排既有维护组，同仓不抢占；验收后同因复发重开关联。Hindsight 连败三次检查身份及同步积压，限自有进程退避重启（每小时至多两次），失败退本地，禁扫其他产品；每日一次有新证据才做规则反思并推进游标，不调用生成桥，模型反思仅合并到获准的新缺陷分析。
-6. `verifyDelivery(mission,rev,buildHash)` 由大脑转交唯一常设验收部门 `f55a983f-1166-4192-89dd-37c149c429c3`；核验真实执行身份、非作者、构建及修订一致，证据含设备、主题、步骤、预期/实际、脱敏截图引用、反例和复测。pending→testing→rejected→新轮或 passed；任一未验证不放行。连续两轮同因退回触发重新设计。研发交付进入待验而非结案，独立验收任务不得递归要求自己再送验。发布与结案双门禁，候选包在隔离真机先测，正式换装后复核。
+6. `recordQaVerification` 与 `verifyQaGate` 按角色隔离，不绑定固定部门。大脑可转交同部门非作者的专职验收岗；核验在岗身份与部门归属，排除研发任务原负责人、实际负责人、执行者及交付作者，要求构建及修订一致，证据含设备、主题、步骤、预期/实际、脱敏截图引用、反例和复测。pending→testing→rejected→新轮或 passed；任一未验证不放行。连续两轮同因退回触发重新设计。研发交付进入待验而非结案，独立验收任务不得递归要求自己再送验。发布与结案双门禁，候选包在隔离真机先测，正式换装后复核。
 
 ## 串行路线与独占白名单
 
@@ -111,7 +111,7 @@ qa_receipt(missionId,rev,buildHash,round,departmentId,actorId,state,evidenceJson
 |2E a4|D/ext-channel-inbound、ext-channels、ext-channel-loops、+public-projection；channel-public|三渠道分别入站至公开回执；空白、重复消息、内部流、跨群误投|
 |3A a5|D/app-restart、host、repo-queue、+release-barrier，C/control；release-resume|两在途项目加排队项目升级后逐一接力；坏包、守护者崩溃、审批待决、断电各阶段、旧库回滚|
 |3B a6|D/mission-patrol、hindsight、evolution-reflect、auto-distill、self-heal、supervisor、+health-policy，P/hindsight-http、hindsight-daemon，C/incidents、evolution；watch-dedup|真实健康检查、同步、规则反思、跨项目一单；重启风暴、禁用、假阳性、日常模型调用计数为零|
-|3C a7|C/runs、+qa-gate，D/gateway；qa-release|独立账号完成退回和新版复验；作者自签、旧构建、缺主题、无设备证据均拒绝|
+|3C a7|C/reviews、organization、+qa-gate；qa-release-gate|按角色隔离，同部门非作者可退回和复验；作者自签、旧构建、缺主题、无设备证据均拒绝；连续两轮同因退回须重新设计|
 |4 总装 a2–a7|D/orchestrator、commands、+continuity-wiring，包出口、登记与文档由组长单写；continuity-e2e|跨渠道长单→工具续聊→换包→恢复→独立验收；断连与超限叠加时无重复效果、无漏单|
 
 Console、Rust 文件边界与收敛设计已并入下方专章。D/chat-tools 已 600 行，D/orchestrator 599、commands 584、brief 578、app-restart 559、ext-channels 534、gateway 526、R/transport 530、session 515：先迁出职责再接线，满档文件净减，transport 不承接 IPC；新模块目标 ≤350 行，全部 ≤600，零显式 any、零未登记依赖。公司层仅持久化与纯规则，不依赖模型 SDK/UI。组长同步 MODULES、CODE_MAP 与交接文档，串行全量离线门禁、桌面资源、Rust、主包 <500 kB、离线打包；独立组在操控提示可见的真机浅深双主题挑刺，失败回到对应波，验收通过后受保护换装、验活与推仓。

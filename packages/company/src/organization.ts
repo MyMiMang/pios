@@ -3,7 +3,7 @@ import type {
   RoleProfile, RoleVersion, RoleView, RunId, VersionId,
 } from "../../contracts/src/index.ts";
 import { currentRun, executiveChat, headTask } from "./access.ts";
-import { change, denyUnless, emit, execute, find, id, json, now, requireThat, type Ledger } from "./ledger.ts";
+import { all, change, denyUnless, emit, execute, find, id, json, now, requireThat, type Ledger } from "./ledger.ts";
 import { company, department, message, role } from "./records.ts";
 import { allowed, model, modelPool, profile, shape, text } from "./validate.ts";
 import { getDepartmentViews } from "./views.ts";
@@ -174,6 +174,10 @@ export function archiveDepartment(l: Ledger, actorId: RunId, deptId: DepartmentI
 function archive(l: Ledger, deptId: DepartmentId, expectedRev: number, author: RoleVersion["authoredBy"]) {
   const dept = department(l, deptId);
   requireThat(dept.lifecycle === "active" && dept.rev === expectedRev, "Department changed");
+  const referenced = all(l, `SELECT m.id,m.title FROM missions m WHERE m.control_state IN ('active','pausing','paused')
+    AND (EXISTS (SELECT 1 FROM qa_receipt q WHERE q.mission_id=m.id AND q.department_id=?)
+      OR instr(m.goal,?) OR instr(m.hard_constraints_json,?) OR instr(m.acceptance_json,?))`, deptId, deptId, deptId, deptId);
+  requireThat(!referenced.length, `Department referenced by: ${referenced.map(m => `${m.id} ${m.title}`).join("; ")}`);
   const unfinished = find(l, `SELECT 1 FROM tasks t JOIN missions m ON m.id=t.mission_id
     WHERE t.department_id=? AND (t.state NOT IN ('passed','cancelled') OR m.control_state NOT IN ('completed','cancelled'))`, deptId);
   const pending = find(l, `SELECT 1 FROM approvals WHERE department_id=? AND

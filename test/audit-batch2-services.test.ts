@@ -147,7 +147,7 @@ test("chat-tools：合规浏览器目录、脱敏、普通工具错误不炸整�
     patch: { builtinBrowser: true, assistantDesktop: true },
   }));
 
-  const msg = ok(await call({ kind: "message.submit", message: { clientId: "ct-1", content: "测试容错与桌面" } }));
+  const msg = ok(await call({ kind: "message.submit", message: { clientId: "ct-1", chatLane: "brain", content: "测试容错与桌面" } }));
   // Approve pi.edit & pi.browser.open manually (preserving user note), then auto-approve merged pi.desktop.input via full access!
   const editCard = await poll(async () => ok(await call({ kind: "chat.approvals.list" })).find(c => c.state === "pending" && c.tool === "pi.edit"));
   const editRes = ok(await call({ kind: "chat.approval.respond", id: editCard.id, decision: "approved", note: "允许测试编辑" }));

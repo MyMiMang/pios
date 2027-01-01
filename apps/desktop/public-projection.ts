@@ -246,6 +246,13 @@ export function projectMessageResult(result: MessageResult): MessageResult {
   return changed ? { ...result, outputs } : result;
 }
 
+// Retain the reply edge for the unified persona, not the internal scene attached to the owner text.
+function projectAutoMessage(message: InboxMessage) {
+  if (!message.clientId.startsWith("brain-escalate-auto-")) return message;
+  const split = message.content.lastIndexOf("\n\n只读现场快照（");
+  return { ...message, content: split < 0 ? "" : message.content.slice(0, split) };
+}
+
 export function projectConsoleSnapshot(snapshot: ConsoleSnapshot): ConsoleSnapshot {
   let changed = false;
   const replies = snapshot.replies.map(reply => {
@@ -254,16 +261,18 @@ export function projectConsoleSnapshot(snapshot: ConsoleSnapshot): ConsoleSnapsh
     changed = true;
     return { ...reply, text: clean };
   });
-  return changed ? { ...snapshot, replies } : snapshot;
+  const messages = snapshot.messages.map(projectAutoMessage);
+  return changed || messages.some((m, i) => m !== snapshot.messages[i]) ? { ...snapshot, replies, messages } : snapshot;
 }
 
-export function projectChatHistory<T extends Readonly<{ result: MessageResult }>>(rows: readonly T[]): readonly T[] {
+export function projectChatHistory<T extends Readonly<{ result: MessageResult; message?: InboxMessage }>>(rows: readonly T[]): readonly T[] {
   let changed = false;
   const mapped = rows.map(row => {
     const projected = projectMessageResult(row.result);
-    if (projected === row.result) return row;
+    const message = row.message && projectAutoMessage(row.message);
+    if (projected === row.result && message === row.message) return row;
     changed = true;
-    return { ...row, result: projected };
+    return { ...row, ...(message ? { message } : {}), result: projected };
   });
   return changed ? mapped : rows;
 }

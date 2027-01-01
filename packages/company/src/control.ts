@@ -1,5 +1,6 @@
 import { closeStaleMissionIncidents } from "./incidents.ts";
-import { isParallelReadOnlyTool, type DrainHandle, type MissionId, type PauseResult, type Run, type RunId, type TaskId } from "../../contracts/src/index.ts";
+import { classifyToolEffectTier, formatTierCUnknownEffectHint } from "./effect-tier.ts";
+import { type DrainHandle, type MissionId, type PauseResult, type Run, type RunId, type TaskId } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
 import { cancelRootCards, cancelRunCards } from "./approvals.ts";
 import { clearHeartbeat, closeRunIncidents, openIncident, recordHeartbeat } from "./incidents.ts";
@@ -172,10 +173,6 @@ export function restoreMission(l: Ledger, missionId: MissionId, expectedEpoch: n
 const tracked = "run.recovery_tracked", started = "run.recovery_effect_started", finished = "run.recovery_effect_finished";
 const replayGuard = "run.restart_effect_guarded";
 const extraEffects = new Set(["task.git_diff", "task.git_merge", "task.git_rollback"]);
-const readOnly = new Set(["pi.terminal", "text.count", "workspace.list", "workspace.read", "workspace.diff", "browser.snapshot",
-  "host.screen", "desktop.screen", "sandbox.exec", "pi.read", "pi.grep", "pi.find", "pi.ls", "pi.vault.list",
-  "pi.mail.list", "pi.mail.read", "pi.memory_recall", "pi.memory_reflect"]);
-
 /** Recovered attempts must not repeat a settled effect even if the adapter lost its conversation. */
 export function assertRecoveryReplaySafe(l: Ledger, runId: RunId, name: string) {
   const r = run(l, runId);
@@ -205,32 +202,32 @@ function extraEffect(l: Ledger, runId: RunId, name: string, kind: typeof started
 export function beginRecoveryEffect(l: Ledger, runId: RunId, name: string) { extraEffect(l, runId, name, started); }
 export function finishRecoveryEffect(l: Ledger, runId: RunId, name: string) { extraEffect(l, runId, name, finished); }
 
-function hadFullAccess(l: Ledger, r: Run) {
-  const start = find(l, "SELECT seq FROM events WHERE entity_type='run' AND entity_id=? AND kind='run.started'", r.id);
-  if (!start || typeof start.seq !== "number") return false;
-  const wasEnabled = find(l, `SELECT json_extract(payload_json,'$.enabled') enabled FROM events
-    WHERE kind='permissions.full.changed' AND seq<? ORDER BY seq DESC LIMIT 1`, start.seq)?.enabled === 1;
-  return wasEnabled || !!find(l, `SELECT 1 FROM events WHERE kind='permissions.full.changed' AND seq>=?
-    AND json_extract(payload_json,'$.enabled')=1`, start.seq);
-}
-
 export function recoveryEvidence(l: Ledger, r: Run, reported: readonly string[], requireTracking: boolean) {
   const effects = new Set([...r.pendingUnknownEffects, ...strings(reported)]);
   const confirmed = new Set<string>(), referenced = new Set<string>();
-  const full = r.target.kind === "task" && hadFullAccess(l, r);
+  const workspace = r.target.kind === "task" && !!find(l,
+    "SELECT 1 FROM events WHERE mission_id=? AND kind='mission.workspace_ready'", r.missionId);
+  // New start events retain the host classification (never the raw command or file content).
+  const tiers = new Map(all(l, `SELECT json_extract(payload_json,'$.approval') approval, json_extract(payload_json,'$.tier') tier
+    FROM events WHERE mission_id=? AND entity_id=? AND kind='tool.started'`, r.missionId, r.id)
+    .filter(row => row.approval).map(row => [row.approval, row.tier]));
   const audits = all(l, "SELECT tool_name,approval_id,outcome FROM tool_audit_log WHERE run_id=? ORDER BY seq", r.id);
   for (const [index, row] of audits.entries()) {
     if (row.outcome !== "started") continue;
     const tool = str(row, "tool_name"), approval = optional(row, "approval_id");
     if (approval) referenced.add(approval);
-    if (!approval && (readOnly.has(tool) || isParallelReadOnlyTool(tool))) continue;
+    const recorded = approval && tiers.get(approval);
+    const tier = recorded === "C" || (approval && tool === "workspace.read") ? "C" : recorded === "B" &&
+      ["pi.write", "pi.edit", "pi.patch", "pi.bash", "pi.terminal"].includes(tool) ? "B" :
+      classifyToolEffectTier(tool, { hasGitWorkspace: workspace, readOnly: !approval });
+    if (tier !== "C" || (!approval && tool === "sandbox.exec")) {
+      if (approval) effects.delete(`${tool}:${approval}`);
+      continue;
+    }
     const next = audits[index + 1];
     const outcome = next?.approval_id === approval && next?.tool_name === tool ? next.outcome : null;
-    // Pi file edits under standard permissions are retained workspace progress. Shell, exports and custom
-    // tools are not presumed local, and a no-ticket `failed` record is not proof no external action ran.
-    const local = !full && (tool === "pi.write" || tool === "pi.edit" || tool === "pi.patch");
-    if (outcome === "succeeded") { if (!local) confirmed.add(tool); }
-    else if (outcome !== "failed" || !local) effects.add(approval ? tool + ":" + approval : tool);
+    if (outcome === "succeeded") confirmed.add(tool);
+    else effects.add(approval ? tool + ":" + approval : tool);
   }
   for (const row of all(l, "SELECT id FROM approvals WHERE run_id=? AND consumed_at IS NOT NULL", r.id)) {
     const approval = str(row, "id");
@@ -260,7 +257,7 @@ export function guardConfirmedEffects(l: Ledger, r: Run, tools: readonly string[
 
 function restartIncident(l: Ledger, r: Run, unknown: boolean, confirmed = false) {
   openIncident(l, r.id, { kind: "restart_interrupted", severity: unknown ? "critical" : "warning",
-    detail: { pendingUnknownEffects: unknown, confirmedEffects: confirmed, previousState: r.state },
+    detail: { ...(unknown ? { reason: formatTierCUnknownEffectHint([]) } : {}), pendingUnknownEffects: unknown, confirmedEffects: confirmed, previousState: r.state },
     ...(unknown || confirmed ? { escalatedTo: "owner" } : {}) });
 }
 

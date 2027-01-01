@@ -263,7 +263,7 @@ for (const handoff of [true, false]) test(`SQLite continuation: ${handoff ? "han
 test("host gates mutations, auto-approves full access, read/list need no owner decision", async t => {
   const h = sdkFixture.environment(t);
   await sdkFixture.configure(h.runtime, sdkFixture.api("http://127.0.0.1:1"));
-  const { session, run } = sdkFixture.turn(h, undefined, [tool]);
+  const { session, run } = sdkFixture.turn(h, undefined, [tool], undefined, false, "brain");
   const approvals = createChatApprovals(h.store, () => {}), ws = createPiWorkspaceConfig(h.writer);
   mkdirSync(ws.resolvedDir(), { recursive: true });
   const chat = createChatTools(h.writer.root, h.store, ws, approvals, createLearning(h.store), {});

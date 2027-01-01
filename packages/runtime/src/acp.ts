@@ -277,9 +277,9 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
   } };
   const turn = (previous?: string) => withBridge(bridgeIO, async (access, activate, lease) => {
     const allowedTools = new Set(io.tools.map(t => t.name));
-    const requireMount = async () => {
+    const requireMount = async (timeoutMs: number) => {
       if (!native || !access) return;
-      await lease.waitForListed(1500, ctx.abortSignal);
+      await lease.waitForListed(timeoutMs, ctx.abortSignal);
       ctx.abortSignal.throwIfAborted();
       if (!lease.isListed()) {
         lease.invalidate("unmounted");
@@ -317,7 +317,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
             // Null is an acknowledgement, not evidence that the model/options match.
             const loaded = acpResult(await client.request("session/load", { ...params, sessionId: previous }), true);
             ensure(loaded.sessionId == null || loaded.sessionId === previous, "wrong_acp_session", "denied");
-            await requireMount();
+            await requireMount(2_500);
             if (loaded.models != null || options(loaded.configOptions).some(isModelOption)) {
               await select(client, loaded, previous, ctx, io.account.channel);
               resumed = true;
@@ -336,7 +336,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       else {
         const created = acpResult(await client.request("session/new", params));
         sessionId = acpText(created.sessionId);
-        await requireMount();
+        await requireMount(4_000);
         await select(client, created, sessionId, ctx, io.account.channel);
       }
       const initialPrompt: Obj[] = [{

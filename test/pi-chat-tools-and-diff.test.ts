@@ -123,7 +123,7 @@ test("Pi 原生工具直达、工作区绑定与 AGENTS.md 注入、聊天审批
   // 3) fullAccess=false -> pi.write pushes chat.approval stream frame and waits for approval
   mode = "write-approve"; turnIdx = 0; toolReplies.length = 0;
   let streamCursor = ok(await call({ kind: "stream.after", cursor: 0, waitMs: 1 })).nextCursor;
-  const mWrite = ok(await call({ kind: "message.submit", message: { clientId: "c-write", content: "写文件" } }));
+  const mWrite = ok(await call({ kind: "message.submit", message: { clientId: "c-write", chatLane: "brain", content: "写文件" } }));
   const pendingWrite = await poll(async () => ok(await call({ kind: "chat.approvals.list" })).find(c => c.state === "pending"));
   assert.equal(pendingWrite.tool, "pi.write");
   const framesPage = ok(await call({ kind: "stream.after", cursor: streamCursor, waitMs: 500 }));
@@ -135,7 +135,7 @@ test("Pi 原生工具直达、工作区绑定与 AGENTS.md 注入、聊天审批
 
   // 4) fullAccess=false -> pi.edit denied leaves file untouched
   mode = "edit-deny"; turnIdx = 0; toolReplies.length = 0;
-  const mDeny = ok(await call({ kind: "message.submit", message: { clientId: "c-deny", content: "拒绝编辑" } }));
+  const mDeny = ok(await call({ kind: "message.submit", message: { clientId: "c-deny", chatLane: "brain", content: "拒绝编辑" } }));
   const pendingEdit = await poll(async () => ok(await call({ kind: "chat.approvals.list" })).find(c => c.state === "pending"));
   ok(await call({ kind: "chat.approval.respond", id: pendingEdit.id, decision: "denied" }));
   const rDeny = await poll(async () => ok(await call({ kind: "message.result", messageId: mDeny.id })).outputs[0]);
@@ -147,7 +147,7 @@ test("Pi 原生工具直达、工作区绑定与 AGENTS.md 注入、聊天审批
   const fullState = ok(await call({ kind: "permissions.full.get" }));
   ok(await call({ kind: "permissions.full.set", expectedRev: fullState.rev, enabled: true }));
   mode = "full-access"; turnIdx = 0; toolReplies.length = 0;
-  const mFull = ok(await call({ kind: "message.submit", message: { clientId: "c-full", content: "完全权限执行" } }));
+  const mFull = ok(await call({ kind: "message.submit", message: { clientId: "c-full", chatLane: "brain", content: "完全权限执行" } }));
   const rFull = await poll(async () => ok(await call({ kind: "message.result", messageId: mFull.id })).outputs[0]);
   assert.equal(rFull.text, "完全权限完成");
   assert.equal(readFileSync(join(customDir, "created.txt"), "utf8"), "已放行修改\n");

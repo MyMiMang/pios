@@ -70,7 +70,7 @@ function openAuditState(l: Ledger, runId: RunId) {
   }
   return { openExclusive, openReads, totalOpenReads, last };
 }
-function audit(l: Ledger, runId: RunId, name: string, approval: ApprovalId | null, outcome: ToolOutcome) {
+function audit(l: Ledger, runId: RunId, name: string, approval: ApprovalId | null, outcome: ToolOutcome, tier?: "B" | "C") {
   const record = run(l, runId);
   const kind = version(l, record.roleVersionId).kind;
   denyUnless(record.missionId && record.target.kind === "task" && (kind === "head" || kind === "specialist"));
@@ -78,7 +78,7 @@ function audit(l: Ledger, runId: RunId, name: string, approval: ApprovalId | nul
   if (approval) requireThat(find(l, "SELECT id FROM approvals WHERE id=? AND run_id=?", approval, runId), "Wrong approval");
   change(l, "INSERT INTO tool_audit_log(run_id,tool_name,approval_id,outcome,created_at) VALUES(?,?,?,?,?)",
     runId, name, approval, outcome, now(l));
-  emit(l, "run", runId, record.attempt, "tool." + outcome, "工具执行状态已更新", record.missionId, { tool: name, outcome });
+  emit(l, "run", runId, record.attempt, "tool." + outcome, "工具执行状态已更新", record.missionId, { tool: name, outcome, ...(tier && approval ? { approval, tier } : {}) });
 }
 type Permission = Readonly<{ kind: Exclude<ApprovalKind, "question">; action: ApprovalAction }>;
 function liveTool(l: Ledger, runId: RunId, name: string, rev: number) {
@@ -127,7 +127,7 @@ export function askTool(l: Ledger, runId: RunId, name: string, rev: number, deta
 }
 
 /** Authorization and the durable start record commit together, before the first OS call. */
-export function beginTool(l: Ledger, runId: RunId, name: string, rev: number, ticket: (Permission & { id: ApprovalId }) | null) {
+export function beginTool(l: Ledger, runId: RunId, name: string, rev: number, ticket: (Permission & { id: ApprovalId }) | null, tier?: "B" | "C") {
   const actor = liveTool(l, runId, name, rev);
   const state = openAuditState(l, runId), prior = state.openExclusive;
   requireThat(prior?.outcome !== "started", "Action already in flight");
@@ -141,7 +141,7 @@ export function beginTool(l: Ledger, runId: RunId, name: string, rev: number, ti
     denyUnless(!["host.input", "desktop.input", "desktop.start", "desktop.stop", "desktop.attach", "desktop.detach",
       "workspace.write", "browser.open", "browser.type", "browser.click", "pi.memory_remember", "pi.memory_forget"].includes(name));
   }
-  audit(l, runId, name, ticket?.id ?? null, "started");
+  audit(l, runId, name, ticket?.id ?? null, "started", tier);
 }
 export function endTool(l: Ledger, runId: RunId, name: string, approval: ApprovalId | null,
   outcome: Exclude<ToolOutcome, "waiting" | "started">) {

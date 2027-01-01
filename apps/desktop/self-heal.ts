@@ -7,7 +7,7 @@ import { blockedTaskIds, isTransientFailure, ready } from "./dispatch.ts";
 import type { WorktreeWip } from "./worker-worktree.ts";
 
 export type FailureTier = "L0" | "L1" | "L2" | "L3";
-const automatic = new Set(["missing_delivery", "tool_spin", "tool_error_loop", "read_only_spin", "stalled", "context_too_long"]);
+const automatic = new Set(["local_write_timeout_reconciled", "missing_delivery", "tool_spin", "tool_error_loop", "read_only_spin", "stalled", "context_too_long"]);
 const soft = new Set([...automatic, "run_failed", "circuit_open", "timeout", "conflict"]);
 const actionable = new Set(["blocker_scope_request", "blocker_dependency", "unmerged_worktrees", "context_budget_exceeded",
   "run_budget_exceeded", "turn_limit", "duplicate_or_excess_call", "response_too_large"]);

@@ -3,6 +3,7 @@ import type {
   MissionTree, ApprovalId, ApprovalResponse, DrainHandle, IncidentId, MissionId, RunId, TaskId,
 } from "../../packages/contracts/src/index.ts";
 import { RuntimeError, type Obj, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
+import { FRONT_LANE_BLOCKED_MISSION_CONTROL_ACTIONS } from "./front-lane-gate.ts";
 import { blockedTaskIds, ready } from "./dispatch.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { RepoQueueService } from "./repo-queue.ts";
@@ -94,7 +95,11 @@ export function invokeExecutiveTool(
   missionWorkspaces?: MissionWorkspacesService,
   worktrees?: WorkerWorktreesService,
   repoQueue?: Pick<RepoQueueService, "snapshot">,
+  front = false,
 ): ToolReply {
+  if (front && name === "pi.mission.control" && typeof args.action === "string" &&
+    FRONT_LANE_BLOCKED_MISSION_CONTROL_ACTIONS.has(args.action.trim()))
+    throw new CompanyError("denied", "前台不能恢复项目、关闭异常工单或核实未知副作用");
   try {
     if (name === "pi.missions.list") {
       const limit = typeof args.limit === "number" && Number.isSafeInteger(args.limit)

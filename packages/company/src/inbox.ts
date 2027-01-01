@@ -65,7 +65,8 @@ export function resolveOwnerSourceMessage(l: Ledger, messageId: MessageId): Inbo
 // Keep restart and pending-chat scans aligned with the deterministic reply path (alias: m).
 export const needsModelReply = `m.client_id NOT LIKE '${PROACTIVE_REMINDER_PREFIX}%'
   AND m.client_id NOT LIKE '${PROACTIVE_ACK_PREFIX}%'
-  AND NOT EXISTS (SELECT 1 FROM inbox_messages a WHERE a.client_id='${PROACTIVE_ACK_PREFIX}' || m.id)`;
+  AND NOT EXISTS (SELECT 1 FROM inbox_messages a WHERE a.client_id='${PROACTIVE_ACK_PREFIX}' || m.id)
+  AND NOT EXISTS (SELECT 1 FROM inbox_messages a WHERE a.client_id='brain-escalate-auto-' || m.id)`;
 
 export const voiceClientPrefix = "voice-mode:";
 export const isVoiceClient = (id: string) => id.toLowerCase().startsWith(voiceClientPrefix);
@@ -74,7 +75,8 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "as
   shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "targetRoleId", "segmentId",
     "expectedEpoch", "expectedProfileRev", "chatLane", "attachments", "importedFiles"]);
   const clientId = text(data.clientId, 160);
-  const content = text(data.content, 200_000);
+  const auto = intent === "brain_escalation" && clientId.startsWith("brain-escalate-auto-");
+  const content = text(data.content, auto ? 216_384 : 200_000);
   denyUnless(isVoiceClient(clientId) === (intent === "voice_mode"), "这个对话编号仅供内部语音操控使用");
   if (intent === "voice_mode") input(clientId.startsWith(voiceClientPrefix) &&
     receiptUuid.test(clientId.slice(voiceClientPrefix.length)) && data.segmentId === company(l).segmentId &&
@@ -101,7 +103,8 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "as
       data.segmentId && hasSegment(l, data.segmentId) && data.chatLane === "front" && !data.ephemeral && !data.targetRoleId && !data.targetMissionId);
   } else if (escalation) {
     input(data.segmentId && hasSegment(l, data.segmentId) && clientId.startsWith(brainEscalatePrefix) &&
-      /^[0-9a-f-]{36}$/.test(clientId.slice(brainEscalatePrefix.length)) && data.chatLane === "brain" &&
+      (auto ? clientId === `brain-escalate-auto-${data.replyToId}` : /^[0-9a-f-]{36}$/.test(clientId.slice(brainEscalatePrefix.length))) &&
+      data.chatLane === "brain" &&
       !data.ephemeral && !data.targetRoleId && !data.targetMissionId && Boolean(data.replyToId));
   } else if (internal) {
     const [prefix, lane] = intent === "brain_supplement" ? [brainSupplementPrefix, "brain"] : ["async-followup-", "front"];

@@ -475,7 +475,7 @@ test("聊天审批结算实时广播：chat.approval.respond 批准与拒绝均�
 
   // Case 1: approved -> emits chat.approval frame with text === "approved".
   mode = "approve"; turn = 0;
-  const m1 = ok(await call({ kind: "message.submit", message: { clientId: "m-apr-1", content: "写文件" } }));
+  const m1 = ok(await call({ kind: "message.submit", message: { clientId: "m-apr-1", chatLane: "brain", content: "写文件" } }));
   const card1 = await poll(async () => ok(await call({ kind: "chat.approvals.list" })).find(c => c.state === "pending"));
   const beforeApprove = ok(await call({ kind: "stream.after", cursor: 0, limit: 500 }));
   assert(beforeApprove.frames.some(fr => fr.kind === "chat.approval" && fr.approvalId === card1.id && fr.text === "pending"));
@@ -488,7 +488,7 @@ test("聊天审批结算实时广播：chat.approval.respond 批准与拒绝均�
 
   // Case 2: denied -> emits chat.approval frame with text === "denied".
   mode = "deny"; turn = 0;
-  const m2 = ok(await call({ kind: "message.submit", message: { clientId: "m-apr-2", content: "改文件" } }));
+  const m2 = ok(await call({ kind: "message.submit", message: { clientId: "m-apr-2", chatLane: "brain", content: "改文件" } }));
   const card2 = await poll(async () => ok(await call({ kind: "chat.approvals.list" })).find(c => c.state === "pending"));
   const beforeDeny = ok(await call({ kind: "stream.after", cursor: 0, limit: 500 }));
   assert(beforeDeny.frames.some(fr => fr.kind === "chat.approval" && fr.approvalId === card2.id && fr.text === "pending"));

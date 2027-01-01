@@ -2,7 +2,7 @@
 
 | 校验字段 | 值 |
 | --- | --- |
-| `lastVerifiedCommit` | `main@1ab206b` + 本波总装（V2 波次 0–2B：对外统一「派司」单一人格、可信内部升级、原话零改写不变量、公开投影防泄与外接渠道逐片回执/深层自动回推） |
+| `lastVerifiedCommit` | `main@9e06da2` + 本波 3C（独立验收、前台分流、本地写核实与挂载自愈） |
 | `lastVerifiedDate` | `2027-01-01` |
 | 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
 
@@ -130,6 +130,7 @@
 | --- | --- | --- |
 | Sidecar 入口、宿主组装、原生见证桥与私有控台 | `apps/desktop/sidecar.ts`、`apps/desktop/host.ts`、`apps/desktop/owner-socket.ts`、`apps/desktop/host-witness-bridge.ts`、`apps/desktop/chat-tools.ts`、`apps/desktop/host-app-tools.ts`、`apps/desktop/stream.ts` | 显式打开资源、退出对称清理；`owner-socket.ts` 监听 `<dataDir>/ctl/ctl.sock`（`0700`/`0600` + 启动令牌），`close()` 先停听断连再安全按 inode 清理不阻断收尾；一次性绑定的 Rust→Node 原生见证桥注入 `pi.host.*` 护栏，真正分派后投影 `host.action`；未绑定/断桥一律 fail-closed，测试不用真实运行数据。 |
 | 业务命令与订阅 | `apps/desktop/commands.ts`、`apps/desktop/dispatch.ts`、`apps/desktop/subscription.ts` | 交互投影由状态和订阅产生，不能仅在 UI 客户端补写状态。 |
+| 独立验收、前台分流、本地写入核查 | `packages/company/src/{qa-gate,effect-tier}.ts`、`apps/desktop/{front-lane-gate,local-write-reconcile}.ts` | 非作者签收、前台限制和 Git 只读核验。 |
 | 工具调用守门 | `apps/desktop/gateway.ts`、`apps/desktop/tool-definitions.ts` | 检查尝试、路由与可用工具；有说明不代表获得审批。 |
 | 任务派单与合入 | `apps/desktop/head-tools.ts`、`apps/desktop/worker-worktree.ts` | 白名单、任务身份、验收和合入分离；同岗兄弟任务不共享工作树，按 `taskId` 定位。 |
 | 同仓队列与工作区绑定 | `apps/desktop/repo-queue.ts`、`apps/desktop/mission-workspaces.ts` | 仓根负责波次串行且 `repo-queue.ts` 已异步化消除同步 Git 阻塞；任务仍可在独立 worktree 并行，不能把仓根当作子任务工作目录。 |

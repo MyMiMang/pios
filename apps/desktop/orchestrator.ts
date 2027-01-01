@@ -1,3 +1,4 @@
+import { evaluateFrontAutoEscalation } from "./front-lane-gate.ts";
 import { createReleaseBridge } from "./release-manager.ts";
 import type { HostOverlayCoordinator } from "./host-overlay-coordinator.ts";
 import { isVoiceClient } from "../../packages/company/src/inbox.ts";
@@ -191,9 +192,18 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   function submitMessage(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
     const validated = validateMessageImports(data, kit?.imports);
+    if (!drainBarrier) {
+      const proactive = tryProactiveChat(validated);
+      if (proactive) return proactive;
+    }
+    const snapshot = evaluateFrontAutoEscalation(store, validated, piServices.missionWorkspaces, worktrees);
+    if (snapshot) {
+      const { source, queued } = store.acceptBrainEscalation(validated, snapshot);
+      if (drainBarrier) drainBarrier(validated);
+      else if (queued) { queue.add(queued.id); wake(); }
+      return source!;
+    }
     if (drainBarrier) { const accepted = store.acceptMessage(validated); drainBarrier(validated); return accepted.message; }
-    const proactive = tryProactiveChat(validated);
-    if (proactive) return proactive;
     const { message, queued, supplement } = store.acceptMessage(validated);
     if (queued) { queue.add(queued.id); wake(); }
     if (supplement) { scheduleRoot(supplement.missionId); progress(supplement.missionId); }
@@ -432,7 +442,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         const cancelled = userAborted.delete(r.id);
         if (!cancelled && !(chat && isVoiceClient(chat.clientId)) && !live.pending.size && state === "running" && !live.controller.signal.aborted &&
           (failover ?? attemptFailover(runtime, r, !chat)).settleCapacityFailure(store, role.title, error)) scheduleRoot(r.missionId!);
-        else supervisor.fail(r, { error, cancelled, pending: live.pending.size, ...failureContextOptions(store, r, error, session?.diagnostics(), piServices.worktrees) });
+        else supervisor.fail(r, { error, cancelled, live, ...failureContextOptions(store, r, error, session?.diagnostics(), piServices.worktrees) });
       }
     } finally {
       userAborted.delete(r.id);

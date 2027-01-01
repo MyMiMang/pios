@@ -148,6 +148,12 @@ export function progressLedger(l: Ledger) {
       requireThat(find(l, "SELECT id FROM origin WHERE id=?", text(x.originId)), "Missing origin");
       change(l, "INSERT INTO origin_link VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
         text(x.targetKind), text(x.targetId), integer(x.seq, 1), x.originId);
+      // Inbound channels attach their origin only after submitMessage has committed the automatic handoff.
+      if (x.targetKind === "chat_message") {
+        const child = find(l, "SELECT id FROM inbox_messages WHERE client_id=? AND reply_to_id=?",
+          `brain-escalate-auto-${x.targetId}`, x.targetId);
+        if (child) inheritOriginLinks(l, "chat_message", x.targetId, "chat_message", str(child, "id"));
+      }
     }),
     listOriginsForTarget: (kind: string, target: string) => read(l, () => all(l, `SELECT o.*,b.seq FROM origin_link b
       JOIN origin o ON o.id=b.origin_id WHERE b.target_kind=? AND b.target_id=? ORDER BY b.seq`, text(kind), text(target))

@@ -20,6 +20,7 @@ import {
 import { APP_RESTART_TOOL_DEFINITION, APP_RESTART_TOOL_NAME, type AppRestartService } from "./app-restart.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { createCoordinationTools } from "./coordination-tools.ts";
+import { FRONT_LANE_BLOCKED_TOOLS, isFrontLane } from "./front-lane-gate.ts";
 import { checkAttempt } from "./gateway.ts";
 import { riskyOriginal } from "./approval-trust.ts";
 import { asText, cleanBrowserText, formatCaughtToolError, safeErrorText, sanitizeBrowserFrame, schema, summarizeArgs } from "./chat-tools-format.ts";
@@ -165,12 +166,13 @@ export function createChatTools(
   const workspaceOptions = () => ({ fullAccess: store.fullAccessState().enabled, writerRoot });
   function chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
     options?: ChatDefinitionOptions): readonly ToolDefinition[] {
-    const browser = policy.builtinBrowser && (engines.browser?.available?.() ?? true);
-    const desktop = policy.assistantDesktop && (engines.desktop?.available?.() ?? true);
+    const browser = policy.builtinBrowser && (engines.browser?.available?.() ?? true),
+      desktop = policy.assistantDesktop && (engines.desktop?.available?.() ?? true);
     const host = policy.hostControl && (Boolean(nativeBackend?.available?.()) || (engines.host?.available?.() ?? true));
-    const hasMailbox = vault?.hasMailbox() ?? false;
-    const hasMcp = enabledMcp(), roleKind = options?.roleKind ?? "executive";
+    const hasMailbox = vault?.hasMailbox() ?? false, hasMcp = enabledMcp(), roleKind = options?.roleKind ?? "executive";
+    const front = isFrontLane({ roleKind, targetKind: options?.targetKind ?? "chat", chatLane: options?.chatLane });
     return Object.freeze(allChatDefinitions.filter(d => {
+      if (front && FRONT_LANE_BLOCKED_TOOLS.has(d.name)) return false;
       if (isExecutiveManagementTool(d.name)) return roleKind === "executive" && options?.targetKind === "chat" && !options.ephemeral && !options.mission;
       if (d.name === STAGE_PRESENT_TOOL_NAME) return options?.targetKind !== "task";
       if (options?.targetKind === "task") return roleKind === "head" && HEAD_TOOL_NAMES.has(d.name);
@@ -190,7 +192,6 @@ export function createChatTools(
       return true;
     }));
   }
-
   const specialistHostTools: readonly HostTool[] = Object.freeze([
     { ...PI_TERMINAL_TOOL_DEFINITION,
       authorization: (args: Obj) => isTerminalReadOnlyAction(args) ? "read" as const
@@ -201,9 +202,7 @@ export function createChatTools(
         catch (error) { ctx.abortSignal.throwIfAborted(); return formatCaughtToolError(error); }
       } },
     ...wsTools.map(spec => ({
-      name: spec.name,
-      description: spec.description,
-      inputSchema: spec.inputSchema,
+      name: spec.name, description: spec.description, inputSchema: spec.inputSchema,
       authorization: spec.sideEffect
         ? (args: Readonly<Record<string, unknown>>) => ({ kind: "tool" as const, action: summarizeArgs(spec.name, args) })
         : "read" as const,
@@ -234,7 +233,6 @@ export function createChatTools(
     const res = await approvals.gate({ run, tool, summary, parameters, signal, unsafeForTrust: riskyOriginal(tool, args) });
     return res.approved;
   }
-
   function executeFastHost(run: Run, signal: AbortSignal, name: "pi.host.screen" | "pi.host.input" | "pi.host.app", args: Obj,
     generation?: string, options?: Readonly<{ userIntent?: string; onOverlay?: GuardedHostOverlay }>) {
     return executeGuardedHost({ name, args }, {
@@ -267,9 +265,11 @@ export function createChatTools(
     live();
     return reply;
   }
-
   async function dispatchChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
     invalidate: ((card: ApprovalCard) => void) | undefined, assertLive: () => void): Promise<ToolReply> {
+    const front = run.target.kind === "chat" && (FRONT_LANE_BLOCKED_TOOLS.has(name) || name === "pi.mission.control") &&
+      isFrontLane({ roleKind: ctx.role.kind, targetKind: run.target.kind, chatLane: store.getMessage(run.target.messageId).chatLane });
+    if (front && FRONT_LANE_BLOCKED_TOOLS.has(name)) throw new CompanyError("denied", "前台不能执行写入或终端命令");
     if (isExecutiveManagementTool(name)) {
       if (!selfManage) throw new CompanyError("denied", "Management tool unavailable");
       return selfManage.invoke(ctx, run, name, args, assertLive);
@@ -302,7 +302,7 @@ export function createChatTools(
     if (coordination?.names.has(name)) return await coordination.invoke(ctx, run, name, args);
     if (EXECUTIVE_TOOL_NAMES.has(name)) {
       if (ctx.role.kind !== "executive") throw new CompanyError("denied", "Executive tool requires executive role");
-      return invokeExecutiveTool(store, name, args, executiveControls?.(), missionWorkspaces, worktrees, repoQueue);
+      return invokeExecutiveTool(store, name, args, executiveControls?.(), missionWorkspaces, worktrees, repoQueue, front);
     }
 
     const wsSpec = wsMap.get(name);

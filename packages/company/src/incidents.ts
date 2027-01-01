@@ -35,7 +35,7 @@ export function getIncident(l: Ledger, incidentId: IncidentId) {
 
 const ownerFailures = new Set(["quota_exhausted", "all_accounts_exhausted", "channel_quota_exhausted", "account_ineligible", "login_required",
   "role_requires_tools", "model_not_allowed", "policy_violation", "unknown_effects", "approval_timeout", "cancelled", "blocker_ambiguous_spec"]);
-const softFailures = new Set(["missing_delivery", "tool_spin", "tool_error_loop", "read_only_spin", "stalled", "run_failed",
+const softFailures = new Set(["local_write_timeout_reconciled", "missing_delivery", "tool_spin", "tool_error_loop", "read_only_spin", "stalled", "run_failed",
   "circuit_open", "timeout", "conflict", "upstream_unavailable", "rate_limited", "transport_failed", "connection_reset",
   "request_timeout", "socket_timeout", "incomplete_stream", "cli_closed", "acp_incomplete", "empty_response",
   "acp_invalid_payload", "acp_bridge_unmounted", "acp_unknown_tool",

@@ -129,7 +129,7 @@ export async function withBridge(io: AdapterIO & { readonly parallelReadCalls?: 
   }
   for (let tries = 0; tries < 16; tries++) {
     closing = false;
-    const server = createServer({ maxHeaderSize: 4096, requestTimeout: 5000, headersTimeout: 5000 }, (req, res) => {
+    const server = createServer({ maxHeaderSize: 4096, requestTimeout: 15_000, headersTimeout: 10_000 }, (req, res) => {
       const work = handle(req, res).catch(() => { if (!res.headersSent) send(res, 400); });
       pending.add(work);
       void work.finally(() => pending.delete(work));

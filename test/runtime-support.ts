@@ -125,11 +125,11 @@ export function api(url: string, kind: ChannelKind = "openai", models = [model()
   return { id: "loop", kind, models, endpoint: url };
 }
 export function turn(h: ReturnType<typeof environment>, pick = selection(), names: string[] = [],
-  controller = new AbortController(), ephemeral = false) {
+  controller = new AbortController(), ephemeral = false, chatLane?: "brain") {
   const { store: s } = h;
   if (!s.getEventsAfter(0).watermark)
     s.initializeCompany({ executive: profile("总经理", pick), allowedModels: [{ provider: pick.provider, model: pick.model }] });
-  const m = s.submitMessage({ clientId: crypto.randomUUID(), content: "test", ephemeral });
+  const m = s.submitMessage({ clientId: crypto.randomUUID(), content: "test", ephemeral, ...(chatLane ? { chatLane } : {}) });
   const run = s.startRun({ kind: "chat", messageId: m.id });
   const session = h.runtime.createRunSession({ companyId: s.getCompany().id, run, role: s.getRoleVersion(run.roleVersionId),
     tools: names, abortSignal: controller.signal, oneShot: !names.length, ephemeral, assertLive() {

@@ -481,3 +481,17 @@ export function partitionNonGitScopes(assignments: readonly ScopeAssignment[]):
   }
   return conflicts.length ? { ok: false, conflicts } : { ok: true };
 }
+
+/** Inspect only the registered checkout. Disable index refresh, external diff helpers and text conversions. */
+export function localWriteSnapshot(input: { repoRoot: string; worktreePath: string; branch?: string }) {
+  const root = repoTopLevel(existingDirectory(input.repoRoot));
+  const path = input.branch ? registeredWorker(root, input.worktreePath, input.branch) : existingDirectory(input.worktreePath);
+  if ((!input.branch && path !== root) || repoTopLevel(path) !== path) throw Error("Unexpected checkout");
+  const read = (...args: string[]) => git(path, ["-c", "core.fsmonitor=false", ...args]);
+  const branch = read("symbolic-ref", "--short", "HEAD").trim();
+  if (!branch || (input.branch && branch !== input.branch)) throw Error("Unexpected branch");
+  const dirtyFiles = zlist(read("status", "--porcelain", "-z", "--untracked-files=all", "--no-renames", "--"))
+    .map(row => row.slice(3));
+  const diffStat = read("diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD", "--").trim();
+  return { branch, dirtyFiles, diffStat };
+}

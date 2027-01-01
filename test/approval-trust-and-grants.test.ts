@@ -101,7 +101,7 @@ test("真实聊天 IPC：会话授权、撤销、政策及完全权限切换", a
   } });
   const list = async () => ok(await h.call({ kind: "chat.approval.grants.list" })).grants;
   async function write(label: string, ask: boolean) {
-    const msg = await h.post(label);
+    const msg = ok(await h.call({ kind: "message.submit", message: { clientId: label, content: label, chatLane: "brain" } }));
     if (ask) {
       const c = await poll(async () => ok(await h.call({ kind: "chat.approvals.list" })).find(x => x.state === "pending"));
       assert.equal(c.trustLabel, "修改工作区文件");

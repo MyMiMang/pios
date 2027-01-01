@@ -5,6 +5,7 @@ import { assertTool, type RunContext, type ToolReply } from "../../packages/runt
 import { enabled, ToolError, type Operation } from "../../packages/tools/src/index.ts";
 import { classifyMissionToolTrustCategory, riskyOriginal, type ApprovalTrustStore } from "./approval-trust.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
+import { pendingEffect, type LocalScope } from "./local-write-reconcile.ts";
 import type { ActiveAttempt } from "./gateway.ts";
 import { HostActionUnconfirmed } from "./host-witness-bridge.ts";
 import { hasSpecialistHostAppGate, hostErrorGuide, prepareSpecialistHostApp } from "./host-app-tools.ts";
@@ -28,7 +29,7 @@ function planFor(tool: HostTool, ctx: RunContext, args: Readonly<Record<string, 
 
 /** Model input never carries a principal, approval kind, reusable token, trusted file path or adapter. */
 export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check: (ctx: RunContext) => void,
-  wait: (ctx: RunContext, card: ApprovalCard) => Promise<ApprovalCard>, chatTools?: ChatToolsService, trustStore?: ApprovalTrustStore) {
+  wait: (ctx: RunContext, card: ApprovalCard) => Promise<ApprovalCard>, chatTools?: ChatToolsService, trustStore?: ApprovalTrustStore, scope?: LocalScope) {
   return async (ctx: RunContext, tool: HostTool, args: Record<string, unknown>): Promise<ToolReply> => {
     const { name } = tool, run = active.run, actor = run.id;
     if (run.target.kind !== "task" || ctx.target.kind !== "task" || ctx.target.taskId !== run.target.taskId ||
@@ -85,11 +86,14 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
         assertTool(ctx, name);
         plan.validate?.();
         // No await here: ticket redemption and the start audit share a single transaction.
-        store.beginTool(actor, name, policy.rev, details && ticket ? { ...details, id: ticket } : null);
+        const effect = ticket ? pendingEffect(name + ":" + ticket, name, action, scope) : null;
+        store.beginTool(actor, name, policy.rev, details && ticket ? { ...details, id: ticket } : null,
+          effect && effect.tier !== "A" ? effect.tier : undefined);
         started = true;
-        if (ticket) {
-          token = name + ":" + ticket;
+        if (effect) {
+          token = effect.token;
           active.pending.add(token);
+          (active.effects ??= new Map()).set(token, effect);
         }
       }
       let value: unknown;
@@ -118,14 +122,13 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
       check(ctx);
       const rejectedPatch = name === "pi.patch" && value && typeof value === "object" && "ok" in value && value.ok === false;
       store.endTool(actor, name, ticket, rejectedPatch ? "failed" : "succeeded");
-      if (token) active.pending.delete(token);
+      if (token) { active.pending.delete(token); active.effects?.delete(token); }
       return { value };
     } catch (error) {
       // A patch commit interrupted after a write is not a proven failure without effects.
-      const localWorkspaceTool = name === "pi.write" || name === "pi.edit" || name === "pi.patch" || name === "pi.bash" || name === "pi.terminal";
-      const safeLocalFailure = localWorkspaceTool && !ctx.abortSignal.aborted &&
-        !(name === "pi.patch" && error instanceof Error && error.message === "patch_commit_unconfirmed");
-      if (safeLocalFailure && token) active.pending.delete(token);
+      const safeLocalFailure = token && active.effects?.get(token)?.tier === "B" && !ctx.abortSignal.aborted &&
+        error instanceof ToolError && (error.code === "bad_request" || error.code === "denied");
+      if (safeLocalFailure && token) { active.pending.delete(token); active.effects?.delete(token); }
       // A redeemed ticket without a confirmed terminal result stays outstanding until owner reconciliation.
       store.endTool(actor, name, ticket, started ? (token && !safeLocalFailure ? "unknown" : "failed") : "denied");
       if (error instanceof HostActionUnconfirmed && !ctx.abortSignal.aborted)

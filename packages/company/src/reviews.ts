@@ -6,6 +6,7 @@ import { currentRun, executiveMission, headTask } from "./access.ts";
 import { checkedResult, inspectDeliveryResult, requireDeliveryResult } from "./artifacts.ts";
 import { all, change, CompanyError, denyUnless, emit, find, input, now, requireThat, type Ledger } from "./ledger.ts";
 import { captureReview } from "./memory.ts";
+import { inspectQaCompletion } from "./qa-gate.ts";
 import { mission, run, task } from "./records.ts";
 import { inspectPassedChildren, requirePassedChildren, succeed } from "./runs.ts";
 import { reconcileSupersededTasks } from "./superseded.ts";
@@ -49,28 +50,29 @@ export function reviewTask(
 
 const completionBlocked = (error: string) => ({ ok: false as const, reason: "mission_not_ready" as const, error });
 
-function completionBlock(l: Ledger, root: Mission, runId: RunId) {
+function completionBlock(l: Ledger, root: Mission, runId: RunId, requiredQaBuildHash?: string) {
   if (find(l, `SELECT 1 FROM runs WHERE mission_id=? AND (pending_unknown_effects_json!='[]' OR
     (id!=? AND state IN ('queued','running','waiting_approval','draining')))`, root.id, runId))
     return completionBlocked("Unsettled attempts");
   if (find(l, "SELECT 1 FROM approvals WHERE mission_id=? AND state='pending'", root.id)) return completionBlocked("Pending decision");
+  return inspectQaCompletion(l, root, requiredQaBuildHash);
 }
 
-function inspectMissionCompletion(l: Ledger, root: Mission, gmId: RunId) {
+function inspectMissionCompletion(l: Ledger, root: Mission, gmId: RunId, requiredQaBuildHash?: string) {
   const children = inspectPassedChildren(l, root);
   if (!children.ok) return children;
-  return completionBlock(l, root, gmId) ?? { ok: true as const, scope: { missionId: root.id, runId: gmId,
+  return completionBlock(l, root, gmId, requiredQaBuildHash) ?? { ok: true as const, scope: { missionId: root.id, runId: gmId,
     passedResults: children.passedResults, ownerAcceptanceRequired: !children.hasChildren } };
 }
 
-export function preflightMissionCompletion(l: Ledger, gmId: RunId, result: unknown) {
-  const ready = inspectMissionCompletion(l, executiveMission(l, gmId), gmId);
+export function preflightMissionCompletion(l: Ledger, gmId: RunId, result: unknown, requiredQaBuildHash?: string) {
+  const ready = inspectMissionCompletion(l, executiveMission(l, gmId), gmId, requiredQaBuildHash);
   return ready.ok ? inspectDeliveryResult(l, ready.scope, result) : ready;
 }
 
-export function completeMission(l: Ledger, gmId: RunId, resultId: ArtifactId) {
+export function completeMission(l: Ledger, gmId: RunId, resultId: ArtifactId, requiredQaBuildHash?: string) {
   const root = executiveMission(l, gmId);
-  const ready = inspectMissionCompletion(l, root, gmId);
+  const ready = inspectMissionCompletion(l, root, gmId, requiredQaBuildHash);
   if (!ready.ok) throw new CompanyError("conflict", ready.error);
   requireDeliveryResult(l, ready.scope, resultId);
   closeStaleMissionIncidents(l, root.id, "mission_completed");
@@ -82,7 +84,7 @@ export function completeMission(l: Ledger, gmId: RunId, resultId: ArtifactId) {
   return mission(l, root.id);
 }
 
-function inspectHeadDirectCompletion(l: Ledger, headRunId: RunId) {
+function inspectHeadDirectCompletion(l: Ledger, headRunId: RunId, requiredQaBuildHash?: string) {
   const { root, parent } = headTask(l, headRunId);
   const departments = all(l, "SELECT id FROM tasks WHERE mission_id=? AND depth=1 AND state!='cancelled'", root.id);
   if (departments.length !== 1 || departments[0]?.id !== parent.id ||
@@ -92,7 +94,7 @@ function inspectHeadDirectCompletion(l: Ledger, headRunId: RunId) {
   };
   const children = inspectPassedChildren(l, parent);
   if (!children.ok) return children;
-  const blocked = completionBlock(l, root, headRunId);
+  const blocked = completionBlock(l, root, headRunId, requiredQaBuildHash);
   if (blocked) return blocked;
   if (listIncidents(l, { missionId: root.id, activeOnly: true }).some(i => i.escalatedTo === "owner" || isOwnerBlockedIncident(l, i)))
     return completionBlocked("Owner reconciliation required");
@@ -100,14 +102,14 @@ function inspectHeadDirectCompletion(l: Ledger, headRunId: RunId) {
     scope: { missionId: root.id, runId: headRunId, passedResults: children.passedResults } };
 }
 
-export function preflightHeadDirectCompletion(l: Ledger, headRunId: RunId, result: unknown) {
-  const ready = inspectHeadDirectCompletion(l, headRunId);
+export function preflightHeadDirectCompletion(l: Ledger, headRunId: RunId, result: unknown, requiredQaBuildHash?: string) {
+  const ready = inspectHeadDirectCompletion(l, headRunId, requiredQaBuildHash);
   return ready.ok ? inspectDeliveryResult(l, ready.scope, result) : ready;
 }
 
 /** Runs inside settleModelRun's transaction, so the disposition and user-visible output commit together. */
-export function completeMissionDirectlyByHead(l: Ledger, headRunId: RunId, resultId: ArtifactId) {
-  const ready = inspectHeadDirectCompletion(l, headRunId);
+export function completeMissionDirectlyByHead(l: Ledger, headRunId: RunId, resultId: ArtifactId, requiredQaBuildHash?: string) {
+  const ready = inspectHeadDirectCompletion(l, headRunId, requiredQaBuildHash);
   if (!ready.ok) throw new CompanyError("conflict", ready.error);
   const { root, parent, scope } = ready;
   requireDeliveryResult(l, scope, resultId);

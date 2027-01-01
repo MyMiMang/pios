@@ -69,6 +69,7 @@ export class BlockerReportedError extends Error {
   }
 }
 export type ActiveAttempt = {
+  effects?: Map<string, import("./local-write-reconcile.ts").PendingEffect>;
   diagnostics?: () => ContextDiagnosticSummary | undefined;
   run: Run; controller: AbortController; pending: Set<string>; ended: Promise<void>;
 };
@@ -125,7 +126,8 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       if (ctx.abortSignal.aborted) stop();
     });
   }
-  const hostTool = toolDispatcher(store, active, check, wait, chatTools, trustStore);
+  const hostTool = toolDispatcher(store, active, check, wait, chatTools, trustStore,
+    () => worktrees?.forRun(run.id) ?? missionWorkspaces?.dirForMission(run.missionId) ?? null);
   function end(result: Disposition): ToolReply {
     disposition = result;
     return { terminal: true, value: { accepted: true } };

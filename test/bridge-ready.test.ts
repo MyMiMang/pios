@@ -38,7 +38,7 @@ const peer = `
 const fs=require('node:fs'), mode=process.argv[1];
 const rl=require('node:readline').createInterface({input:process.stdin});
 let server, round;
-const sessionId='s';
+let sessionId='s', listedAt;
 const send=x=>console.log(JSON.stringify({jsonrpc:'2.0',...x}));
 const update=u=>send({method:'session/update',params:{sessionId,update:u}});
 const chunk=text=>update({sessionUpdate:'agent_message_chunk',content:{type:'text',text}});
@@ -56,14 +56,33 @@ rl.on('line',async line=>{
     server=params.mcpServers[0];
     fs.appendFileSync('trace',JSON.stringify([method,server.url])+'\\n');
     round=fs.readFileSync('trace','utf8').trim().split('\\n').length;
-    if(method!=='session/load') {
+    if(mode.startsWith('restart-')) {
+      if(method==='session/load' && params.sessionId!=='old') throw Error('wrong cached session');
+      sessionId=method==='session/load'?'old':'fresh';
+      if(round===2) {
+        const [,oldUrl]=JSON.parse(fs.readFileSync('trace','utf8').split('\\n')[0]);
+        if(await fetch(oldUrl).then(()=>true,()=>false)) throw Error('old bridge still listening');
+      }
+    }
+    const session={sessionId,models:{currentModelId:'smoke',availableModels:[{modelId:'smoke'}]}};
+    if(mode==='slow') {
+      await rpc('initialize'); await rpc('notifications/initialized');
+      ok(session);
+      await new Promise(resolve=>setTimeout(resolve,1800));
+      listedAt=Date.now();
+      if(await rpc('tools/list')!==200) throw Error('list');
+      return;
+    }
+    if(method!=='session/load'||mode==='restart-unknown') {
       await rpc('initialize');
       if(mode==='partial') fs.writeFileSync('denied',String(await rpc('tools/call')));
       else { await rpc('tools/list'); await rpc('notifications/initialized'); }
     }
-    return ok({sessionId,models:{currentModelId:'smoke',availableModels:[{modelId:'smoke'}]}});
+    return ok(session);
   }
   if(method!=='session/prompt') throw Error(method);
+  if(mode==='slow' && (!listedAt||Date.now()-listedAt>1500)) throw Error('prompt did not follow list promptly');
+  if(mode.startsWith('restart-')) fs.appendFileSync('prompts',params.sessionId+'\\n');
   const call=async()=>{ if(await rpc('tools/call')!==200) throw Error('tool'); };
   if(mode.startsWith('stream')) {
     chunk(JSON.parse(mode.slice(6)));
@@ -73,7 +92,7 @@ rl.on('line',async line=>{
   } else if(round===1&&mode.startsWith('newline')) {
     chunk('\\n');
     chunk(mode==='newline-error'?'unknown tool mcp_pios_pi__read':'正常回复');
-  } else if(mode==='double'||(round===1&&mode!=='resume')) {
+  } else if(mode==='double'||(round===1&&mode!=='resume'&&mode!=='slow')) {
     if(mode==='delta') chunk('开始');
     if(mode==='effect') await call();
     if(mode==='banner') ['Error: ','unknown tool ','mcp_pios_pi__read'].forEach(chunk);
@@ -95,11 +114,36 @@ async function setup(t: TestContext, mode: string) {
     delta(text) { output.push(text); writeFileSync(path("ack"), "1"); },
     async tool(_, name) { calls.push(name); return { value: "ok" }; } };
   assert.notEqual(cliSessionKey(ctx, input), cliSessionKey(ctx, { ...input, tools: [{ ...tool, inputSchema: {} }] }));
+  if (mode.startsWith('restart-')) {
+    const key = cliSessionKey(ctx, input);
+    assert.ok(key);
+    cache.set(key, "old");
+  }
   const cli = launch(peer);
   const run = () => runAcp(ctx, input, { ...cli, program: { file: process.execPath, args: ["--eval", peer, mode] } }, [], true);
   const trace = () => readFileSync(path("trace"), "utf8").trim().split("\n").map(line => JSON.parse(line) as [string, string]);
   return { run, trace, cache, output, calls, path };
 }
+
+test("cold session/new wakes on tools/list 1800ms after acknowledgement", async t => {
+  const f = await setup(t, "slow");
+  await f.run();
+  assert.deepEqual(f.trace().map(row => row[0]), ["session/new"]);
+  assert.deepEqual(f.calls, [tool.name]);
+  assert.deepEqual(f.output, ["成功"]);
+});
+
+for (const mode of ["restart-unmounted", "restart-unknown"]) test(`${mode} drains stale bridge before retry`, async t => {
+  const f = await setup(t, mode);
+  await f.run();
+  const rows = f.trace();
+  assert.deepEqual(rows.map(row => row[0]), ["session/load", "session/new"]);
+  assert.notEqual(rows[0]![1], rows[1]![1]);
+  assert.deepEqual([...f.cache.values()], ["fresh"]);
+  assert.equal(readFileSync(f.path("prompts"), "utf8"), mode === "restart-unknown" ? "old\nfresh\n" : "fresh\n");
+  assert.deepEqual(f.calls, [tool.name]);
+  assert.deepEqual(f.output, ["成功"]);
+});
 
 test("load without new port handshake drains before clean new", async t => {
   const f = await setup(t, "resume");

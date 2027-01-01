@@ -45,6 +45,7 @@ import {
 import { getMessageResult, recordInTurnMessageEvent, missionSupplementsForRun, recordMissionSupplement, settleModelRun } from "./outputs.ts";
 import { fullAccessState, setFullAccess } from "./permissions.ts";
 import { company, department, message, mission, role, task, run, runRow, version } from "./records.ts";
+import { recordQaVerification, verifyQaGate } from "./qa-gate.ts";
 import { completeMission, preflightHeadDirectCompletion, preflightMissionCompletion, reviewTask } from "./reviews.ts";
 import { requestRevision, revisionSource } from "./revisions.ts";
 import { askTool, beginTool, browserView, endTool, recordBrowser, scenes, setToolsPolicy, toolsPolicy } from "./tools.ts";
@@ -100,6 +101,7 @@ export function services(base: Ledger) {
   const query = <A extends unknown[], R>(op: (l: Ledger, ...args: A) => R) => bind(op, "query");
   return {
     ...progressLedger(l),
+    recordQaVerification: command(recordQaVerification), verifyQaGate: query(verifyQaGate),
     ...releaseContinuity(l),
     chatRoutes: query(chatRoutes), setChatRoutes: command(setChatRoutes),
     chatTargets: query(chatTargets), chatHistory: query(chatHistory), routeStanding: command(routeStanding),
@@ -275,13 +277,25 @@ export function services(base: Ledger) {
       const queued = created ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
       return { message, queued };
     }),
-    acceptBrainEscalation: command((ledger, data: MessageInput) => {
-      const { message: escalated, created } = receive(ledger, data, "brain_escalation");
+    acceptBrainEscalation: command((ledger, data: MessageInput, autoSnapshot?: string) => {
+      // Persist both messages and the single brain run atomically. A replay must not hash a changed scene.
+      const front = autoSnapshot === undefined ? null : receive(ledger, data);
+      if (front && !front.created) {
+        const previous = find(ledger, "SELECT id FROM inbox_messages WHERE client_id=?", `brain-escalate-auto-${front.message.id}`);
+        return { source: front.message, message: previous ? message(ledger, str<MessageId>(previous, "id")) : front.message,
+          queued: null, created: false };
+      }
+      const source = front?.message;
+      const { message: escalated, created } = receive(ledger, source ? {
+        clientId: `brain-escalate-auto-${source.id}`, chatLane: "brain", replyToId: source.id, segmentId: source.segmentId,
+        content: `${source.content}\n\n${autoSnapshot}`, attachments: source.attachments,
+        ...(source.importedFiles ? { importedFiles: source.importedFiles } : {}),
+      } : data, "brain_escalation");
       const queued = created ? queueRun(ledger, { kind: "chat", messageId: escalated.id }) : null;
       if (escalated.replyToId) {
         inheritOriginLinks(ledger, "chat_message", escalated.replyToId, "chat_message", escalated.id);
       }
-      return { message: escalated, queued, created };
+      return { source, message: escalated, queued, created };
     }),
     acceptBrainSupplement: command((ledger, data: MessageInput, redirectQueued?: RunId) => {
       const { message, created } = receive(ledger, data, "brain_supplement");

@@ -1,4 +1,5 @@
-import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
+import { reconcileLocalWriteViaGit, reconciledKey } from "./local-write-reconcile.ts";
+import { formatTierCUnknownEffectHint, CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import type { MissionId, MissionTree, Run, RunId, RunPhase } from "../../packages/contracts/src/index.ts";
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
 import { ToolError } from "../../packages/tools/src/index.ts";
@@ -140,7 +141,7 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     if (!healed) schedule(r.missionId, afterQuestion);
   }
 
-  function fail(r: Run, options: { pending?: number; cancelled?: boolean; stalled?: boolean; budgetExceeded?: boolean; error?: unknown;
+  function fail(r: Run, options: { live?: ActiveAttempt | undefined; pending?: number; cancelled?: boolean; stalled?: boolean; budgetExceeded?: boolean; error?: unknown;
     contextDiagnostics?: ReturnType<typeof buildContextDiagnosticsDetail>["detail"]; fallbackCheckpoint?: Readonly<Record<string, string>> }) {
     sleepCredits.delete(r.id);
     const current = store.getRun(r.id);
@@ -151,13 +152,28 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     const key = r.target.kind === "chat" && cause === "unknown_channel" ? "model_unavailable" : cause;
     const violation = key === "tool_denied" || key === "forged_identity" || key === "protected_path";
     const seal = r.missionId !== null && r.missionEpoch !== null;
-    if (!options.cancelled && !(options.pending && key === "context_too_long") &&
+    const live = options.live, pending = live?.pending.size ?? options.pending;
+    if (pending && live && live.run.id === r.id && !options.cancelled && !violation && current.state === "running" &&
+      current.checkpoint?.kind !== "handoff" && current.checkpoint?.kind !== "host_handoff") {
+      if (options.stalled || options.budgetExceeded) live.controller.abort();
+      const snapshot = reconcileLocalWriteViaGit(live);
+      if (snapshot) {
+        store.saveCheckpoint(r.id, snapshot);
+        live.pending.clear(); live.effects?.clear();
+        activeDurations.delete(r.id);
+        store.failRun(r.id, reconciledKey, { kind: "run_failed", severity: "warning", detail: { reason: snapshot.nextStep } });
+        scheduleAfterFailure(r, reconciledKey);
+        return;
+      }
+    }
+    if (!options.cancelled && !(pending && key === "context_too_long") &&
         r.target.kind === "task" && current.state === "running" &&
         current.checkpoint?.kind !== "handoff" && current.checkpoint?.kind !== "host_handoff" && options.fallbackCheckpoint)
       store.saveCheckpoint(r.id, options.fallbackCheckpoint);
-    if (options.pending && seal) {
+    if (pending && seal) {
       store.openIncident(r.id, { kind: "unknown_effects", severity: "critical", failureKey: key,
-        escalatedTo: "owner", detail: { count: options.pending } });
+        escalatedTo: "owner", detail: { count: pending,
+          reason: formatTierCUnknownEffectHint([...(live?.pending ?? [])].map(t => live?.effects?.get(t)?.tool ?? "")) } });
       pause(r.missionId!, r.missionEpoch!);
       return;
     }
@@ -269,12 +285,12 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
         if (extraMs) sleepCredits.set(r.id, { beatAt: beat.lastHeartbeatAt, creditMs });
         if (at - beat.lastHeartbeatAt - (fromTimer ? creditMs : 0) >= stallLimitMs(r, beat.phase)) {
           const live = active.get(r.execSessionId);
-          fail(r, { stalled: true, pending: live?.pending.size ?? 0,
+          fail(r, { stalled: true, live,
             ...interruptedContextOptions(r, "stalled", live?.diagnostics?.()) });
           live?.controller.abort();
         } else if (((r.target.kind === "task" && r.missionId !== null) || r.target.kind === "chat") && activeMs >= taskMaxRunMs) {
           const live = active.get(r.execSessionId);
-          fail(r, { budgetExceeded: true, pending: live?.pending.size ?? 0,
+          fail(r, { budgetExceeded: true, live,
             ...interruptedContextOptions(r, "run_budget_exceeded", live?.diagnostics?.()) });
           live?.controller.abort();
         }
