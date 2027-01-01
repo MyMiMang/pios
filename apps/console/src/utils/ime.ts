@@ -4,6 +4,7 @@ const WEBKIT_IME_GRACE_MS = 120;
 
 let globalComposing = false;
 let globalEndedAt = 0;
+let globalBlurGen = 0;
 let globalListenerInstalled = false;
 
 interface CompositionEventTarget {
@@ -22,6 +23,10 @@ function ensureGlobalCompositionTracker() {
     globalComposing = false;
     globalEndedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
   }, true);
+  target.addEventListener("blur", () => {
+    globalComposing = false;
+    globalBlurGen += 1;
+  }, true);
 }
 
 export interface ImeGuard {
@@ -32,15 +37,18 @@ export interface ImeGuard {
 
 /**
  * Guards against macOS WKWebView / Safari IME race where `compositionend`
- * fires immediately before the confirming `Enter` `keydown` event.
+ * fires immediately before the confirming `Enter` `keydown` event, while
+ * resetting stuck composition flags if focus is lost mid-composition.
  */
 export function useImeGuard(): ImeGuard {
   ensureGlobalCompositionTracker();
   const composingRef = useRef(false);
+  const blurGenRef = useRef(globalBlurGen);
   const endedAtRef = useRef(0);
 
   const onCompositionStart = useCallback<CompositionEventHandler<HTMLElement>>(() => {
     composingRef.current = true;
+    blurGenRef.current = globalBlurGen;
   }, []);
 
   const onCompositionEnd = useCallback<CompositionEventHandler<HTMLElement>>(() => {
@@ -49,6 +57,9 @@ export function useImeGuard(): ImeGuard {
   }, []);
 
   const isComposingOrRecent = useCallback(() => {
+    if (composingRef.current && blurGenRef.current !== globalBlurGen) {
+      composingRef.current = false;
+    }
     if (composingRef.current || globalComposing) return true;
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     return (endedAtRef.current > 0 && now - endedAtRef.current < WEBKIT_IME_GRACE_MS)

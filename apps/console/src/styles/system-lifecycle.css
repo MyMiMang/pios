@@ -23,6 +23,7 @@
 }
 .sl-banner[data-state="exiting"] { opacity: 0; transform: translateY(-2px); pointer-events: none; }
 .sl-banner:has(+ .gate-shell) { position: fixed; top: 0; left: 0; right: 0; }
+.sl-banner + .gate-shell { padding-top: max(clamp(24px, 6vw, 60px), 64px); }
 
 .sl-banner-row {
   min-height: 32px;

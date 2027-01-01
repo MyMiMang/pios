@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import type { ChatLane, ImportedFileRef, RoleId } from "@pios/contracts";
+import type { ChatLane, ImportedFileRef, MessageId, RoleId } from "@pios/contracts";
 import { makeDirectSendKey } from "../api/chat-approvals-filter.ts";
 import { formatRunFailureText, isCancelledRun } from "../api/chat-format.ts";
+import { runResilientSend } from "../api/client-optimistic.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport, StreamDraft } from "../api/types.ts";
 import { makeClientId } from "./console-helpers.ts";
+import type { LiveSyncMachine } from "./live-sync-machine.ts";
 import {
   dispatchRunTextControl, formatRunControlActionToast, formatSendErrorToast, type RunControlTarget,
 } from "./run-control-toast.ts";
@@ -22,6 +24,8 @@ interface UseDirectChatOptimisticParams {
   readonly setData: Dispatch<SetStateAction<ConsoleProjection | null>>;
   readonly syncSelectionDefaults: (proj: ConsoleProjection) => void;
   readonly showToast: (msg: string) => void;
+  readonly liveSyncMachine?: LiveSyncMachine | null;
+  readonly isRestarting?: boolean;
 }
 
 export interface SendDirectRoleMessageOptions {
@@ -39,6 +43,8 @@ export function useDirectChatOptimistic({
   setData,
   syncSelectionDefaults,
   showToast,
+  liveSyncMachine = null,
+  isRestarting = false,
 }: UseDirectChatOptimisticParams) {
   const [directTurns, setDirectTurns] = useState<readonly DirectChatTurn[]>([]);
   const directTurnsRef = useRef<readonly DirectChatTurn[]>(directTurns);
@@ -47,6 +53,12 @@ export function useDirectChatOptimistic({
   const [directSendingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const transportRef = useRef<ConsoleTransport | null>(transport);
   transportRef.current = transport;
+  const dataRef = useRef<ConsoleProjection | null>(data);
+  dataRef.current = data;
+  const liveSyncMachineRef = useRef<LiveSyncMachine | null>(liveSyncMachine);
+  liveSyncMachineRef.current = liveSyncMachine;
+  const isRestartingRef = useRef<boolean>(isRestarting);
+  isRestartingRef.current = isRestarting;
 
   useEffect(() => () => {
     for (const t of directTurnsRef.current) {
@@ -121,19 +133,48 @@ export function useDirectChatOptimistic({
     if (!activeTransport || !turn.clientId) return false;
     const clientId = turn.clientId;
     const sendKey = makeDirectSendKey(turn.roleId, turn.chatLane);
+    const findLocalMsgId = (): MessageId | null =>
+      dataRef.current?.snapshot.messages.find(m => m.clientId === clientId)?.id ?? null;
+    const reconcileFromServer = async (): Promise<{ readonly projection: ConsoleProjection; readonly messageId: MessageId } | null> => {
+      const fresh = await activeTransport.load();
+      const hit = fresh.snapshot.messages.find(m => m.clientId === clientId);
+      return hit ? { projection: fresh, messageId: hit.id } : null;
+    };
+    const waitUntilConnected = liveSyncMachineRef.current
+      ? () => liveSyncMachineRef.current!.waitUntilConnected()
+      : undefined;
+
     try {
       if (turn.runControl) {
-        const res = await dispatchRunTextControl(
-          activeTransport.pi,
-          turn.runControl,
-          turn.prompt,
-          clientId,
-          undefined,
-          turn.importedFiles,
-        );
+        const outcome = await runResilientSend({
+          send: () => dispatchRunTextControl(
+            activeTransport.pi,
+            turn.runControl!,
+            turn.prompt,
+            clientId,
+            undefined,
+            turn.importedFiles,
+          ),
+          findLocallyDelivered: findLocalMsgId,
+          reconcileFromServer,
+          ...(waitUntilConnected ? { waitUntilConnected } : {}),
+        });
         if (turn.draftSnapshot?.pendingImages.length) {
           revokePendingImageUrls(turn.draftSnapshot.pendingImages);
         }
+        if (outcome.kind === "recovered_remote") {
+          directTurnsRef.current = confirmOptimisticDirectTurn(directTurnsRef.current, clientId, outcome.messageId, false);
+          setDirectTurns(directTurnsRef.current);
+          setData(outcome.projection);
+          syncSelectionDefaults(outcome.projection);
+          return true;
+        }
+        if (outcome.kind === "recovered_local") {
+          directTurnsRef.current = confirmOptimisticDirectTurn(directTurnsRef.current, clientId, outcome.messageId, false);
+          setDirectTurns(directTurnsRef.current);
+          return true;
+        }
+        const res = outcome.value;
         const expectsOwnRun = res.action !== "steered" && res.action !== "followed_up";
         directTurnsRef.current = confirmOptimisticDirectTurn(
           directTurnsRef.current,
@@ -155,22 +196,37 @@ export function useDirectChatOptimistic({
 
       const submitFn = activeTransport.submitMessageFast ?? activeTransport.submitMessage;
       if (!submitFn) return false;
-      const res = await submitFn({
-        clientId,
-        content: turn.prompt,
-        ...(turn.chatLane ? { chatLane: turn.chatLane } : { targetRoleId: turn.roleId }),
-        ...(turn.importedFiles && turn.importedFiles.length > 0 ? { importedFiles: turn.importedFiles } : {}),
+      const outcome = await runResilientSend({
+        send: () => submitFn({
+          clientId,
+          content: turn.prompt,
+          ...(turn.chatLane ? { chatLane: turn.chatLane } : { targetRoleId: turn.roleId }),
+          ...(turn.importedFiles && turn.importedFiles.length > 0 ? { importedFiles: turn.importedFiles } : {}),
+        }),
+        findLocallyDelivered: findLocalMsgId,
+        reconcileFromServer,
+        ...(waitUntilConnected ? { waitUntilConnected } : {}),
       });
       if (turn.draftSnapshot?.pendingImages.length) {
         revokePendingImageUrls(turn.draftSnapshot.pendingImages);
       }
-      directTurnsRef.current = confirmOptimisticDirectTurn(directTurnsRef.current, clientId, res.receipt.id);
+      if (outcome.kind === "recovered_local") {
+        directTurnsRef.current = confirmOptimisticDirectTurn(directTurnsRef.current, clientId, outcome.messageId);
+        setDirectTurns(directTurnsRef.current);
+        return true;
+      }
+      const nextProj = outcome.kind === "recovered_remote" ? outcome.projection : outcome.value.projection;
+      const msgId = outcome.kind === "recovered_remote" ? outcome.messageId : outcome.value.receipt.id;
+      directTurnsRef.current = confirmOptimisticDirectTurn(directTurnsRef.current, clientId, msgId);
       setDirectTurns(directTurnsRef.current);
-      setData(res.projection);
-      syncSelectionDefaults(res.projection);
+      setData(nextProj);
+      syncSelectionDefaults(nextProj);
       return true;
     } catch (err) {
-      const { message: errMsg, needsRefresh } = formatSendFailureMessage(err);
+      const restarting = Boolean(
+        isRestartingRef.current || liveSyncMachineRef.current?.getSnapshot().phase === "restarting",
+      );
+      const { message: errMsg, needsRefresh } = formatSendFailureMessage(err, { restarting });
       const restored = Boolean(turn.draftSnapshot && onAutoRestoreDraft?.(turn.draftSnapshot));
       if (restored) {
         const res = removeOptimisticDirectTurn(directTurnsRef.current, clientId);

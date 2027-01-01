@@ -338,8 +338,8 @@ export function buildHostChatTimeline(params: {
       const receiptStatusHint = msgReplies.length > 0
         ? undefined
         : isFrontThinking
-          ? "正在由前台整理转达…"
-          : "前台暂未在线，以上为系统自动核验的结项回执";
+          ? "派司正在补充说明…"
+          : "以上为系统自动核验的结项回执";
       attachedMissionIds.add(receiptMissionId);
       chat.push({
         id: `mission-receipt-${msg.id}`,

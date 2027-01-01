@@ -13,11 +13,43 @@ import type { ConsoleProjection, ConsoleTransport } from "./types.ts";
 const DIRECT_PUT_THRESHOLD_BYTES = 2 * 1024 * 1024;
 const MAX_MEDIA_CACHE_ENTRIES = 64;
 const MAX_MEDIA_LOAD_CONCURRENCY = 4;
+const MAX_UPLOAD_TRANSIENT_RETRIES = 3;
 type UploadTransport = Pick<ConsoleTransport, "putImport" | "beginImportUpload" | "pushImportUploadChunk" | "commitImportUpload">;
 type MediaTransport = {
   readImportChunk?(id: string, offsetBytes?: number, maxBytes?: number): Promise<ImportedFileChunk | null>;
   readImport?(id: string): Promise<(ImportedFileSummary & TextPreview) | null>;
 };
+
+export interface UploadLocalFileOptions {
+  readonly delayMs?: (ms: number) => Promise<void>;
+}
+
+const defaultUploadDelay = (ms: number): Promise<void> =>
+  new Promise(resolve => { globalThis.setTimeout(resolve, ms); });
+
+async function retryTransientUploadStep<T>(
+  step: () => Promise<T>,
+  delayMs: (ms: number) => Promise<void>,
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await step();
+    } catch (err) {
+      if (
+        isConsoleApiError(err)
+        && (err.code === "ipc_busy" || err.code === "ipc_restarting")
+        && attempt < MAX_UPLOAD_TRANSIENT_RETRIES
+      ) {
+        attempt += 1;
+        const wait = Math.min(Math.max(err.retryAfterMs ?? 300 * attempt, 150), 2500);
+        await delayMs(wait);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
 
 export type LocalFileUploadResult =
   | { readonly ok: true; readonly item: ImportedFileSummary; readonly projection?: ConsoleProjection; readonly notice?: string }
@@ -83,7 +115,12 @@ async function tryDownscaleOversizedImage(
   }
 }
 
-export async function uploadLocalFile(file: File, transport: UploadTransport): Promise<LocalFileUploadResult> {
+export async function uploadLocalFile(
+  file: File,
+  transport: UploadTransport,
+  opts?: UploadLocalFileOptions,
+): Promise<LocalFileUploadResult> {
+  const delayMs = opts?.delayMs ?? defaultUploadDelay;
   const name = sanitizeImportFileName(file.name);
   if (!name || name !== file.name.trim()) return { ok: false, message: "请给文件换个名字，不要以点开头或带路径符号。" };
   const tooLarge = (): LocalFileUploadResult => ({ ok: false, message: formatOversizedAttachmentMessage(name, file.size) });
@@ -99,11 +136,21 @@ export async function uploadLocalFile(file: File, transport: UploadTransport): P
     if (file.size <= DIRECT_PUT_THRESHOLD_BYTES && transport.putImport) {
       const prepared = await readLocalFileForImport(source);
       if (!prepared.ok) return { ok: false, message: prepared.error };
-      ({ item, projection } = await transport.putImport({ ...prepared.input, autoTransform: true }));
+      const putImport = transport.putImport;
+      ({ item, projection } = await retryTransientUploadStep(
+        () => putImport({ ...prepared.input, autoTransform: true }),
+        delayMs,
+      ));
     } else if (transport.beginImportUpload && transport.pushImportUploadChunk && transport.commitImportUpload) {
-      const begin = await transport.beginImportUpload({
-        name: converted?.name ?? name, mediaType: converted?.mediaType ?? mime, totalBytes: source.size,
-      });
+      const beginImportUpload = transport.beginImportUpload;
+      const pushImportUploadChunk = transport.pushImportUploadChunk;
+      const commitImportUpload = transport.commitImportUpload;
+      const begin = await retryTransientUploadStep(
+        () => beginImportUpload({
+          name: converted?.name ?? name, mediaType: converted?.mediaType ?? mime, totalBytes: source.size,
+        }),
+        delayMs,
+      );
       if (!begin.ok) return incomplete;
       const step = Math.min(begin.chunkBytes, ATTACHMENT_CHUNK_BYTES);
       if (!Number.isSafeInteger(step) || step < 1) return incomplete;
@@ -111,12 +158,17 @@ export async function uploadLocalFile(file: File, transport: UploadTransport): P
         const end = Math.min(offset + step, source.size);
         const bytes = new Uint8Array(await source.slice(offset, end).arrayBuffer());
         if (bytes.length !== end - offset) return incomplete;
-        const ack = await transport.pushImportUploadChunk({
-          uploadId: begin.uploadId, offsetBytes: offset, dataBase64: bytesToBase64(bytes),
-        });
+        const dataBase64 = bytesToBase64(bytes);
+        const ack = await retryTransientUploadStep(
+          () => pushImportUploadChunk({ uploadId: begin.uploadId, offsetBytes: offset, dataBase64 }),
+          delayMs,
+        );
         if (ack.uploadId !== begin.uploadId || ack.receivedBytes !== end) return incomplete;
       }
-      const committed = await transport.commitImportUpload({ uploadId: begin.uploadId, autoTransform: true });
+      const committed = await retryTransientUploadStep(
+        () => commitImportUpload({ uploadId: begin.uploadId, autoTransform: true }),
+        delayMs,
+      );
       if (!committed.reply.ok) return incomplete;
       item = committed.reply.file;
       projection = committed.projection;
@@ -135,7 +187,12 @@ export async function uploadLocalFile(file: File, transport: UploadTransport): P
     }
     return { ok: true, item, ...(projection ? { projection } : {}), ...(notice ? { notice } : {}) };
   } catch (err) {
-    if (isConsoleApiError(err) && (!oversized || err.code === "conflict")) return { ok: false, message: err.userMessage };
+    if (
+      isConsoleApiError(err)
+      && (!oversized || err.code === "conflict" || err.code === "ipc_busy" || err.code === "ipc_restarting" || err.code === "ipc_timeout")
+    ) {
+      return { ok: false, message: err.userMessage };
+    }
     if (oversized) return {
       ok: false, message: `「${name}」有 ${formatAttachmentBytes(file.size)}，单个文件上限是 ${formatAttachmentBytes(ATTACHMENT_MAX_FILE_BYTES)}。` +
         "传送时出了问题，没能完成转换。请稍后重新选择，或先在本机压缩后再发送。",

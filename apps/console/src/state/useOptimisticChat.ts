@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { ArtifactId, ImportedFileRef, MessageId, MessageInput, MissionId } from "@pios/contracts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
+import { runResilientSend } from "../api/client-optimistic.ts";
 import { formatMessageClock } from "../api/context-menu.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
 import { makeClientId } from "./console-helpers.ts";
+import type { LiveSyncMachine } from "./live-sync-machine.ts";
 import {
   dispatchRunTextControl, formatRunControlActionToast, formatSendErrorToast, type RunControlTarget,
 } from "./run-control-toast.ts";
@@ -30,6 +32,8 @@ interface UseOptimisticChatParams {
   readonly syncSelectionDefaults: (proj: ConsoleProjection) => void;
   readonly showToast: (msg: string) => void;
   readonly onRefreshSegments?: () => Promise<unknown>;
+  readonly liveSyncMachine?: LiveSyncMachine | null;
+  readonly isRestarting?: boolean;
 }
 
 function buildFallbackSnapshot(
@@ -57,6 +61,8 @@ export function useOptimisticChat({
   syncSelectionDefaults,
   showToast,
   onRefreshSegments,
+  liveSyncMachine = null,
+  isRestarting = false,
 }: UseOptimisticChatParams) {
   const [entries, setEntries] = useState<readonly OptimisticChatEntry[]>([]);
   const entriesRef = useRef<readonly OptimisticChatEntry[]>(entries);
@@ -69,6 +75,10 @@ export function useOptimisticChat({
   transportRef.current = transport;
   const replyMissionIdRef = useRef<MissionId | null>(replyMissionId);
   replyMissionIdRef.current = replyMissionId;
+  const liveSyncMachineRef = useRef<LiveSyncMachine | null>(liveSyncMachine);
+  liveSyncMachineRef.current = liveSyncMachine;
+  const isRestartingRef = useRef<boolean>(isRestarting);
+  isRestartingRef.current = isRestarting;
 
   useEffect(() => {
     if (!data || entriesRef.current.length === 0) return;
@@ -110,16 +120,61 @@ export function useOptimisticChat({
       ...(entry.importedFiles.length > 0 ? { importedFiles: entry.importedFiles } : {}),
     };
 
+    const findLocalMsgId = (): MessageId | null => {
+      const cur = dataRef.current;
+      if (!cur || cur.snapshot.company.segmentId !== entry.segmentId) return null;
+      const found = cur.snapshot.messages.find(m => m.clientId === entry.clientId);
+      return found?.id ?? null;
+    };
+    const reconcileFromServer = async (): Promise<{ readonly projection: ConsoleProjection; readonly messageId: MessageId } | null> => {
+      const fresh = await activeTransport.load();
+      const found = fresh.snapshot.company.segmentId === entry.segmentId
+        ? fresh.snapshot.messages.find(m => m.clientId === entry.clientId)
+        : undefined;
+      return found ? { projection: fresh, messageId: found.id } : null;
+    };
+    const waitUntilConnected = liveSyncMachineRef.current
+      ? () => liveSyncMachineRef.current!.waitUntilConnected()
+      : undefined;
+
     try {
       if (entry.runControl) {
-        const res = await dispatchRunTextControl(
-          activeTransport.pi,
-          entry.runControl,
-          entry.content,
-          entry.clientId,
-          entry.artifactIds,
-          entry.importedFiles,
-        );
+        const outcome = await runResilientSend({
+          send: () => dispatchRunTextControl(
+            activeTransport.pi,
+            entry.runControl!,
+            entry.content,
+            entry.clientId,
+            entry.artifactIds,
+            entry.importedFiles,
+          ),
+          findLocallyDelivered: findLocalMsgId,
+          reconcileFromServer,
+          ...(waitUntilConnected ? { waitUntilConnected } : {}),
+        });
+        if (outcome.kind === "recovered_remote") {
+          const confirmed = confirmOptimisticMessage(entriesRef.current, entry.clientId, outcome.messageId);
+          const pruned = pruneSyncedOptimisticMessages(confirmed, outcome.projection.chat, outcome.projection.snapshot.company.segmentId);
+          entriesRef.current = pruned.queue;
+          setEntries(pruned.queue);
+          for (const done of pruned.pruned) revokePendingImageUrls(done.draftSnapshot.pendingImages);
+          setData(outcome.projection);
+          syncSelectionDefaults(outcome.projection);
+          void onRefreshSegments?.();
+          return true;
+        }
+        if (outcome.kind === "recovered_local") {
+          const cur = dataRef.current;
+          const confirmed = confirmOptimisticMessage(entriesRef.current, entry.clientId, outcome.messageId);
+          const pruned = cur
+            ? pruneSyncedOptimisticMessages(confirmed, cur.chat, cur.snapshot.company.segmentId)
+            : { queue: confirmed, pruned: [] };
+          entriesRef.current = pruned.queue;
+          setEntries(pruned.queue);
+          for (const done of pruned.pruned) revokePendingImageUrls(done.draftSnapshot.pendingImages);
+          return true;
+        }
+        const res = outcome.value;
         entriesRef.current = confirmOptimisticMessage(entriesRef.current, entry.clientId, res.messageId ?? null);
         setEntries(entriesRef.current);
         showToast(formatRunControlActionToast(res.action, entry.runControl.mode));
@@ -138,25 +193,42 @@ export function useOptimisticChat({
         return true;
       }
 
-      let nextProj: ConsoleProjection;
-      let serverMessageId: MessageId | null = null;
-      let matchedItemId: string | null = null;
-      if (activeTransport.submitMessageFast) {
-        const res = await activeTransport.submitMessageFast(msgInput);
-        nextProj = res.projection;
-        serverMessageId = res.receipt.id;
-      } else if (activeTransport.submitMessage) {
-        const res = await activeTransport.submitMessage(msgInput);
-        nextProj = res.projection;
-        serverMessageId = res.receipt.id;
-      } else {
-        nextProj = await activeTransport.dispatch({ kind: "message.submit", message: msgInput });
-        const matched = [...nextProj.chat].reverse().find(
-          item => item.role === "user" && (item.clientId === entry.clientId || item.text === entry.content),
-        );
-        serverMessageId = matched?.messageId ?? null;
-        matchedItemId = matched?.id ?? null;
+      const outcome = await runResilientSend({
+        send: async () => {
+          if (activeTransport.submitMessageFast) {
+            const res = await activeTransport.submitMessageFast(msgInput);
+            return { nextProj: res.projection, serverMessageId: res.receipt.id, matchedItemId: null as string | null };
+          }
+          if (activeTransport.submitMessage) {
+            const res = await activeTransport.submitMessage(msgInput);
+            return { nextProj: res.projection, serverMessageId: res.receipt.id, matchedItemId: null as string | null };
+          }
+          const nextProj = await activeTransport.dispatch({ kind: "message.submit", message: msgInput });
+          const matched = [...nextProj.chat].reverse().find(
+            item => item.role === "user" && (item.clientId === entry.clientId || item.text === entry.content),
+          );
+          return { nextProj, serverMessageId: matched?.messageId ?? null, matchedItemId: matched?.id ?? null };
+        },
+        findLocallyDelivered: findLocalMsgId,
+        reconcileFromServer,
+        ...(waitUntilConnected ? { waitUntilConnected } : {}),
+      });
+
+      if (outcome.kind === "recovered_local") {
+        const cur = dataRef.current;
+        const confirmed = confirmOptimisticMessage(entriesRef.current, entry.clientId, outcome.messageId);
+        const pruned = cur
+          ? pruneSyncedOptimisticMessages(confirmed, cur.chat, cur.snapshot.company.segmentId)
+          : { queue: confirmed, pruned: [] };
+        entriesRef.current = pruned.queue;
+        setEntries(pruned.queue);
+        for (const done of pruned.pruned) revokePendingImageUrls(done.draftSnapshot.pendingImages);
+        return true;
       }
+
+      const nextProj = outcome.kind === "recovered_remote" ? outcome.projection : outcome.value.nextProj;
+      const serverMessageId = outcome.kind === "recovered_remote" ? outcome.messageId : outcome.value.serverMessageId;
+      const matchedItemId = outcome.kind === "recovered_remote" ? null : outcome.value.matchedItemId;
 
       const confirmedQueue = confirmOptimisticMessage(entriesRef.current, entry.clientId, serverMessageId, matchedItemId);
       const pruned = pruneSyncedOptimisticMessages(
@@ -179,7 +251,10 @@ export function useOptimisticChat({
       }
       return true;
     } catch (err) {
-      const { message: errMsg, isBusy, needsRefresh } = formatSendFailureMessage(err);
+      const restarting = Boolean(
+        isRestartingRef.current || liveSyncMachineRef.current?.getSnapshot().phase === "restarting",
+      );
+      const { message: errMsg, isBusy, needsRefresh } = formatSendFailureMessage(err, { restarting });
       const dropMissionRetry = isBusy && entry.targetMissionId !== null;
       const restoredDraft: ComposerDraftSnapshot = dropMissionRetry
         ? { ...entry.draftSnapshot, replyMissionId: null }

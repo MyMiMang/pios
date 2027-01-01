@@ -298,9 +298,10 @@ test("3. when front is still thinking or offline/failed, deterministic receipt r
   assert.equal(liveProj.chat.length, 1);
   assert.equal(liveProj.chat[0]?.isCompletionReceipt, true);
   assert.equal(liveProj.chat[0]?.isError, undefined);
-  assert.equal(liveProj.chat[0]?.receiptStatusHint, "正在由前台整理转达…");
+  assert.equal(liveProj.chat[0]?.receiptStatusHint, "派司正在补充说明…");
   const liveHtml = harness.renderChatView(liveProj);
-  assert.match(liveHtml, /正在由前台整理转达…/);
+  assert.match(liveHtml, /派司正在补充说明…/);
+  assert.doesNotMatch(liveHtml, /前台|转达/);
   assert.match(liveHtml, /a1b2c3d4e5f6/);
   assert.doesNotMatch(liveHtml, /msg-error-card/);
 
@@ -312,9 +313,10 @@ test("3. when front is still thinking or offline/failed, deterministic receipt r
   assert.equal(failProj.chat.length, 1);
   assert.equal(failProj.chat[0]?.isCompletionReceipt, true);
   assert.equal(failProj.chat[0]?.isError, undefined);
-  assert.equal(failProj.chat[0]?.receiptStatusHint, "前台暂未在线，以上为系统自动核验的结项回执");
+  assert.equal(failProj.chat[0]?.receiptStatusHint, "以上为系统自动核验的结项回执");
   const failHtml = harness.renderChatView(failProj);
-  assert.match(failHtml, /前台暂未在线，以上为系统自动核验的结项回执/);
+  assert.match(failHtml, /以上为系统自动核验的结项回执/);
+  assert.doesNotMatch(failHtml, /前台/);
   assert.match(failHtml, /\/opt\/releases\/pios\/PiOS-0\.1\.0-arm64\.dmg/);
   assert.doesNotMatch(failHtml, /msg-error-card|额度已用完/);
 
@@ -326,12 +328,12 @@ test("3. when front is still thinking or offline/failed, deterministic receipt r
   assert.equal(cancelProj.chat.length, 1);
   assert.equal(cancelProj.chat[0]?.isCompletionReceipt, true);
   assert.equal(cancelProj.chat[0]?.isError, undefined);
-  assert.equal(cancelProj.chat[0]?.receiptStatusHint, "前台暂未在线，以上为系统自动核验的结项回执");
+  assert.equal(cancelProj.chat[0]?.receiptStatusHint, "以上为系统自动核验的结项回执");
   assert.doesNotMatch(cancelProj.chat[0]?.text ?? "", /已中途停下/);
 
   const offlineProj = makeProjection({ messages: [receiptMsg], completedMissions: [doneMission] });
   assert.equal(offlineProj.chat.length, 1);
-  assert.equal(offlineProj.chat[0]?.receiptStatusHint, "前台暂未在线，以上为系统自动核验的结项回执");
+  assert.equal(offlineProj.chat[0]?.receiptStatusHint, "以上为系统自动核验的结项回执");
 });
 
 test("4. deduplicates historical completion reply when mission-receipt exists in segment while staying 100% backward compatible for legacy missions", () => {

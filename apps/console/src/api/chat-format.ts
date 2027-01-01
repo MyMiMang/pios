@@ -25,6 +25,11 @@ const IMAGE_MIME_TO_EXT: Readonly<Record<string, string>> = {
   "image/jpeg": "jpg",
   "image/webp": "webp",
   "image/gif": "gif",
+  "image/tiff": "tiff",
+  "image/heic": "heic",
+  "image/heif": "heif",
+  "image/bmp": "bmp",
+  "image/avif": "avif",
 };
 
 export function normalizeAudioMime(raw: string): string {
@@ -428,12 +433,19 @@ export function splitDroppedFiles(files: readonly File[]): {
   return { images, documents };
 }
 
-export function normalizeClipboardFile(file: File, now = Date.now()): File {
+function isSafeClipboardFileName(name: string): boolean {
+  if (!name || name === "." || name === ".." || name.startsWith(".")) return false;
+  if (/[\\/\u0000-\u001f\u202a-\u202e\u2066-\u2069／＼]/.test(name)) return false;
+  return true;
+}
+
+export function normalizeClipboardFile(file: File, now = Date.now(), index?: number): File {
   const cleanName = file.name?.trim() ?? "";
-  if (cleanName && cleanName !== "." && cleanName !== "..") return file;
+  if (isSafeClipboardFileName(cleanName)) return file;
   const mime = file.type.split(";")[0]?.trim().toLowerCase() ?? "";
   const imgExt = IMAGE_MIME_TO_EXT[mime];
-  const fallbackName = imgExt ? `screenshot-${now}.${imgExt}` : `clipboard-${now}.txt`;
+  const suffix = index !== undefined && index > 0 ? `-${index}` : "";
+  const fallbackName = imgExt ? `screenshot-${now}${suffix}.${imgExt}` : `clipboard-${now}${suffix}.txt`;
   return new File([file], fallbackName, {
     type: file.type || (imgExt ? mime : "text/plain"),
     lastModified: file.lastModified || now,
