@@ -146,7 +146,7 @@ export function progressLedger(l: Ledger) {
     }),
     linkOrigin: (x: OriginLinkRecord) => write(l, () => {
       requireThat(find(l, "SELECT id FROM origin WHERE id=?", text(x.originId)), "Missing origin");
-      execute(l, "INSERT INTO origin_link VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
+      change(l, "INSERT INTO origin_link VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
         text(x.targetKind), text(x.targetId), integer(x.seq, 1), x.originId);
     }),
     listOriginsForTarget: (kind: string, target: string) => read(l, () => all(l, `SELECT o.*,b.seq FROM origin_link b

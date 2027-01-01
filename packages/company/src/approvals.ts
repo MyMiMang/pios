@@ -51,7 +51,7 @@ export function createApproval(l: Ledger, request: ApprovalRequest, options: { a
   if (kind === "outbound") requireOutboundAllowed(root.hardConstraints);
   const time = now(l);
   input(Number.isSafeInteger(expiresAt) && expiresAt > time, "Expiry must be in the future");
-  requireThat(!find(l, "SELECT id FROM approvals WHERE run_id=? AND " + outstanding, runId), "Outstanding decision");
+  requireThat(!find(l, "SELECT id FROM approvals INDEXED BY one_pending_card WHERE run_id=? AND " + outstanding, runId), "Outstanding decision");
   const details = action(request.action);
   const path = pathFor(l, actor, details.summary);
   const approvalId = id<"approval">();
@@ -137,7 +137,7 @@ function closeCard(l: Ledger, row: Row, reasonCode: ClosureReason, closedAt: num
     reason, str<MissionId>(row, "mission_id"), { runId, by: "system", autoClosed: true, reasonCode, closedAt });
 }
 function closeCards(l: Ledger, where: string, parameter: string | number, reason: ClosureReason, at = now(l)) {
-  for (const row of all(l, `SELECT id,run_id,state,mission_id FROM approvals WHERE ${outstanding} AND ${where}`, parameter))
+  for (const row of all(l, `SELECT id,run_id,state,mission_id FROM approvals INDEXED BY one_pending_card WHERE ${outstanding} AND ${where}`, parameter))
     closeCard(l, row, reason, at, reason === "approval_expired");
 }
 export function cancelRunCards(l: Ledger, runId: RunId, reason: "approval_run_ended" | "approval_action_ended") {
@@ -153,19 +153,21 @@ export function cancelTaskCards(l: Ledger, taskId: TaskId, reason: "approval_tas
 /** Expirations must survive a rejected late click. Never commit a partial reply or start a timer. */
 export function expireDue(l: Ledger) {
   const time = now(l);
-  if (find(l, `SELECT 1 FROM approvals WHERE ${outstanding} AND expires_at<=? LIMIT 1`, time))
+  if (find(l, `SELECT 1 FROM approvals INDEXED BY one_pending_card WHERE ${outstanding} AND expires_at<=? LIMIT 1`, time))
     write(l, () => closeCards(l, "expires_at<=?", time, "approval_expired", time));
 }
 
 const outstandingAlias = "(a.state='pending' OR (a.state='approved' AND a.kind!='question' AND a.consumed_at IS NULL))";
-const approvalScope = `FROM approvals a JOIN runs r ON r.id=a.run_id JOIN missions m ON m.id=a.mission_id
+const approvalJoins = `JOIN runs r ON r.id=a.run_id JOIN missions m ON m.id=a.mission_id
   LEFT JOIN tasks t ON t.id=a.task_id`;
+const approvalScope = `FROM approvals a ${approvalJoins}`;
+const staleApprovalFrom = `FROM approvals a INDEXED BY one_pending_card ${approvalJoins}`;
 const invalidBinding = `(a.mission_epoch!=m.epoch OR a.mission_epoch IS NOT r.mission_epoch OR
   a.target_rev!=r.target_rev OR a.target_rev!=CASE WHEN a.task_id IS NULL THEN m.rev ELSE t.rev END OR
   a.rules_epoch!=(SELECT rules_epoch FROM company WHERE singleton=1))`;
 const staleApproval = `(${invalidBinding} OR r.state IN ('succeeded','failed','cancelled','paused') OR
   t.state IN ('passed','cancelled') OR m.control_state IN ('completed','cancelled'))`;
-const staleApprovalScope = `${approvalScope} WHERE ${outstandingAlias} AND ${staleApproval}`;
+const staleApprovalScope = `${staleApprovalFrom} WHERE ${outstandingAlias} AND ${staleApproval}`;
 const closureReason = `CASE
   WHEN t.state='passed' THEN 'approval_task_passed'
   WHEN m.control_state IN ('completed','cancelled') THEN 'approval_mission_ended'

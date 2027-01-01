@@ -51,7 +51,8 @@ import { cancelQueuedBrainRun, cancelQueuedChatRun, dispatchRun, failRun, finish
 import { cancelSubtask, reassignTask, retryTask, switchRoleModelAndRetry } from "./supervision.ts";
 import { addDependency, assignDepartment, dispatchTeam, openMission, staffAndAssign } from "./tasks.ts";
 import {
-  getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionPatrolActivity, getMissionTree, listArtifacts, listSegmentMessages, watermark,
+  getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionEvents, getMissionGhostTiming,
+  getMissionPatrolActivity, getMissionTree, listArtifacts, listSegmentMessages, watermark,
 } from "./views.ts";
 
 type RunControlAcceptance = RunControlResult & { messageId: NonNullable<RunControlResult["messageId"]>; requestHash: string };
@@ -366,6 +367,7 @@ export function services(base: Ledger) {
     getRole: query(role), getRoleVersion: query(version), getMessage: query(message), getRun: query(run),
     decisionCursor: query(watermark), listHeadDecisions: query(listHeadDecisions), respondHeadDecision: command(respondHeadDecision),
     getConsoleSnapshot: query(getConsoleSnapshot), getDepartmentViews: query(getDepartmentViews),
+    getMissionEvents: query(getMissionEvents), getMissionGhostTiming: query(getMissionGhostTiming),
     getMissionTree: query(getMissionTree), getEventsAfter: query(getEventsAfter), getMissionPatrolActivity: query(getMissionPatrolActivity),
     listSegmentMessages: query(listSegmentMessages),
   };

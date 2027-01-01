@@ -31,7 +31,7 @@ export { cuaSystem, type CuaFixture, type CuaSession } from "./cua-session.ts";
 export type { Foreground } from "./cua-focus.ts";
 export type { CuaMethod, CuaRecord } from "./cua-channel.ts";
 
-export { commitWorkerBranch, isGitRepo, inspectWorkerBranch, mergeWorkerBranch, partitionNonGitScopes, prepareWorkerBranch, removeWorkerWorktree, rollbackBranchMerge, type BranchInspection, type MergeResult, type RollbackResult, type ScopeAssignment, type ScopeConflict, type WorkerBranch, type WorkerCommitResult } from "./git-collab.ts";
+export { batchBranchHeads, commitWorkerBranch, isGitRepo, inspectWorkerBranch, mergeWorkerBranch, partitionNonGitScopes, prepareWorkerBranch, removeWorkerWorktree, rollbackBranchMerge, type BranchInspection, type MergeResult, type RollbackResult, type ScopeAssignment, type ScopeConflict, type WorkerBranch, type WorkerCommitResult } from "./git-collab.ts";
 
 export { createHostWitness, hostPlatform, hostPermissionsGuide, parseHostWitness } from "./host-witness.ts";
 export {

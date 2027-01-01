@@ -17,9 +17,9 @@ const START_LIMIT: Duration = Duration::from_secs(90);
 #[cfg(windows)]
 const START_ATTEMPT: Duration = Duration::from_secs(35);
 #[cfg(not(windows))]
-const START_LIMIT: Duration = Duration::from_secs(30);
+const START_LIMIT: Duration = Duration::from_secs(45);
 #[cfg(not(windows))]
-const START_ATTEMPT: Duration = Duration::from_secs(10);
+const START_ATTEMPT: Duration = Duration::from_secs(15);
 const START_BACKOFF: [Duration; 6] = [
     Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2),
     Duration::from_secs(4), Duration::from_secs(5), Duration::from_secs(6),

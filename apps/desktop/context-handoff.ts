@@ -274,16 +274,8 @@ export function contextFailureOptions(store: CompanyStore, run: Run, error: unkn
 
 function recordedHandoff(store: CompanyStore, prior: Run, tree: MissionTree, taskId: TaskId) {
   // Compatibility with the ledger contract: it always writes a checkpoint, but older callers could omit its kind.
-  let cursor = 0;
-  while (cursor < tree.cursor) {
-    const page = store.getEventsAfter(cursor, 500);
-    const event = page.events.find(e => e.seq <= tree.cursor && e.kind === "task.handoff" && e.entityId === taskId &&
-      e.missionId === prior.missionId && e.entityRev === prior.targetRev && e.payload.runId === prior.id && e.payload.epoch === prior.missionEpoch);
-    if (event) return event;
-    if (!page.hasMore || page.nextCursor <= cursor) break;
-    cursor = page.nextCursor;
-  }
-  return undefined;
+  return store.getMissionEvents(prior.missionId!, { through: tree.cursor, kinds: ["task.handoff"] }).find(e =>
+    e.entityId === taskId && e.entityRev === prior.targetRev && e.payload.runId === prior.id && e.payload.epoch === prior.missionEpoch);
 }
 
 export function resolveContinuationContext(store: CompanyStore, run: Run,

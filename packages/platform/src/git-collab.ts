@@ -247,6 +247,25 @@ export function removeWorkerWorktree(input: Readonly<{
   }
 }
 
+/** Scheduling only needs tips, never a diff or a checkout. Missing refs stay unresolved. */
+export function batchBranchHeads(repoRoot: string, branches: readonly string[]): ReadonlyMap<string, string | null> {
+  const heads = new Map<string, string | null>();
+  if (!branches.length) return heads;
+  const unique = [...new Set(branches)].map(safeBranch);
+  const top = repoTopLevel(existingDirectory(repoRoot));
+  for (const branch of unique) heads.set(branch, null);
+  for (let i = 0; i < unique.length; i += 200) {
+    const refs = unique.slice(i, i + 200).map(branch => `refs/heads/${branch}`);
+    const output = git(top, ["for-each-ref", "--format=%(refname:short)%00%(objectname)", "--", ...refs]);
+    for (const line of output.split(/\r?\n/)) {
+      const [branch, tip, extra] = line.split("\0");
+      if (branch && heads.has(branch) && tip && extra === undefined && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(tip))
+        heads.set(branch, tip);
+    }
+  }
+  return heads;
+}
+
 export function inspectWorkerBranch(input: Readonly<{
   repoRoot: string; branch: string; baseCommit: string; maxDiffBytes?: number;
 }>): BranchInspection {

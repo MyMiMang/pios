@@ -1,5 +1,5 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
-import type { CompanyEventEnvelope, ContextBudgetSnapshot, IncidentRecord, MissionId, MissionTree, Run, RunId, Task, TaskId } from "../../packages/contracts/src/index.ts";
+import type { ContextBudgetSnapshot, IncidentRecord, MissionId, MissionTree, Run, RunId, Task, TaskId } from "../../packages/contracts/src/index.ts";
 import { assertCleanSyntax, assertNamesAllowed, partitionNonGitScopes, type ScopeConflict } from "../../packages/platform/src/index.ts";
 
 import { buildHandoffNudge, resolveContinuationContext } from "./context-handoff.ts";
@@ -52,7 +52,7 @@ export function canRetryClosureForRev(store: CompanyStore, tree: MissionTree, ma
   if (!isRecoverableClosureFailure(last.failureKey) || store.isRunCircuitOpen(last.id)) return false;
   const count = store.countSelfHealEvents(root.id, "mission", root.id, root.epoch, root.rev);
   if (!count || count > retryCap(maxRetriesPerRev)) return false;
-  return missionEvents(store, root.id, tree.cursor).some(e => e.kind === "mission.closure_retried" &&
+  return store.getMissionEvents(root.id, { through: tree.cursor, kinds: ["mission.closure_retried"] }).some(e =>
     e.payload.epoch === root.epoch && e.payload.rev === root.rev && e.payload.runId === last.id);
 }
 
@@ -91,18 +91,6 @@ export function buildClosureNudge(store: CompanyStore, run: Run, options?: {
     "没有可用 ID；请先提交正式成品并完成必要验收，不能用总结正文代替。"}`;
 }
 
-function missionEvents(store: CompanyStore, id: MissionId, through: number) {
-  const events: CompanyEventEnvelope[] = [];
-  let cursor = 0;
-  while (cursor < through) {
-    const page = store.getEventsAfter(cursor, 500);
-    events.push(...page.events.filter(e => e.seq <= through && e.missionId === id));
-    if (!page.hasMore || page.nextCursor <= cursor) break;
-    cursor = page.nextCursor;
-  }
-  return events;
-}
-
 function hasRunnableWork(store: CompanyStore, tree: MissionTree, unmergedTaskIds: readonly TaskId[]) {
   return ready(tree, new Set(store.pendingIncidentIds(tree.root.id)), {
     unmergedTaskIds: new Set(unmergedTaskIds), blockedTaskIds: blockedTaskIds(store, tree),
@@ -128,7 +116,7 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
   let disposed = false;
 
   function exhaust(tree: MissionTree, run: Run, failureKey: string, tier: "L0" | "L1") {
-    if (missionEvents(store, tree.root.id, tree.cursor).some(e => e.kind === "run.self_heal_exhausted" && e.entityId === run.id)) return;
+    if (store.getMissionEvents(tree.root.id, { through: tree.cursor, kinds: ["run.self_heal_exhausted"] }).some(e => e.entityId === run.id)) return;
     const { target } = run;
     const escalateTo = target.kind === "task" && tree.tasks.find(t => t.id === target.taskId)?.depth === 2 ? "head" : "executive";
     const detail = { by: "system", runId: run.id, epoch: run.missionEpoch, rev: run.targetRev, failureKey, escalateTo, tier };
@@ -189,8 +177,8 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
     const targetId = target.kind === "task" ? target.taskId : run.missionId;
     const prev = tree.runs.findLast(r => r.attempt < run.attempt && r.missionEpoch === run.missionEpoch && r.targetRev === run.targetRev &&
       (target.kind === "mission" ? r.target.kind === "mission" : r.target.kind === "task" && r.target.taskId === target.taskId));
-    if (!prev || !missionEvents(store, run.missionId, tree.cursor).some(e =>
-      (e.kind === "run.self_heal_scheduled" || e.kind === "mission.closure_retried") && e.payload.targetId === targetId &&
+    if (!prev || !store.getMissionEvents(run.missionId, { through: tree.cursor,
+      kinds: ["run.self_heal_scheduled", "mission.closure_retried"] }).some(e => e.payload.targetId === targetId &&
       e.payload.by === "system" && e.payload.epoch === run.missionEpoch && e.payload.rev === run.targetRev && e.payload.runId === prev.id)) return null;
     const scene = prev.checkpoint?.toolConclusions
       ? `上次中断前工具现场（含未收尾操作，续跑前请先核实状态，严禁盲目重放副作用）：\n${prev.checkpoint.toolConclusions}` : "";
@@ -241,9 +229,9 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
       const cancelled = store.reconcileSupersededTasks(id, unmerged);
       const tree = cancelled.length ? store.getMissionTree(id) : before;
       if (tree.root.controlState !== "active" || guarded(tree) || tree.runs.some(r => occupied(r) || live.has(r.id))) continue;
-      const history = missionEvents(store, id, before.cursor);
-      const at = history.findLast(e => e.kind !== "mission.ghost_wakeup")?.createdAt ?? nowMs;
-      const wake = history.findLast(e => e.kind === "mission.ghost_wakeup")?.createdAt ?? -Infinity;
+      const timing = store.getMissionGhostTiming(id, before.cursor);
+      const at = timing.lastNonGhostAt ?? nowMs;
+      const wake = timing.lastGhostAt ?? -Infinity;
       if (nowMs - at < (options.ghostIdleMs ?? 60_000) || nowMs - wake < (options.ghostCooldownMs ?? 120_000)) continue;
       const runnable = hasRunnableWork(store, tree, unmerged);
       if (runnable) {
@@ -283,7 +271,7 @@ export function createOrchestratorSelfHeal(store: CompanyStore, scheduleRoot: (i
   return {
     ...createSelfHealController(store, scheduleRoot, { ...options, ...(worktrees ? { worktrees } : {}), unmergedWorktreeTaskIds: unmergedForMission }),
     unmergedForMission,
-    readyOptions: (tree: MissionTree) => ({ unmergedTaskIds: new Set(unmergedForMission(tree.root.id)), blockedTaskIds: blockedTaskIds(store, tree),
+    readyOptions: (tree: MissionTree, unmerged?: readonly TaskId[]) => ({ unmergedTaskIds: new Set(unmerged ?? unmergedForMission(tree.root.id)), blockedTaskIds: blockedTaskIds(store, tree),
       canRetryClosure: canRetryClosureForRev(store, tree, options?.maxRetriesPerRev) }),
     prerequisiteIdsFor(run: Run): readonly TaskId[] {
       const { target, missionId } = run;

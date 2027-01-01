@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { CompanyStore } from "../../packages/company/src/index.ts";
+import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import type { EffectReceiptRecord, MessageId, OriginRecord } from "../../packages/contracts/src/index.ts";
 import type { ExtChannelKind } from "../../packages/contracts/src/phase3.ts";
 import type { BridgeChannelRecord } from "./ext-channel-loops.ts";
@@ -133,11 +133,17 @@ export function claimInboundOrigin(
 }
 
 export function linkInboundOrigin(
-  store: Pick<CompanyStore, "linkOrigin">,
+  store: Pick<CompanyStore, "linkOrigin" | "listOriginsForTarget">,
   originId: string,
   messageId: MessageId,
 ): void {
-  store.linkOrigin({ targetKind: "chat_message", targetId: messageId, seq: 1, originId });
+  try {
+    store.linkOrigin({ targetKind: "chat_message", targetId: messageId, seq: 1, originId });
+  } catch (error) {
+    if (error instanceof CompanyError && error.code === "conflict" &&
+        store.listOriginsForTarget("chat_message", messageId).some(row => row.seq === 1 && row.id === originId)) return;
+    throw error;
+  }
 }
 
 export function hasLinkedBrainMessage(

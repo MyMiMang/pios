@@ -34,6 +34,37 @@ export function getEventsAfter(l: Ledger, cursor: Cursor, limit = 100): EventPag
   return { events, nextCursor: events.at(-1)?.seq ?? cursor, hasMore: rows.length > limit, watermark: end };
 }
 
+function missionEventLimit(l: Ledger, missionId: MissionId, through?: Cursor) {
+  input(typeof missionId === "string" && missionId.trim().length > 0, "Invalid mission ID");
+  if (through === undefined) return watermark(l);
+  input(Number.isSafeInteger(through) && through >= 0, "Invalid event cursor");
+  return through;
+}
+
+export function getMissionEvents(l: Ledger, missionId: MissionId,
+  options?: Readonly<{ through?: Cursor; kinds?: readonly string[] }>): CompanyEventEnvelope[] {
+  const end = missionEventLimit(l, missionId, options?.through);
+  const kinds = options?.kinds;
+  if (kinds !== undefined) {
+    input(Array.isArray(kinds) && kinds.length >= 1 && kinds.length <= 32, "Invalid event kinds");
+    for (const kind of kinds) input(typeof kind === "string" && kind.trim().length > 0, "Invalid event kind");
+  }
+  const filter = kinds ? ` AND kind IN (${kinds.map(() => "?").join(",")})` : "";
+  return all(l, `SELECT * FROM events WHERE mission_id=? AND seq<=?${filter} ORDER BY seq`, missionId, end, ...(kinds ?? [])).map(eventRow);
+}
+
+export function getMissionGhostTiming(l: Ledger, missionId: MissionId, through?: Cursor):
+  Readonly<{ lastNonGhostAt: number | null; lastGhostAt: number | null }> {
+  const end = missionEventLimit(l, missionId, through);
+  const row = one(l, `SELECT MAX(CASE WHEN kind!='mission.ghost_wakeup' THEN created_at END) AS last_non_ghost_at,
+    MAX(CASE WHEN kind='mission.ghost_wakeup' THEN created_at END) AS last_ghost_at
+    FROM events WHERE mission_id=? AND seq<=?`, missionId, end);
+  return {
+    lastNonGhostAt: row.last_non_ghost_at === null ? null : num(row, "last_non_ghost_at"),
+    lastGhostAt: row.last_ghost_at === null ? null : num(row, "last_ghost_at"),
+  };
+}
+
 /** Patrol reads a single project's durable activity index; retries and notices are not business progress. */
 export function getMissionPatrolActivity(l: Ledger, missionId: MissionId, epoch: number) {
   const counts = one(l, `SELECT COALESCE(MAX(CASE WHEN kind NOT IN

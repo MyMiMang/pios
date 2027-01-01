@@ -8,7 +8,7 @@ import type { PiWorkspaceConfig } from "../../packages/pi-adapter/src/index.ts";
 import { linkWorkerDependencies, reattachWorkerWorktree, workerBranchHasCommits } from "../../packages/platform/src/git-collab.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import {
-  commitWorkerBranch, inspectWorkerBranch, isGitRepo, mergeWorkerBranch, prepareWorkerBranch,
+  batchBranchHeads, commitWorkerBranch, inspectWorkerBranch, isGitRepo, mergeWorkerBranch, prepareWorkerBranch,
   removeWorkerWorktree, rollbackBranchMerge, verifyChain, type BranchInspection, type MergeResult,
   type RollbackResult, type WorkerCommitResult,
 } from "../../packages/platform/src/index.ts";
@@ -280,15 +280,25 @@ export function createWorkerWorktrees(
 
   function unmergedTaskIds(missionId: MissionId, taskIds?: ReadonlySet<TaskId>): readonly TaskId[] {
     ensureLoaded();
-    const unmerged: TaskId[] = [];
-    for (const entry of entries.values()) {
-      if (entry.missionId !== missionId || entry.merged || (taskIds && !taskIds.has(entry.taskId))) continue;
-      try {
-        if (inspectTaskReadOnly(entry.taskId, 1024).branchHead !== entry.baseCommit) unmerged.push(entry.taskId);
-      } catch {
-        unmerged.push(entry.taskId);
+    const candidates = [...entries.values()].filter(e => e.missionId === missionId && !e.merged && (!taskIds || taskIds.has(e.taskId)));
+    if (!candidates.length) return Object.freeze([]);
+    const groups = new Map<string, WorktreeEntry[]>();
+    for (const entry of candidates) {
+      const group = groups.get(entry.repoRoot);
+      if (group) group.push(entry);
+      else groups.set(entry.repoRoot, [entry]);
+    }
+    const unchanged = new Set<TaskId>();
+    for (const [root, group] of groups) {
+      let heads: ReadonlyMap<string, string | null>;
+      try { heads = batchBranchHeads(root, group.map(e => e.branch)); }
+      catch { continue; } // An inaccessible repository must block every candidate in it.
+      for (const entry of group) {
+        const tip = heads.get(entry.branch);
+        if (tip && tip === entry.baseCommit) unchanged.add(entry.taskId);
       }
     }
+    const unmerged = candidates.filter(e => !unchanged.has(e.taskId)).map(e => e.taskId);
     return Object.freeze(unmerged);
   }
 

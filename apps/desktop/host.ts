@@ -343,7 +343,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     if (!fixture && process.env[product.envPrefix + "OFFLINE"] !== "1" && store.toolsPolicy().assistantDesktop && desktopPrefs.get().enabled) {
       setImmediate(() => { void desktop.execute({ kind: "desktop.start" }).catch(() => {}); });
     }
-    orchestrator.sweepWatchdog();
+    setImmediate(() => { if (!closing) orchestrator.sweepWatchdog(); });
     appRestart.scheduleStartupResume();
     async function drain() {
       closing = true;

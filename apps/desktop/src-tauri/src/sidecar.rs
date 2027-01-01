@@ -137,7 +137,7 @@ impl Sidecar {
             cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
         let (hello, nonce) = p.hello()?;
-        let handshake = Duration::from_secs(if cfg!(windows) { 35 } else { 7 });
+        let handshake = Duration::from_secs(if cfg!(windows) { 35 } else { 15 });
         remaining(deadline, handshake)?;
         let mut owned = OwnedChild {
             child: cmd.spawn().map_err(|_| FAILED)?, drains: Vec::new(),

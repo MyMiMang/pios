@@ -125,11 +125,12 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   function pauseMission(id: MissionId, epoch: number) { const result = store.pauseMission(id, epoch); applyPaused(id, result.draining); return result; }
   function scheduleRoot(id: MissionId) {
     if (closing || store.getMission(id).controlState !== "active") return;
-    const changed = store.reconcileSupersededTasks(id, selfHeal.unmergedForMission(id));
+    const unmerged = selfHeal.unmergedForMission(id);
+    const changed = store.reconcileSupersededTasks(id, unmerged);
     if (changed.length) progress(id);
     const tree = store.getMissionTree(id);
     if (tree.root.controlState !== "active") return;
-    const requests = supervisor.requests(tree, selfHeal.readyOptions(tree), selfHeal.isBackingOff);
+    const requests = supervisor.requests(tree, selfHeal.readyOptions(tree, unmerged), selfHeal.isBackingOff);
     // The M2 per-attempt breaker also applies; bound the number of successful delegation cycles.
     if (tree.runs.filter(r => r.missionEpoch === tree.root.epoch).length + requests.length > 128) {
       pauseMission(id, tree.root.epoch);
