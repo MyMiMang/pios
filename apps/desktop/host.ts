@@ -220,6 +220,10 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         if (!controller) throw new Error("Host not ready");
         return controller.submitMessage(input);
       },
+      submitBrainEscalation: input => {
+        if (!controller) throw new Error("Host not ready");
+        return controller.submitBrainEscalation(input);
+      },
       scheduleMission: id => {
         if (!controller) throw new Error("Host not ready");
         controller.scheduleMission(id);

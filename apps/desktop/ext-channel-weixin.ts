@@ -252,11 +252,11 @@ export async function getWeixinUpdates(
       const t = typeof entry.type === "number" ? entry.type : 0;
       if (t === 1) {
         const txt = asObj(entry.text_item).text;
-        if (typeof txt === "string" && txt.trim()) textParts.push(txt.trim());
+        if (typeof txt === "string" && txt.trim()) textParts.push(txt);
       } else if (t === 3) {
         const voice = asObj(entry.voice_item);
         if (typeof voice.text === "string" && voice.text.trim()) {
-          voiceText = voice.text.trim();
+          voiceText = voice.text;
         }
         const media = asObj(voice.media);
         const encParam = typeof media.encrypt_query_param === "string" ? media.encrypt_query_param.trim() : "";
@@ -272,8 +272,9 @@ export async function getWeixinUpdates(
         }
       }
     }
-    const text = textParts.join("\n").trim();
-    if (!text && !voiceText && !voiceMedia) continue;
+    const joinedText = textParts.join("\n");
+    const text = joinedText.trim() ? joinedText : "";
+    if (!text.trim() && !voiceText?.trim() && !voiceMedia) continue;
     messages.push(Object.freeze({
       messageId,
       fromUserId,
@@ -318,14 +319,16 @@ export async function sendWeixinText(
   contextToken: string,
   proxy: URL | null,
   signal: AbortSignal,
-): Promise<void> {
+  clientId?: string,
+): Promise<Readonly<{ messageId: string | null }>> {
   const base = normalizeWeixinBase(baseRaw);
   const url = apiUrl(base, "/ilink/bot/sendmessage");
+  const effectiveClientId = clientId?.trim() || `pios-${randomUUID()}`;
   const body = Buffer.from(JSON.stringify({
     msg: {
       from_user_id: "",
       to_user_id: toUserId,
-      client_id: `pios-${randomUUID()}`,
+      client_id: effectiveClientId,
       message_type: 2,
       message_state: 2,
       ...(contextToken ? { context_token: contextToken } : {}),
@@ -336,6 +339,12 @@ export async function sendWeixinText(
   const data = await requestJson(url, proxy, buildAuthHeaders(botToken), body, signal, "POST");
   const errcode = typeof data.errcode === "number" ? data.errcode : (typeof data.ret === "number" ? data.ret : 0);
   if (errcode !== 0) throw new RuntimeError("provider_rejected", "provider_rejected");
+  const msgObj = asObj(data.msg);
+  const rawId = data.message_id ?? data.msg_id ?? msgObj.message_id ?? msgObj.msg_id;
+  const messageId = typeof rawId === "number" || typeof rawId === "string"
+    ? String(rawId)
+    : effectiveClientId;
+  return Object.freeze({ messageId });
 }
 
 export async function sendWeixinAudio(

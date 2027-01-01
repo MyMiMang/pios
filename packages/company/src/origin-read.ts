@@ -1,7 +1,8 @@
 import type { MissionId, RunId } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
+import { resolveOwnerSourceMessage } from "./inbox.ts";
 import { all, CompanyError, decode, denyUnless, digest, emit, find, input, type Ledger } from "./ledger.ts";
-import { message, messageRow } from "./records.ts";
+import { messageRow } from "./records.ts";
 import { shape } from "./validate.ts";
 
 export type MissionOriginReadInput = Readonly<{
@@ -78,7 +79,7 @@ export function readMissionOriginSegment(
 
   let fullText: string;
   if (target === "source") {
-    fullText = message(l, root.sourceMessageId).content;
+    fullText = resolveOwnerSourceMessage(l, root.sourceMessageId).content;
   } else {
     const row = find(l, `SELECT m.*, c.lane FROM events e
       JOIN inbox_messages m ON m.id=e.entity_id

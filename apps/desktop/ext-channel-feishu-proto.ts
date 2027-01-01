@@ -261,7 +261,8 @@ export function parseFeishuEvent(rawPayload: Buffer): FeishuInboundEvent | null 
   if (typeof message.content === "string") {
     try { contentObj = asJsonObj(JSON.parse(message.content)); } catch { contentObj = {}; }
   }
-  const text = messageType === "text" && typeof contentObj.text === "string" ? contentObj.text.trim() : "";
+  const rawText = messageType === "text" && typeof contentObj.text === "string" ? contentObj.text : "";
+  const text = rawText.trim() ? rawText : "";
   const audioFileKey = messageType === "audio" && typeof contentObj.file_key === "string"
     ? contentObj.file_key.trim()
     : undefined;

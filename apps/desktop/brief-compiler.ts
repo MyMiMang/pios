@@ -468,8 +468,14 @@ export function compileBrief(input: CompileBriefInput): CompileBriefResult {
     const cursors = caps.originReadCursors;
     for (const previewChars of [1024, 256, 0]) {
       const threshold = previewChars > 0 ? previewChars : 256;
-      if (rawOwner !== null && rawOwner.length > threshold) next.ownerOriginalRequest = buildOriginPointer(rawOwner, "source", previewChars, cursors?.source ?? 0);
-      if (rawExec !== null && rawExec.length > threshold) next.executiveRequest = buildOriginPointer(rawExec, "source", previewChars, cursors?.source ?? 0);
+      if (rawOwner !== null && rawOwner.length > threshold) {
+        delete next.ownerOriginalRequest;
+        next.ownerOriginPointer = buildOriginPointer(rawOwner, "source", previewChars, cursors?.source ?? 0);
+      }
+      if (rawExec !== null && rawExec.length > threshold) {
+        delete next.executiveRequest;
+        next.executiveOriginPointer = buildOriginPointer(rawExec, "source", previewChars, cursors?.source ?? 0);
+      }
       if (rawSups !== null) {
         next.missionSupplements = rawSups.map(item => {
           if (!isRecord(item) || typeof item.request !== "string" || typeof item.cursor !== "number" || item.request.length <= threshold) return item;
@@ -478,10 +484,6 @@ export function compileBrief(input: CompileBriefInput): CompileBriefResult {
       }
       const ok = trySoft(); if (ok) return ok;
     }
-  } else if (rawOwner !== null) {
-    markTier(4);
-    compactOwnerContext(next, fitsSoft);
-    const ok = trySoft(); if (ok) return ok;
   }
 
   const finalSerialized = JSON.stringify(next);

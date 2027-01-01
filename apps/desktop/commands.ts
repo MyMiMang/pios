@@ -3,7 +3,7 @@ import { parseChineseTimeExpression } from "./proactive-nlp.ts";
 import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import { isMcpInvocation, isToolsAdminCommandName, type BusinessCommand, type BusinessReplies,
-  type HostDriverStatus, type IpcResult, type ModelRef, type RoleProfile, type SegmentId, type TaskId } from "../../packages/contracts/src/index.ts";
+  type HostDriverStatus, type IpcResult, type MessageResult, type ModelRef, type RoleProfile, type SegmentId, type TaskId } from "../../packages/contracts/src/index.ts";
 import { DesktopError, extractImportVideoFrames, imagePreviewDataUrl, ImportError, textPreview, type DesktopLifecycle } from "../../packages/platform/src/index.ts";
 import { requireTools } from "./gateway.ts";
 import { subscription } from "./subscription.ts";
@@ -26,6 +26,7 @@ import type { ManagedHindsight } from "./hindsight.ts";
 import type { RoleAvatarsService } from "./role-avatars.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
+import { projectChatHistory, projectConsoleSnapshot, projectMessageResult } from "./public-projection.ts";
 import type { RepoQueueService } from "./repo-queue.ts";
 import type { RoutinesService } from "./routines.ts";
 import { STAGE_CARD_ID, type StageCardsService } from "./stage-cards.ts";
@@ -267,7 +268,10 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
   }
   async function execute(c: BusinessCommand, signal?: AbortSignal): Promise<BusinessReplies[BusinessCommand["kind"]]> {
     if (isRemotePeerCommand(c)) return handleRemote(c, signal);
-    if (isCoordinationCommand(c)) return handleCoordination(c);
+    if (isCoordinationCommand(c)) {
+      const res = await handleCoordination(c);
+      return c.kind === "chat.history" ? projectChatHistory(res as readonly Readonly<{ result: MessageResult }>[]) as BusinessReplies["chat.history"] : res;
+    }
     switch (c.kind) {
       case "tools.capabilities": return kit.capabilities(desktop.capability);
       case "permissions.full.get": return host.getFullAccess(desktop.capability);
@@ -498,7 +502,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
         for (const ref of c.models) runtime.checkModel(ref);
         return store.setAllowedModels(c.models, c.expectedRulesEpoch);
       case "console.snapshot": {
-        const snapshot = store.getConsoleSnapshot(), missionQueue = pi?.repoQueue?.snapshot();
+        const snapshot = projectConsoleSnapshot(store.getConsoleSnapshot()), missionQueue = pi?.repoQueue?.snapshot();
         return missionQueue && Object.keys(missionQueue).length ? { ...snapshot, missionQueue } : snapshot;
       }
       case "department.view": return store.getDepartmentViews();
@@ -508,7 +512,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
         return next;
       }
       case "message.submit": return host.submitMessage(c.message);
-      case "message.result": return store.getMessageResult(c.messageId);
+      case "message.result": return projectMessageResult(store.getMessageResult(c.messageId));
       case "mission.tree": return store.getMissionTree(c.missionId);
       case "mission.pause": return host.pauseMission(c.missionId, c.expectedEpoch);
       case "mission.resume": return host.resumeMission(c.missionId, c.expectedEpoch);

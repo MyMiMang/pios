@@ -3,6 +3,7 @@ import type {
   ChatLane, RoleId, StageCard, ToolTraceFrame, ToolTraceQuery, ToolTraceRecord, VoiceModeFrame, WorkProgress,
 } from "../../packages/contracts/src/index.ts";
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
+import { createPublicStreamSanitizer } from "./public-projection.ts";
 
 const TRACE_LIMIT = 1_200;
 const ROLE_TRACE_RESERVE = 80;
@@ -15,16 +16,31 @@ export function createStream(bootId: string) {
   }
   const frames: StreamFrame[] = [];
   const traces = new Map<string, ToolTraceRecord>();
+  const streamSanitizer = createPublicStreamSanitizer();
   let seq = 0, size = 0;
   function publish(run: Run, kind: RunFrame["kind"], text = "", roleTitle?: string, segmentId?: SegmentId | null, chatLane?: ChatLane) {
-    append({
-      seq: ++seq, runId: run.id, attempt: run.attempt, missionId: run.missionId, kind, text,
+    const meta = {
+      runId: run.id, attempt: run.attempt, missionId: run.missionId,
       messageId: run.target.kind === "chat" ? run.target.messageId : null,
       roleId: run.roleId,
       ...(roleTitle ? { roleTitle } : {}),
       ...(segmentId !== undefined ? { segmentId } : {}),
       ...(chatLane !== undefined ? { chatLane } : {}),
-    });
+    };
+    let effectiveText = text;
+    if (run.target.kind === "chat") {
+      const streamKey = `${run.id}:${run.attempt}`;
+      if (kind === "started") {
+        streamSanitizer.reset(streamKey);
+      } else if (kind === "delta") {
+        effectiveText = streamSanitizer.push(streamKey, text);
+        if (!effectiveText && text) return;
+      } else if (kind === "settled") {
+        const tail = streamSanitizer.finish(streamKey);
+        if (tail) append({ seq: ++seq, ...meta, kind: "delta", text: tail });
+      }
+    }
+    append({ seq: ++seq, ...meta, kind, text: effectiveText });
   }
   function voiceMode(snapshot: Omit<VoiceModeFrame, "seq" | "kind" | "text" | "missionId">): VoiceModeFrame {
     const frame: VoiceModeFrame = Object.freeze({ ...snapshot, seq: ++seq, kind: "voice.mode", text: "", missionId: null });

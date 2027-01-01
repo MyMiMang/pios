@@ -119,7 +119,8 @@ export function routeWithWorkspace(store: CompanyStore, workspaces: MissionWorks
 
 export function createCoordinationTools(store: CompanyStore, work: ReturnType<typeof createAsyncWork>,
   workspaces: MissionWorkspacesService,
-  controls: { submitMessage(input: MessageInput): InboxMessage; scheduleMission(id: MissionId): void;
+  controls: { submitMessage(input: MessageInput): InboxMessage; submitBrainEscalation?(input: MessageInput): InboxMessage;
+    scheduleMission(id: MissionId): void;
     onMissionOpened?(id: MissionId): Mission;
     supplementBrain?(segmentId: InboxMessage["segmentId"], supplement: string, mode: BrainSupplementMode): Promise<BrainSupplementResult>;
     resolveWorkspaceRoot?(): string; requireStaffModel?(route: RoleVersion["modelRoute"]): void }) {
@@ -217,9 +218,14 @@ export function createCoordinationTools(store: CompanyStore, work: ReturnType<ty
             standingDepartment: match } };
         }
         if (escalated.has(run.id)) return denied();
-        const brain = controls.submitMessage({ clientId: `brain-escalate-${randomUUID()}`, segmentId, chatLane: "brain",
-          content: `前台请求大脑先核查现实并规划（${reason}）\n目标：${goal}${context ? `\n背景：${context}` : ""}`,
-          attachments: message.attachments, ...(message.importedFiles ? { importedFiles: message.importedFiles } : {}) });
+        const escalationPayload: MessageInput = {
+          clientId: `brain-escalate-${randomUUID()}`, segmentId, chatLane: "brain", replyToId: message.id,
+          content: `前台规划上下文（仅作辅助，不替代老板原话）（${reason}）\n目标：${goal}${context ? `\n背景：${context}` : ""}`,
+          attachments: message.attachments, ...(message.importedFiles ? { importedFiles: message.importedFiles } : {}),
+        };
+        const brain = controls.submitBrainEscalation
+          ? controls.submitBrainEscalation(escalationPayload)
+          : store.acceptBrainEscalation(escalationPayload).message;
         escalated.add(run.id);
         return { value: { ok: true, escalated: true, brainMessageId: brain.id, effectiveModel: brain.executiveModelSnapshot } };
       }
