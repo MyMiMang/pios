@@ -8,7 +8,7 @@ import { PRODUCT_MANIFEST as product } from "../packages/contracts/src/index.ts"
 import { fileURLToPath } from "node:url";
 import { createIcons } from "./desktop-icons.mjs";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const desktopRuntime = join(root, "apps/desktop/src-tauri/runtime");
 const files = [
   ...["sidecar", "host", "release-manager", "release-probe", "head-decisions", "docker-helper", "tailscale-helper", "remote-network", "remote-gateway", "remote-commands", "peer-tools", "owner-socket", "hindsight", "commands", "coordination-commands", "coordination-tools", "learning", "evolution-reflect", "orchestrator", "run-control", "dispatch", "supervisor", "stream", "tool-trace",
@@ -97,7 +97,9 @@ function resolvePackageDir(name, fromDir) {
     const pkgJson = join(cur, "node_modules", name, "package.json");
     if (existsSync(pkgJson)) return dirname(pkgJson);
     if (cur === root) return null;
-    cur = dirname(cur);
+    const parent = dirname(cur);
+    if (parent === cur) throw Error("Package lookup escaped project");
+    cur = parent;
   }
 }
 
