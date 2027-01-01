@@ -2,7 +2,7 @@
 
 | 校验字段 | 值 |
 | --- | --- |
-| `lastVerifiedCommit` | `main@1f57741` + 本波总装（V2 波次 0–1：`AUTONOMOUS_ARCHITECTURE_V2.md`、v16 连续性账本、`BridgeLease` ACP/MCP 挂载自愈与全栈 IPC 断连风暴治理） |
+| `lastVerifiedCommit` | `main@ebf88d7` + 本波总装（V2 波次 0–2A：双预算简报编译器、`mission.origin_read`、五条件安全点 `host_handoff` 与上下文报错作用域分流/非错误态续接投影） |
 | `lastVerifiedDate` | `2027-01-01` |
 | 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
 
@@ -92,7 +92,7 @@
 | 岗位/组织/路由 | `packages/company/src/organization.ts`、`packages/company/src/route-standing.ts` | 责任树到专员；组织事实不可从简报或提示词反推；`test/routing-guard-and-dsh-cache.test.ts`。 |
 | 建项、分派、依赖和尝试 | `packages/company/src/tasks.ts`、`packages/company/src/runs.ts` | 一尝试一执行会话；依赖生效时才放行。 |
 | 项目暂停/取消与组长控制 | `packages/company/src/control.ts`、`packages/company/src/head-control.ts` | 区分单任务、整盘、代次与待核实副作用；`test/orchestration-takeover-and-queue.test.ts`。 |
-| 成品、验收和完成事实 | `packages/company/src/artifacts.ts`、`packages/company/src/reviews.ts`、`packages/company/src/completion-receipt.ts` | 成品、评审与完成判定分别验证；回执与项目绑定且可恢复。 |
+| 成品、原件分页、验收和完成事实 | `packages/company/src/artifacts.ts`、`packages/company/src/origin-read.ts`、`packages/company/src/reviews.ts`、`packages/company/src/completion-receipt.ts` | 成品 `canReadArtifact` 与 `readArtifactSegment` 共用责任树 ACL；`origin-read.ts` 提供绑定当前项目的只读原件/补充 UTF-16 安全分页（禁任意 `messageId`、复用 `events` 存游标）；评审与完成判定分别验证。 |
 | 审批、待办与投影 | `packages/company/src/approvals.ts`、`packages/company/src/owner-supervision.ts`、`packages/company/src/views.ts` | 审批绑定动作和版本；右侧操控读投影而不越过账本。 |
 | 工作邮箱式收件与记忆 | `packages/company/src/inbox.ts`、`packages/company/src/memory.ts`、`packages/company/src/department-memory.ts` | 对话收件与语义记忆分开；记忆生命周期不作为会话状态。 |
 | 主动提醒、语音路由与 v16 连续性账本持久化 | `packages/company/src/schema-v14.ts`、`packages/company/src/schema-v15.ts`、`packages/company/src/schema-v16.ts`、`packages/company/src/progress-ledger.ts`、`packages/company/src/proactive.ts`、`packages/company/src/tools.ts` | v14 主动提醒、v15 语音快慢路由与 v16 连续性/检查点/守护账本均为增量追加迁移，严禁改动 `v1–v15` 旧校验和；`tools.ts` 的 `askTool(..., { forceConfirm: true })` 在完全权限下亦强制置 `allowAuto: false`；v16 回归见 `test/ledger-v16.test.ts`。 |
@@ -134,8 +134,8 @@
 | 任务派单与合入 | `apps/desktop/head-tools.ts`、`apps/desktop/worker-worktree.ts` | 白名单、任务身份、验收和合入分离；同岗兄弟任务不共享工作树，按 `taskId` 定位。 |
 | 同仓队列与工作区绑定 | `apps/desktop/repo-queue.ts`、`apps/desktop/mission-workspaces.ts` | 仓根负责波次串行且 `repo-queue.ts` 已异步化消除同步 Git 阻塞；任务仍可在独立 worktree 并行，不能把仓根当作子任务工作目录。 |
 | 执行尝试与人工控制 | `apps/desktop/orchestrator.ts`、`apps/desktop/run-control.ts` | 尝试绑定运行上下文；插话、取消与续跑按当前尝试判定。 |
-| 首次/续跑简报 | `apps/desktop/brief.ts`、`apps/desktop/brief-policies.ts`、`apps/desktop/prompt-layout.ts` | 稳定政策和易变事实分开；组长续跑保留本组名录和工作区授权信息。 |
-| 交棒、自愈与巡检 | `apps/desktop/context-handoff.ts`、`apps/desktop/self-heal.ts`、`apps/desktop/mission-patrol.ts` | 复用已明确核查的成品或 WIP，不重放未核实的副作用。 |
+| 首次/续跑简报与双预算编译 | `apps/desktop/brief.ts`、`apps/desktop/brief-compiler.ts`、`apps/desktop/brief-policies.ts`、`apps/desktop/prompt-layout.ts` | 稳定政策与易变事实分开；`compileBrief` 实施字符+Token 双硬限与 Tier 6→5→4 75% 软目标压缩、能力感知零扩权指针化及顶层 `root/children/dependencies` 压缩（保留 `trimAgyChatPrompt` 兼容与裸聊天禁截断）；组长续跑保留本组名录和工作区授权。 |
+| 交棒、自愈与巡检 | `apps/desktop/context-handoff.ts`、`apps/desktop/self-heal.ts`、`apps/desktop/mission-patrol.ts`、`packages/runtime/src/session.ts`、`packages/company/src/outputs.ts` | 复用已明确核查的成品或 WIP，不重放未核实的副作用；`HOST_HANDOFF_RATIO=0.90` 五条件安全点宿主自动交棒（先发交棒 nudge、清旧 CLI、零进展同 `frameHash` 触发 `circuit_open`、双层禁消费 `supplementThrough`），回归见 `test/wave2a-dual-budget-and-host-handoff.test.ts`。 |
 | 结项回执与验收事实 | `apps/desktop/mission-completion-receipt.ts`、`apps/desktop/mission-delivery-facts.ts` | 账本完成事实 → 幂等回执 → 消息流；不能用缺失/失败的换装记录冒充成功。 |
 | 右侧结构化卡片与离线原型 | `apps/desktop/stage-cards.ts`、`apps/desktop/stage-sandbox.ts` | 结构化事件进工作台；原型离线、无外链和宿主访问。 |
 | 前台主动提醒与记忆排除 | `apps/desktop/proactive-engine.ts`、`apps/desktop/proactive-nlp.ts`、`apps/desktop/proactive-tools.ts`、`apps/desktop/auto-memory.ts` | 确定性骨架零 token 等候，到点/事件/条件命中后经单次轻量思考决定说/静默/改期，开机补发不漏不重；`isReminderUtterance` 拦截提醒误写长期记忆。 |
@@ -164,6 +164,7 @@
 | 语音通话统一入口、三档 TTS/云端混搭、唤醒与原生引擎展示 | `apps/console/src/components/{ChatView,ChatVoiceInputBtn,VoiceControlBar,VoiceSettingsCard,VoiceLocalTtsSection,VoiceWakeSection,VoiceCloudConfigForm,VoiceCloudSttSection,SettingsChatRoutesCard,ModelPickerPopover,SettingsHostDriverCard,voice-mode-trigger,voice-mode-bar}.tsx`、`apps/console/src/state/{useVoiceWakeAndHotkey,useContinuousVoiceMode,useVoiceModeFrames,voice-mode-engine,voice-mode-engine-types,voice-mode-prefs,useHostLiveSync,usePhase3Actions}.ts`、`apps/console/src/api/{native-bridge,host-projection-chat,voice-control,voice-tts-presets,voice-tts-queue,voice-single-local,voice-single-onnx,voice-mode-audio,voice-mode-capture,voice-mode-client,voice-mode-demo,ipc-errors}.ts`、`apps/console/src/styles/voice-control.css` | 保留唯一主对话输入栏按钮与 6 个一级设置分组（主包 `390.46 kB < 500 kB`）：支持三档 TTS、6 家云端 ASR 9 预设独立混搭、离线 KWS 待命与零权限 `voice_hotkey_wait`/`voice_hotkey_set` 自定义全局快捷键录制（物理 `ev.code` + IME 防护 + 原子冲突回滚与中文提示）；回归见 `test/console-voice-hotkey.test.ts`、`test/console-voice-v3-tts-wake-streaming.test.ts`、`test/console-voice-cloud-providers.test.ts`、`test/console-voice-phone-call.test.ts` 与 `test/console-voice-mode.test.ts`。 |
 | 无框平铺设置页、`?` 帮助气泡与外部渠道扫码/双向配置 | `apps/console/src/components/{SettingHelpTip,SettingsWorkbench,SettingsGeneralPanel,ExtChannelsSection,ExtChannelForm,WeixinQrBindBox}.tsx`、`apps/console/src/api/qr-svg.ts`、`apps/console/src/styles/settings-flat.css` | 6 组无框细分隔线平铺样式、常规页 4 分段筛选（默认「全部」）、统一 `?` 悬停/聚焦/点击/Esc 帮助浮层；外部渠道 4 标签（微信 ClawBot 零依赖 ISO/IEC 18004 QR SVG 扫码 / 飞书应用长连接与 Webhook / Telegram / Webhook）与默认「按需」语音回复策略；回归见 `test/console-settings-flat-helptip.test.ts`、`test/console-ext-channels-bidirectional.test.ts`。 |
 | Console IPC 错误分层、单次瞬断防风暴与有界同步状态机 | `apps/console/src/api/{ipc-errors,ipc-transport-errors,ipc-domain-errors,resync-scheduler,host-hydrate,host-hydrate-aux,run-control-toast}.ts`、`apps/console/src/state/{live-sync-machine,useResyncHandlers,useHostLiveSync}.ts` | 三层错误语义分层（业务拒/通道忙/本地断链），同 `bootId` 单次瞬断不触发 `fullResync` 并发风暴与循环重连提示，有界退避与单飞重同步；回归见 `test/console-ipc-resilience.test.ts`、`test/console-phase4-sync-and-workbench.test.ts`。 |
+| 上下文报错作用域分流与非错误态续接投影 | `apps/console/src/api/{context-continuation-format,chat-format,role-worklog,self-heal-format,supervision-format}.ts`、`apps/console/src/components/{ChatCards,RoleWorklogPanel}.tsx`、`apps/console/src/styles/role-worklog.css` | 严格区分 `task`/`chat` 作用域（后台任务永不展示聊天「翻篇/新话题」文案），将 `handoff`/`host_handoff` 与上下文自愈投影为中性进展；回归见 `test/console-context-continuation.test.ts`、`test/console-supervision-panel.test.ts`。 |
 
 验收不要只截一张静态图：分别验证进行中、完成/取消/失败、恢复和历史打开，覆盖回执去重与审批仍可操作。
 已有回归见 `test/console-phase4-sync-and-workbench.test.ts`、`test/console-supervision-workspace-ux.test.ts`；回执与三栏专测见速查表。
