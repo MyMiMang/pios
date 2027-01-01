@@ -3,6 +3,9 @@ import type {
 } from "@pios/contracts";
 import type { ChatHistoryEntry } from "./coordination-client.ts";
 import type { StreamDraft, ToolTraceEntry } from "./types.ts";
+import {
+  DIRECT_BRAIN_AUTHOR, isEscalatedMainBrainClientId, MAIN_CHAT_UNIFIED_AUTHOR,
+} from "./unified-persona.ts";
 
 export function makeDirectSendKey(roleId: RoleId, chatLane?: ChatLane): string {
   return chatLane === "brain" ? "brain" : `role:${roleId}`;
@@ -85,15 +88,19 @@ export function resolveChatApprovalOwner(
 
   const chatLane = stream?.chatLane ?? trace?.chatLane ?? msg?.chatLane ?? turn?.chatLane;
   if (chatLane === "brain") {
-    const escalatedFromMain = Boolean(msg?.clientId?.startsWith("brain-escalate-"));
-    return { scope: "brain", escalatedFromMain, label: "总控大脑" };
+    const escalatedFromMain = isEscalatedMainBrainClientId(msg?.clientId);
+    return {
+      scope: "brain",
+      escalatedFromMain,
+      label: escalatedFromMain ? MAIN_CHAT_UNIFIED_AUTHOR : DIRECT_BRAIN_AUTHOR,
+    };
   }
 
   if (roleId === execId || chatLane === "front") {
-    return { scope: "front", label: "派司" };
+    return { scope: "front", label: MAIN_CHAT_UNIFIED_AUTHOR };
   }
 
-  return { scope: "unknown", label: "派司" };
+  return { scope: "unknown", label: MAIN_CHAT_UNIFIED_AUTHOR };
 }
 
 export function filterMainChatApprovals(

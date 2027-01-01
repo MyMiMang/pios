@@ -12,6 +12,7 @@ import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type {
   ApprovalDisplay, ChatItem, ConsoleProjection, ToolTraceEntry, UnresolvedEffectItem,
 } from "../api/types.ts";
+import { resolveMainChatPersona, sanitizePublicAssistantText } from "../api/unified-persona.ts";
 import { resolveChatItemStableKey } from "../state/optimistic-chat.ts";
 import {
   ChatCompletionReceiptCard, ChatErrorBubble, ChatSupplementNotice, InlineConfirmCard,
@@ -161,7 +162,8 @@ const ChatGmRow = memo(function ChatGmRow({
 }: ChatGmRowProps) {
   const timeLabel = item.createdAt ? formatMessageClock(item.createdAt) : item.time;
   const fullTimeTitle = item.createdAt ? formatMessageFullTime(item.createdAt) : item.time;
-  const authorLabel = item.chatLane === "brain" ? "总控大脑" : "派司";
+  const { authorLabel } = resolveMainChatPersona(item);
+  const displayText = item.isError ? item.text : sanitizePublicAssistantText(item.text);
 
   const handleOpenCreatedDepartment = useCallback(
     (d: DepartmentView) => onPeekSpecialist(d.head.id),
@@ -186,14 +188,6 @@ const ChatGmRow = memo(function ChatGmRow({
             </span>
           </div>
         )}
-        {item.chatLane === "brain" && (
-          <div className="chat-lane-row">
-            <span className="chat-lane-badge" data-lane-badge="brain">
-              <span className="chat-lane-dot" aria-hidden="true" />
-              总控大脑
-            </span>
-          </div>
-        )}
         {itemTraces.length > 0 && <ToolTraceBlock traces={itemTraces} />}
         {item.isPending ? (
           <ThinkingIndicator />
@@ -208,10 +202,10 @@ const ChatGmRow = memo(function ChatGmRow({
         ) : (
           <div
             className={`msg-gm-prose${isProactiveReminder ? " is-proactive-reminder-prose" : ""}`}
-            onContextMenu={e => onContextMenuText(e, authorLabel, item.text)}
+            onContextMenu={e => onContextMenuText(e, authorLabel, displayText)}
           >
             <MarkdownText
-              text={item.text}
+              text={displayText}
               onOpenTeamPlan={onOpenTeamPlan}
               teamPlanChannels={channels}
               teamPlanFallbackModel={gmRoute}
@@ -238,17 +232,17 @@ const ChatGmRow = memo(function ChatGmRow({
             onRegenerateReply && !regenerateDisabled && precedingUserPrompt
             && !item.isSystemNotice && !item.isError && item.chatLane !== "brain" && !item.approvalId,
           );
-          const showSpeak = Boolean(voiceTtsEnabled && !item.isError && item.text.trim());
+          const showSpeak = Boolean(voiceTtsEnabled && !item.isError && displayText.trim());
           return (
             <MessageFooterBar
               align="left"
               timeLabel={timeLabel}
               fullTimeTitle={fullTimeTitle}
-              copyText={item.isError ? "" : item.text}
+              copyText={item.isError ? "" : displayText}
               canQuote={!item.isError}
               pinned={isSpeaking}
-              onCopy={() => onCopyText(item.text)}
-              onQuote={() => onQuoteText(authorLabel, item.text)}
+              onCopy={() => onCopyText(displayText)}
+              onQuote={() => onQuoteText(authorLabel, displayText)}
               extra={(canRegen || showSpeak) ? (
                 <>
                   {canRegen && precedingUserPrompt && onRegenerateReply && (
@@ -274,7 +268,7 @@ const ChatGmRow = memo(function ChatGmRow({
                       aria-label={isSpeaking ? "停止朗读" : "朗读这条回复"}
                       title={isSpeaking ? "停止朗读" : "朗读这条回复"}
                       disabled={!isSpeaking && speakBusy}
-                      onClick={() => onSpeakText(item.text, item.id)}
+                      onClick={() => onSpeakText(displayText, item.id)}
                     >
                       <IconSwapSlot icon={<VolumeIcon />} activeIcon={<StopIcon />} active={isSpeaking} />
                     </button>

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { ChatApprovalCard } from "@pios/contracts";
 import { sendNativeDesktopNotification, setNativeAppBadge } from "../api/native-bridge.ts";
 import type { ChatItem, ConsoleProjection, StreamDraft } from "../api/types.ts";
+import { sanitizePublicAssistantText } from "../api/unified-persona.ts";
 
 export const DESKTOP_ALERT_COOLDOWN_MS = 4000;
 export const LONG_REPLY_ALERT_THRESHOLD_MS = 8000;
@@ -64,15 +65,18 @@ export function evaluateDesktopAlerts(
     return { next: { ...baseNext, lastSentAt: opts.now }, alerts: [{ id: `done:${first.id}`, title: "项目已完成", body: clipBody(`「${first.title}」已完成并交付成品`), urgent: false }] };
   }
   if (newLongReply) {
-    return { next: { ...baseNext, lastSentAt: opts.now }, alerts: [{ id: `reply:${newLongReply.id}`, title: "派司已回复", body: clipBody(newLongReply.text || "派司已完成本次长回复"), urgent: false }] };
+    const safeReplyBody = sanitizePublicAssistantText(newLongReply.text);
+    return { next: { ...baseNext, lastSentAt: opts.now }, alerts: [{ id: `reply:${newLongReply.id}`, title: "派司已回复", body: clipBody(safeReplyBody || "派司已完成本次长回复"), urgent: false }] };
   }
   return { next: baseNext, alerts: [] };
 }
 
-function resolveLatestReply(chat: readonly ChatItem[], starts: Map<string, number>, now: number): DesktopAlertSnapshot["latestReply"] {
+export function resolveLatestReply(chat: readonly ChatItem[], starts: Map<string, number>, now: number): DesktopAlertSnapshot["latestReply"] {
   for (let i = chat.length - 1; i >= 0; i -= 1) {
     const it = chat[i];
-    if (!it || it.role !== "gm" || it.isPending || it.isSystemNotice || it.isError || it.approvalId || it.chatLane === "brain") continue;
+    if (!it || it.role !== "gm" || it.isPending || it.isSystemNotice || it.isError || it.approvalId) continue;
+    const cleanText = sanitizePublicAssistantText(it.text);
+    if (!cleanText.trim()) continue;
     const id = it.messageId ?? it.id;
     let startedAt = starts.get(id);
     if (startedAt === undefined && it.createdAt) {
@@ -81,7 +85,7 @@ function resolveLatestReply(chat: readonly ChatItem[], starts: Map<string, numbe
       }
     }
     const endTs = it.createdAt && startedAt && it.createdAt >= startedAt ? it.createdAt : now;
-    return { id, text: it.text, elapsedMs: startedAt ? Math.max(0, endTs - startedAt) : 0 };
+    return { id, text: cleanText, elapsedMs: startedAt ? Math.max(0, endTs - startedAt) : 0 };
   }
   return null;
 }

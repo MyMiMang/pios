@@ -7,6 +7,7 @@ import { formatModelReceiptSummary, formatThinkingLabel } from "../api/catalog.t
 import { buildRunDiagnosticSummary, type RunFailureScope } from "../api/chat-format.ts";
 import { copyPlainText } from "../api/context-menu.ts";
 import type { ApprovalDisplay, StreamDraft, ToolTraceEntry, UnresolvedEffectItem } from "../api/types.ts";
+import { resolveMainChatPersona, sanitizePublicAssistantText } from "../api/unified-persona.ts";
 import { ChannelDirectory } from "./ChannelDirectory.ts";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { RoleAvatar } from "./RoleAvatar.tsx";
@@ -389,13 +390,19 @@ export function StreamingReplyCard({
   traces = [],
   teamPlanDepartments,
   onOpenCreatedDepartment,
+  unifiedPersona = true,
 }: {
   readonly draft: StreamDraft;
   readonly traces?: readonly ToolTraceEntry[] | undefined;
   readonly teamPlanDepartments?: readonly DepartmentView[] | undefined;
   readonly onOpenCreatedDepartment?: ((department: DepartmentView) => void) | undefined;
+  readonly unifiedPersona?: boolean | undefined;
 }) {
-  const hasText = draft.text.trim().length > 0;
+  const showBrainBadge = unifiedPersona
+    ? resolveMainChatPersona(draft).showLaneBadge
+    : draft.chatLane === "brain";
+  const displayText = unifiedPersona ? sanitizePublicAssistantText(draft.text) : draft.text;
+  const hasText = displayText.trim().length > 0;
   return (
     <div
       className="msg-gm stream-live-card"
@@ -405,7 +412,7 @@ export function StreamingReplyCard({
     >
       <RoleAvatar roleKind="executive" size="md" thinking />
       <div className="msg-gm-body">
-        {draft.chatLane === "brain" && (
+        {showBrainBadge && (
           <div className="chat-lane-row">
             <span className="chat-lane-badge" data-lane-badge="brain">
               <span className="chat-lane-dot" aria-hidden="true" />
@@ -417,7 +424,7 @@ export function StreamingReplyCard({
         {hasText ? (
           <div className="msg-gm-prose stream-inline-wrap">
             <MarkdownText
-              text={draft.text}
+              text={displayText}
               teamPlanDepartments={teamPlanDepartments}
               onOpenCreatedDepartment={onOpenCreatedDepartment}
             />
