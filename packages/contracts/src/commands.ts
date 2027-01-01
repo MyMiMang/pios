@@ -16,7 +16,7 @@ export type MessageInput = Readonly<{
   attachments?: readonly ArtifactId[]; importedFiles?: readonly ImportedFileRef[];
 }>;
 export type TaskInput = Readonly<{
-  title: string; instructions: string; criteriaIds: readonly string[];
+  title: string; qaVerification?: true; instructions: string; criteriaIds: readonly string[];
   /** If supplied this must be the exact inherited list; omitting it always inherits the full list. */
   hardConstraints?: readonly string[];
 }>;
@@ -78,6 +78,8 @@ export type CompanyCommand = Readonly<
 
 /** Inject the actual run id from the trusted execution session, never from a model argument. */
 export type RoleCommand = Readonly<
+  | { kind: "qa.record"; state: import("./continuity.ts").QaReceiptState; buildHash?: string; supersedeStale?: boolean;
+      failureCauseKey?: string; evidence?: Readonly<Record<string, unknown>> }
   | { kind: "mission.open"; mission: MissionInput }
   | { kind: "department.assign"; assignment: DepartmentAssignment }
   | { kind: "staffing.assign"; assignments: readonly StaffingAssignment[] }

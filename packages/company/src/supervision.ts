@@ -77,6 +77,7 @@ export function reassignTask(l: Ledger, actorRunId: RunId, taskId: TaskId, roleI
   const t = supervise(l, actorRunId, taskId);
   denyUnless(t.depth === 2, "Only a staff assignment can be reassigned");
   const next = role(l, roleId), reason = noteOr(note, "上级要求改派");
+  if (t.spec.qaVerification) denyUnless(!next.profile.toolCaps.some(n => ["pi.write", "pi.edit", "pi.patch", "workspace.write"].includes(n)), "Read-only QA specialist required");
   denyUnless(next.id !== t.effectiveOwnerRoleId && next.kind === "specialist" && next.status === "active" &&
     next.departmentId === t.departmentId && department(l, t.departmentId).lifecycle === "active", "Invalid reassignment role");
   change(l, `INSERT INTO task_reassignments(task_id,department_id,role_id,assigned_by_run_id,note,updated_at)

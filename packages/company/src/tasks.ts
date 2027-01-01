@@ -14,8 +14,10 @@ import { allowed, key, list, shape, strings, text } from "./validate.ts";
 function assign(
   l: Ledger, by: RunId, root: Mission, deptId: DepartmentId, ownerId: RoleId, parent: Task | null, spec: TaskInput, toolCaps?: readonly string[],
 ): Task {
-  shape(spec, ["title", "instructions", "criteriaIds", "hardConstraints"]);
+  shape(spec, ["title", "instructions", "criteriaIds", "hardConstraints", "qaVerification"]);
   const owner = role(l, ownerId);
+  if (spec.qaVerification !== undefined) denyUnless(spec.qaVerification === true && parent &&
+    ![...owner.profile.toolCaps, ...toolCaps ?? []].some(n => ["pi.write", "pi.edit", "pi.patch", "workspace.write"].includes(n)), "Read-only QA specialist required");
   denyUnless(owner.departmentId === deptId && owner.status === "active" &&
     (parent ? parent.depth === 1 && owner.kind === "specialist" : owner.kind === "head"), "Invalid delegation");
   allowed(company(l).allowedModels, owner.profile.modelRoute);
@@ -25,7 +27,7 @@ function assign(
   const criteria = strings(spec.criteriaIds, 1, key);
   denyUnless(criteria.every(c => scope.has(c)), "Unknown or out-of-scope criterion");
   const data = { title: text(spec.title, 200), instructions: text(spec.instructions, 32_768), hardConstraints: root.hardConstraints,
-    ...(toolCaps === undefined ? {} : { toolCaps }) };
+    ...(spec.qaVerification ? { qaVerification: true } : {}), ...(toolCaps === undefined ? {} : { toolCaps }) };
   const taskId = id<"task">();
   change(l, `INSERT INTO tasks(id,mission_id,parent_task_id,depth,department_id,owner_role_id,assigned_by_run_id,
     spec_json,criteria_ids_json,state,rev) VALUES(?,?,?,?,?,?,?,?,?,'queued',1)`,
@@ -103,7 +105,7 @@ export function dispatchTeam(l: Ledger, runId: RunId, data: TeamDispatchInput, b
   });
   const named = new Map<string, Task>();
   for (const spec of list(subtasks, 1, 30)) {
-    shape(spec, ["key", "roleId", "title", "instructions", "criteriaIds", "dependsOn", "toolCaps"]);
+    shape(spec, ["key", "roleId", "title", "instructions", "criteriaIds", "dependsOn", "toolCaps", "qaVerification"]);
     const label = key(spec.key);
     input(!named.has(label), "Duplicate subtask key");
     const assignee = role(l, key(spec.roleId) as RoleId);
@@ -111,7 +113,7 @@ export function dispatchTeam(l: Ledger, runId: RunId, data: TeamDispatchInput, b
     const caps = spec.toolCaps === undefined ? undefined : strings(spec.toolCaps, 0, key);
     denyUnless(!caps || caps.every(cap => assignee.profile.toolCaps.includes(cap)), "Subtask cannot grant additional tools");
     named.set(label, assign(l, runId, root, dept.id, assignee.id, parent,
-      { title: spec.title, instructions: spec.instructions, criteriaIds: spec.criteriaIds }, caps));
+      { title: spec.title, instructions: spec.instructions, criteriaIds: spec.criteriaIds, ...(spec.qaVerification !== undefined ? { qaVerification: spec.qaVerification } : {}) }, caps));
   }
   const covered = new Set([...named.values()].flatMap(t => t.criteriaIds));
   input(parent.criteriaIds.every(c => covered.has(c)), "Subtasks must cover all acceptance criteria");

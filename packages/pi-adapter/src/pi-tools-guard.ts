@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } fr
 import { assertCleanSyntax, below, isForeignProductName, verifyChain } from "../../platform/src/index.ts";
 import { RuntimeError } from "../../runtime/src/index.ts";
 
-export type WorkspaceOptions = Readonly<{ fullAccess?: boolean; writerRoot?: string }>;
+export type WorkspaceOptions = Readonly<{ fullAccess?: boolean; writerRoot?: string; readOnlyRoots?: readonly string[] }>;
 
 const BLOCKED_WORKSPACE_DIRS = new Set([
   ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".pi", ".agents", ".codex", ".claude", ".gemini",
@@ -68,7 +68,8 @@ function isProtectedWriterPath(path: string, roots: readonly string[]): boolean 
   return roots.some(base => target === base || (below(base, target) && !isWriterPublicPath(base, target)));
 }
 
-export function guardFullPath(root: string, candidate: string, allowRoot: boolean, writable: boolean, writerRoot?: string): string {
+export function guardFullPath(root: string, candidate: string, allowRoot: boolean, writable: boolean, writerRoot?: string, readOnlyRoots?: readonly string[]): string {
+  if (writable) checkReadonly(resolve(root, /^~(?:[\\/]|$)/.test(candidate) ? join(homedir(), candidate.slice(1)) : candidate), readOnlyRoots);
   try {
     const expanded = /^~(?:[\\/]|$)/.test(candidate) ? join(homedir(), candidate.slice(1)) : candidate;
     const abs = resolve(root, expanded), volume = parse(abs).root;
@@ -128,7 +129,8 @@ function cleanRel(root: string, absTarget: string, allowRoot: boolean): string {
 }
 
 export function guardWorkspacePath(root: string, candidate: string, allowRoot = false, writable = false, options?: WorkspaceOptions): string {
-  if (options?.fullAccess) return guardFullPath(root, candidate, allowRoot, writable, options.writerRoot);
+  if (options?.fullAccess) return guardFullPath(root, candidate, allowRoot, writable, options.writerRoot, options.readOnlyRoots);
+  if (writable) checkReadonly(resolve(root, candidate), options?.readOnlyRoots);
   verifyChain(root);
   const abs = isAbsolute(candidate) ? resolve(candidate) : resolve(root, candidate);
   if (!allowRoot && abs === root) throw new RuntimeError("outside_workspace", "denied");
@@ -407,4 +409,31 @@ export function guardBashCommand(command: string, cwd: string, temp: string, opt
   } catch {
     throw new RuntimeError("protected_path", "denied");
   }
+}
+
+export const supportsNativeReadOnlySandbox = () => process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");
+function aliases(path: string) {
+  const absolute = resolve(path);
+  let base = absolute;
+  while (!existsSync(base) && dirname(base) !== base) base = dirname(base);
+  return [absolute, resolve(realpathSync.native(base), relative(base, absolute))];
+}
+function checkReadonly(path: string, roots?: readonly string[], error = "readonly_workspace") {
+  if (!roots?.length) return;
+  const paths = aliases(path);
+  if (roots.flatMap(aliases).some(root => paths.some(p => p === root || below(root, p)))) throw new RuntimeError(error, "denied");
+}
+export function wrapReadOnlyShell(shell: string, argv: readonly string[], readOnlyRoots: readonly string[], isolatedTmp: string):
+Readonly<{ file: string; args: readonly string[] }> {
+  if (!readOnlyRoots.length) return { file: shell, args: argv };
+  if (!supportsNativeReadOnlySandbox()) throw new RuntimeError("qa_readonly_sandbox_unavailable", "denied");
+  const validate = (root: string) => {
+    if (!isAbsolute(root) || /[\u0000-\u001f"\\*?]/.test(root)) throw new RuntimeError("protected_path", "denied");
+  };
+  readOnlyRoots.forEach(validate);
+  const roots = [...new Set(readOnlyRoots.flatMap(aliases))];
+  roots.forEach(validate);
+  checkReadonly(isolatedTmp, roots, "qa_tmp_inside_readonly_root");
+  const profile = `(version 1)\n(allow default)\n(deny file-write* ${roots.map(r => `(subpath "${r}")`).join(" ")})`;
+  return { file: "/usr/bin/sandbox-exec", args: ["-p", profile, shell, ...argv] };
 }

@@ -21,7 +21,8 @@ export async function startReleaseProbeSidecar(txId: string, fixture?: Fixture, 
   const lease = readPrivateJson<ReleaseTrialLease>(join(dir, UPDATE_TRIAL_LEASE_FILE));
   const seal = readPrivateJson<ReleaseSealedRecord>(join(dir, updateSealedFileName(txId)));
   const decision = () => readPrivateJson<ReleaseDecisionRecord>(join(dir, updateDecisionFileName(txId)));
-  if (!lease || !seal || seal.version !== 1 || seal.bundleDigestFormat !== BUNDLE_DIGEST_FORMAT || seal.txId !== txId ||
+  if (!lease || !seal || [lease.expectedSchemaVersion, seal.schemaVersion].some(v => v !== undefined &&
+      (!Number.isSafeInteger(v) || v <= 0 || v !== CURRENT_SCHEMA_VERSION || v !== manifest.schemaVersion)) || seal.version !== 1 || seal.bundleDigestFormat !== BUNDLE_DIGEST_FORMAT || seal.txId !== txId ||
       lease.version !== 1 || lease.txId !== txId || typeof lease.challenge !== "string" || !lease.challenge ||
       !Number.isSafeInteger(lease.deadline) || lease.deadline <= Date.now() || lease.expectedBuild !== manifest.buildId ||
       manifest.buildId !== product.buildId || lease.expectedFingerprint !== manifest.fingerprint || lease.expectedInstanceId !== instanceId ||

@@ -11,7 +11,7 @@ import {
   type ToolDefinition, type WriteOperations,
 } from "@earendil-works/pi-coding-agent";
 import { RuntimeError, type Obj } from "../../runtime/src/index.ts";
-import { guardBashCommand, guardFullPath, guardWorkspacePath, type WorkspaceOptions } from "./pi-tools-guard.ts";
+import { wrapReadOnlyShell, guardBashCommand, guardFullPath, guardWorkspacePath, type WorkspaceOptions } from "./pi-tools-guard.ts";
 import { createPiPatchTool } from "./pi-patch.ts";
 
 const MAX_READ_BYTES = 2 * 1024 * 1024;
@@ -123,7 +123,8 @@ function createGuardedBashOperations(boundRoot: string, isolatedTmp: string, opt
       const argv = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-c", command];
 
       return new Promise<{ exitCode: number | null }>((resolvePromise, rejectPromise) => {
-        const child = spawn(shell, argv, {
+        const launched = wrapReadOnlyShell(shell, argv, options?.readOnlyRoots ?? [], isolatedTmp);
+        const child = spawn(launched.file, [...launched.args], {
           cwd: checkedCwd,
           env: safeBashEnv(checkedCwd, isolatedTmp, options?.fullAccess === true),
           detached: process.platform !== "win32",
@@ -428,7 +429,7 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
     execute(root, args, signal, tmp, options) {
       if (options?.fullAccess && tool.name !== "pi.bash" && tool.name !== "pi.patch" && typeof args.path === "string" && args.path.trim()) {
         const directoryAllowed = tool.name === "pi.ls" || tool.name === "pi.find" || tool.name === "pi.grep";
-        const path = guardFullPath(root, args.path, directoryAllowed, tool.sideEffect, options.writerRoot);
+        const path = guardFullPath(root, args.path, directoryAllowed, tool.sideEffect, options.writerRoot, options.readOnlyRoots);
         return tool.execute(root, { ...args, path }, signal, tmp, options);
       }
       return tool.execute(root, args, signal, tmp, options);

@@ -26,7 +26,10 @@ export const HEAD_SELF_SERVICE_TOOLS = ["pi.team.inspect", "pi.team.resolve_inci
   "pi.team.reopen_review", "pi.team.control", "pi.team.retry_closure"] as const;
 const headSelfServiceSet: ReadonlySet<string> = new Set(HEAD_SELF_SERVICE_TOOLS);
 const teamChatTools = new Set(["pi.team.dispatch", "pi.team.status", ...HEAD_SELF_SERVICE_TOOLS]);
-const reserved = new Set([...employee, ...department, ...project, ...executive, ...teamChatTools]);
+const qaRead = new Set(["pi.read", "pi.grep", "pi.find", "pi.ls", "workspace.list", "workspace.read", "workspace.diff", "text.count",
+  "pi.memory_recall", "pi.memory_reflect", "host.screen", "host.input", "pi.host.app", "browser.open", "browser.snapshot", "browser.click",
+  "browser.type", "desktop.attach", "desktop.detach", "desktop.screen", "desktop.input"]);
+const reserved = new Set(["qa.record", ...employee, ...department, ...project, ...executive, ...teamChatTools]);
 const runtimeOpsTools = new Set(["pi.runtime.status", "pi.runtime.probe", "pi.runtime.account_ops", "pi.diagnostics.recent",
   "pi.peer.list", "pi.peer.ping", "pi.peer.ask"]);
 const isExecutionTool = (name: string) => !reserved.has(name) && !isExecutiveManagementTool(name) &&
@@ -41,7 +44,7 @@ export const isRoleChatTool = (name: string, kind: "head" | "specialist") =>
 export const depthOf = (role: RoleVersion) => role.kind === "executive" ? 0 : role.kind === "head" ? 1 : 2;
 
 /** Domain commands are intrinsic to each office. Non-domain tools require an intersected host capability. */
-export function allowedTools(role: RoleVersion, target: Run["target"], available: readonly string[]) {
+export function allowedTools(role: RoleVersion, target: Run["target"], available: readonly string[], options?: Pick<RunContext, "qaVerification" | "qaShellSandboxAvailable">) {
   available = available.filter(name => !isStageCardCommandName(name));
   if (role.kind === "executive") {
     ensure(target.kind !== "task", "wrong_role", "denied");
@@ -59,6 +62,8 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
   const execution = available.filter(n => memoryTools.has(n) || stageTools.has(n) || (role.toolCaps.includes(n) && isExecutionTool(n)));
   const handoff = (role.kind === "head" || role.kind === "specialist") && available.includes("task.handoff") ? ["task.handoff"] : [];
   if (role.kind === "head") return [...department, ...handoff, ...available.filter(n => headSelfServiceSet.has(n)), ...execution];
+  if (options?.qaVerification && role.kind === "specialist") return [...employee, ...handoff, "qa.record",
+    ...execution.filter(n => qaRead.has(n) || (options.qaShellSandboxAvailable && ["pi.bash", "pi.terminal"].includes(n)))];
   const canReadArtifacts = role.toolCaps.includes("artifact.read") &&
     !role.toolCaps.some(name => name !== "artifact.read" && isToolsAdminCommandName(name));
   return [...employee.filter(n => n !== "artifact.read" || canReadArtifacts), ...handoff, ...execution];
@@ -66,7 +71,7 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
 
 export function assertTool(ctx: RunContext, name: string) {
   ensure((name !== "task.request_decision" || ctx.depth === 1) && !ctx.oneShot && !(ctx.ephemeral && isExecutiveManagementTool(name)) && !isHostDriverCommandName(name) && ctx.toolWhitelist.includes(name) &&
-    allowedTools(ctx.role, ctx.target, ctx.toolWhitelist).includes(name), "tool_denied", "denied");
+    allowedTools(ctx.role, ctx.target, ctx.toolWhitelist, ctx).includes(name), "tool_denied", "denied");
 }
 
 const protoKeys = new Set(["prototype", "constructor", "proto"]);

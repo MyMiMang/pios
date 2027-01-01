@@ -303,7 +303,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     });
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       patrol: { onRoutineTick: routineHealth.tick },
-      prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
+      prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, writerRoot: writer.root, chatTools, approvals, worktrees: workerWorktrees,
       missionWorkspaces, vault: assistantVault, repoQueue, voice, ...(hostOverlay ? { hostOverlay } : {}), ...(nativeBackend ? { nativeBackend } : {}),
     });
     if (releaseManager.getStatus().txId) orchestrator.releaseBridge().publish(releaseManager.getStatus());

@@ -28,7 +28,7 @@ export const MAX_HANDOFFS_PER_REV = 8;
 
 export type Disposition = Readonly<
   | { type: "open"; project: MissionInput }
-  | { type: "complete" | "complete_direct"; result: ArtifactId }
+  | { type: "complete" | "complete_direct"; qaRequirement?: string | import("../../contracts/src/index.ts").QaCompletionRequirement; result: ArtifactId }
   | { type: "yield" }
   | { type: "await_decision"; decisionId: string; artifactId: ArtifactId; checkpoint: Readonly<Record<string, string>> }
   | {
@@ -152,7 +152,7 @@ export function settleModelRun(l: Ledger, runId: RunId,
         emit(l, "run", r.id, r.attempt, "mission.review_deferred", "验收期间收到补充，等待重新验收", root.id);
       } else {
         const complete = head ? completeMissionDirectlyByHead : completeMission;
-        messageId = complete(l, r.id, decision.result).sourceMessageId;
+        messageId = complete(l, r.id, decision.result, decision.qaRequirement).sourceMessageId;
       }
       break;
     }

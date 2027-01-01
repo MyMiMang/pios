@@ -6,6 +6,7 @@ import type { AccountLease, AttemptFiles, RuntimeFiles } from "./settings.ts";
 import type { Obj } from "./guard.ts";
 
 export type RunContext = Readonly<{
+  qaVerification?: boolean; qaShellSandboxAvailable?: boolean; readOnlyRoots?: readonly string[];
   instanceId: string; companyId: CompanyId; missionId: Run["missionId"]; missionEpoch: Run["missionEpoch"];
   target: Run["target"]; targetRev: number; runId: Run["id"]; attempt: number; execSessionId: Run["execSessionId"];
   roleId: Run["roleId"]; roleVersionId: Run["roleVersionId"]; role: RoleVersion; depth: 0 | 1 | 2;
@@ -58,6 +59,7 @@ export type RunInput = ContextBudgetOptions & DialogPromptLayout & Readonly<{
 }>;
 export type SessionResult = Readonly<{ text: string; receipt: ModelReceipt; contextBudget?: ContextBudgetSnapshot; toolConclusions?: readonly string[]; hostHandedOff?: boolean }>;
 export type RunBinding = ContextBudgetOptions & Readonly<{
+  qaVerification?: boolean; qaShellSandboxAvailable?: boolean; readOnlyRoots?: readonly string[];
   companyId: CompanyId; run: Run; role: RoleVersion; tools: readonly string[];
   abortSignal: AbortSignal; oneShot: boolean; ephemeral: boolean; threadKey?: string | null; assertLive(): void;
 }>;

@@ -1,3 +1,4 @@
+import { resolveMissionQaTarget } from "./qa-target.ts";
 import { collectMissionDeliveryFacts } from "./mission-delivery-facts.ts";
 import type { ApprovalTrustStore } from "./approval-trust.ts";
 import { toolDispatcher } from "./tool-dispatch.ts";
@@ -93,7 +94,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
   chatTools?: ChatToolsService, fixedProxy?: () => string | null, heartbeat?: (phase: RunPhase) => void,
   worktrees?: WorkerWorktreesService, missionWorkspaces?: MissionWorkspacesService,
   scheduleMission?: (id: MissionId) => void, budget?: () => ContextBudgetSnapshot | undefined,
-  toolConclusions?: () => readonly string[], trustStore?: ApprovalTrustStore) {
+  toolConclusions?: () => readonly string[], trustStore?: ApprovalTrustStore, readonlySandboxVerified = false, expectedQaRoleIds?: readonly string[]) {
   const { run } = active;
   const actor = run.id;
   let disposition: Disposition | undefined;
@@ -467,6 +468,15 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         }
         return { value: store.verifyArtifact(cmd.id, { level: "peer_reviewed", reviewerRunId: actor, note: cmd.note }) };
       }
+      case "qa.record": {
+        if (!run.missionId || !ctx.qaVerification || !readonlySandboxVerified) throw new CompanyError("denied", "QA run required");
+        const qa = resolveMissionQaTarget(store, run.missionId, missionWorkspaces, undefined, expectedQaRoleIds);
+        if (!qa.enforced || (qa.dirtyFilesCount && cmd.state === "passed") || (cmd.buildHash !== undefined && cmd.buildHash !== qa.identity.buildHash))
+          throw new CompanyError("conflict", "QA build mismatch or dirty worktree");
+        return { value: store.recordQaVerificationForRun(actor, { ...qa.identity, state: cmd.state, evidence: cmd.evidence ?? {}, readonlySandboxVerified,
+          ...(expectedQaRoleIds ? { expectedQaRoleIds } : {}), ...(cmd.supersedeStale === true ? { supersedeStale: true } : {}),
+          ...(cmd.failureCauseKey !== undefined ? { failureCauseKey: cmd.failureCauseKey } : {}) }) };
+      }
       case "task.report":
       case "mission.complete": {
         if (cmd.kind === "task.report" && args.completeMission !== undefined && typeof args.completeMission !== "boolean")
@@ -475,8 +485,12 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         const unmerged = pendingGit(run.target.kind === "task" ? run.target.taskId : undefined);
         if (unmerged.length) return { value: { ok: false, reason: "unmerged_worktrees", unmerged,
           error: "仍有专员分支未合入或无法核验。请由组长先 task.git_diff、task.git_merge，再上报或交付。" } };
-        const ready = direct ? store.preflightHeadDirectCompletion(actor, cmd.result) : cmd.kind === "task.report"
-          ? store.preflightTaskReport(actor, cmd.result) : store.preflightMissionCompletion(actor, cmd.result);
+        const qa = (direct || cmd.kind === "mission.complete") && run.missionId
+          ? resolveMissionQaTarget(store, run.missionId, missionWorkspaces, cmd.result, expectedQaRoleIds) : undefined;
+        if (qa?.enforced && qa.dirtyFilesCount) throw new CompanyError("conflict", "QA requires clean worktree");
+        const qaRequirement = qa?.enforced ? qa.requirement : undefined;
+        const ready = direct ? store.preflightHeadDirectCompletion(actor, cmd.result, qaRequirement) : cmd.kind === "task.report"
+          ? store.preflightTaskReport(actor, cmd.result) : store.preflightMissionCompletion(actor, cmd.result, qaRequirement);
         if (!ready.ok) {
           const error = ready.reason === "invalid_result_artifact_id"
             ? "result 必须传入已验收正式成品的 artifactId（UUID），不能传总结正文；汇报文字请直接写在回复正文。请从以下可用成品 ID 中选择，或先调用 artifact.submit 提交正式成品后再传入返回的 id。"
@@ -491,7 +505,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
               error: "还有立项时要求的交付没齐。能补就先补；确实补不了，再次提交会结项，但会在回执中如实说明。" } };
           }
         }
-        return end({ type: direct ? "complete_direct" : cmd.kind === "task.report" ? "finish" : "complete", result: ready.result });
+        return end({ type: direct ? "complete_direct" : cmd.kind === "task.report" ? "finish" : "complete", result: ready.result, ...(qaRequirement ? { qaRequirement } : {}) });
       }
       default: throw new CompanyError("denied", "Unknown command");
     }

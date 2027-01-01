@@ -17,3 +17,4 @@ export {
 } from "./pi-terminal.ts";
 export { createPiMcpHub, type PiMcpHub } from "./mcp-hub.ts";
 export { createPiPromptsStore, type PiPromptsStore } from "./prompts.ts";
+export { wrapReadOnlyShell, supportsNativeReadOnlySandbox } from "./pi-tools-guard.ts";
