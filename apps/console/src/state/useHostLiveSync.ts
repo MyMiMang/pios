@@ -455,6 +455,12 @@ export function useSystemLifecycleGuard(opts: {
   readonly showToast: (msg: string) => void; readonly startupRecovering: boolean;
 }) {
   const { transport, machine, showToast, startupRecovering } = opts;
+  const transportRef = useRef(transport);
+  transportRef.current = transport;
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+  const machineRef = useRef(machine);
+  machineRef.current = machine;
   const [rawLifecycle, setRawLifecycle] = useState<SystemLifecycleState | null>(null);
   const [liveSyncPhase, setLiveSyncPhase] = useState<LiveSyncPhase>(() => machine.getSnapshot().phase);
   const [graceActive, setGraceActive] = useState(false);
@@ -472,20 +478,20 @@ export function useSystemLifecycleGuard(opts: {
     if (isLifecycleExpectingRestart(next)) openGrace(true);
     else if (next.phase === "recovered" || next.phase === "rolled_back" || next.phase === "idle") clearGrace();
     const toast = resolveRecoveredToast(next, st.current.toastKey);
-    if (toast) { st.current.toastKey = toast.key; showToast(toast.message); }
-  }, [openGrace, clearGrace, showToast]);
+    if (toast) { st.current.toastKey = toast.key; showToastRef.current(toast.message); }
+  }, [openGrace, clearGrace]);
   const refreshLifecycle = useCallback(async (overrideTransport?: ConsoleTransport | null) => {
-    const t = overrideTransport ?? transport;
+    const t = overrideTransport ?? transportRef.current;
     if (t?.getSystemLifecycleStatus) try { applyLifecycle(await t.getSystemLifecycleStatus()); } catch { /* retry later */ }
-  }, [transport, applyLifecycle]);
+  }, [applyLifecycle]);
   const resetStartupRetry = useCallback((dropGrace = false) => { clearT("rTimer"); st.current.attempt = 0; if (dropGrace) clearGrace(); }, [clearGrace]);
   const handleStartupFailure = useCallback((errCode: ConsoleErrorCode | null | undefined, retryAfterMs: number | undefined, hasLoadedWorkbench: boolean, onRetry: () => void): boolean => {
-    if (!shouldSuppressStartupGateBlocked({ errorCode: errCode, hasLoadedWorkbench, lifecycle: st.current.raw, liveSyncPhase: machine.getSnapshot().phase, graceWindowUntilMs: st.current.until })) { resetStartupRetry(true); return false; }
+    if (!shouldSuppressStartupGateBlocked({ errorCode: errCode, hasLoadedWorkbench, lifecycle: st.current.raw, liveSyncPhase: machineRef.current.getSnapshot().phase, graceWindowUntilMs: st.current.until })) { resetStartupRetry(true); return false; }
     openGrace(false); st.current.attempt += 1;
     const delayMs = retryAfterMs ?? Math.min(3000, 900 * Math.min(st.current.attempt, 4));
     if (typeof window !== "undefined") { clearT("rTimer"); st.current.rTimer = window.setTimeout(() => { st.current.rTimer = null; onRetry(); }, delayMs); }
     return true;
-  }, [machine, openGrace, resetStartupRetry]);
+  }, [openGrace, resetStartupRetry]);
   useEffect(() => machine.subscribe(s => { setLiveSyncPhase(s.phase); if (s.phase === "restarting") openGrace(true); else if (s.phase === "connected" && !isLifecycleExpectingRestart(st.current.raw)) clearGrace(); }), [machine, openGrace, clearGrace]);
   useEffect(() => () => { clearT("gTimer"); clearT("rTimer"); }, []);
   return { rawLifecycle, dismissedRollbackKey, dismissRollback: setDismissedRollbackKey, applyLifecycle, refreshLifecycle, handleStartupFailure, resetStartupRetry, effectiveLifecycle: deriveEffectiveSystemLifecycle({ lifecycle: rawLifecycle, liveSyncPhase, inGraceWindow: graceActive, startupRecovering }) };

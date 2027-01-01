@@ -112,12 +112,12 @@ export function useConsoleApp() {
 
   const resync = useResyncHandlers({ transport, setData, syncSelectionDefaults, setMemorySyncSeq, showToast });
   const { refreshProjection, refreshScenes, handleApiError } = resync;
-  const hasDataRef = useRef(false);
-  hasDataRef.current = Boolean(data);
+  const hasDataRef = useRef(false); hasDataRef.current = Boolean(data);
+  const verifySeqRef = useRef(0);
   const lifecycle = useSystemLifecycleGuard({ transport, machine: resync.liveSyncMachine, showToast, startupRecovering: gate.state === "checking" && Boolean(gate.recoveringRestart) });
 
   const handleRemoteAuthLost = useCallback((info: RemoteWebInfo) => {
-    setData(null); setSettingsOpen(false);
+    verifySeqRef.current += 1; setData(null); setSettingsOpen(false);
     setGate({
       state: "remote_pair",
       remoteInfo: { ...info, authenticated: false, deviceName: null },
@@ -126,21 +126,25 @@ export function useConsoleApp() {
   }, []);
 
   const verifyHost = useCallback(async (manual = true) => {
+    const seq = ++verifySeqRef.current;
     if (manual) lifecycle.resetStartupRetry(true);
     if (!hasDataRef.current) setGate({ state: "checking" });
     const deferIfRestarting = (code: Parameters<typeof lifecycle.handleStartupFailure>[0], retryMs?: number): boolean => {
-      if (!lifecycle.handleStartupFailure(code, retryMs, hasDataRef.current, () => void verifyHost(false))) return false;
+      if (!lifecycle.handleStartupFailure(code, retryMs, hasDataRef.current, () => void verifyHostRef.current(false))) return false;
       if (!hasDataRef.current) setGate({ state: "checking", recoveringRestart: true });
       return true;
     };
     const status = await bootstrapConsoleHost({ onRemoteUnauthorized: handleRemoteAuthLost });
+    if (seq !== verifySeqRef.current) return;
     if (status.state === "blocked" && deferIfRestarting(status.errorCode, status.retryAfterMs)) return;
     setGate(status);
     if (status.state === "ready") {
       try {
         const proj = await status.transport.load();
+        if (seq !== verifySeqRef.current) return;
         lifecycle.resetStartupRetry(false); setData(proj); syncSelectionDefaults(proj); void lifecycle.refreshLifecycle(status.transport);
       } catch (err) {
+        if (seq !== verifySeqRef.current) return;
         if (status.remoteSession && isConsoleApiError(err) && err.code === "unauthorized") return;
         const errCode = isConsoleApiError(err) ? err.code : parseRawInvokeError(err).code;
         if (deferIfRestarting(errCode, isConsoleApiError(err) ? err.retryAfterMs : undefined)) return;
@@ -149,8 +153,8 @@ export function useConsoleApp() {
       }
     }
   }, [handleRemoteAuthLost, syncSelectionDefaults, showToast, lifecycle.handleStartupFailure, lifecycle.refreshLifecycle, lifecycle.resetStartupRetry]);
-
-  useEffect(() => { void verifyHost(false); }, [verifyHost]);
+  const verifyHostRef = useRef(verifyHost); verifyHostRef.current = verifyHost;
+  useEffect(() => { void verifyHostRef.current(false); return () => { verifySeqRef.current += 1; }; }, []);
   useEffect(() => { if (settingsOpen && settingsTab === "about") void lifecycle.refreshLifecycle(); }, [settingsOpen, settingsTab, lifecycle.refreshLifecycle]);
 
   const missionSignature = useMemo(
