@@ -16,13 +16,17 @@ pub fn matched(m: &Value, s: &Seal) -> bool {
         && m["token"].as_str().is_some_and(super::hex64)
 }
 
-pub fn wait(root: &Path, s: &Seal, deadline: u64) -> io::Result<Value> {
-    let limit = Instant::now()+Duration::from_secs(45);
-    while Instant::now()<limit && now()<deadline {
-        if let Ok(m) = meta(root) {
-            if matched(&m, s) {
-                return Ok(m)
-            }
+pub fn wait(root: &Path, s: &Seal, deadline: u64, exited: Option<&super::ExitSignal>) -> io::Result<Value> {
+    let limit = Instant::now() + Duration::from_secs(45);
+    let ready = || meta(root).ok().filter(|m| matched(m, s));
+    while Instant::now() < limit && now() < deadline {
+        if let Some(m) = ready() {
+            return Ok(m);
+        }
+        if exited.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
+            // A wrapper can exit just before the sidecar publishes its identity.
+            thread::sleep(Duration::from_millis(120));
+            return ready().ok_or_else(|| io::Error::other("candidate_exited"));
         }
         thread::sleep(Duration::from_millis(80));
     }

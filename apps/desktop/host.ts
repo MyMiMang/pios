@@ -14,7 +14,8 @@ import {
   createPiDirectPerform, createPiMcpHub, createPiPromptsStore, createPiSessionStore, createPiSkillsAdapter,
   createPiWorkspaceConfig,
 } from "../../packages/pi-adapter/src/index.ts";
-import type { SemanticAdapter } from "../../packages/learning/src/index.ts";
+import { createRoutineHealthGuard } from "./health-policy.ts";
+import { learningPolicy, type SemanticAdapter } from "../../packages/learning/src/index.ts";
 import { createManagedHindsight, type ManagedHindsight } from "./hindsight.ts";
 import type { HindsightFixture } from "../../packages/platform/src/hindsight-install.ts";
 import { createAppRestartService, type AppRestartService } from "./app-restart.ts";
@@ -290,7 +291,18 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       allowedModels: () => store.getCompany().allowedModels,
       chatRoutes: () => store.chatRoutes(),
     });
+    const routineHealth = createRoutineHealthGuard({ store, hindsight, local: store.learning(learningPolicy),
+      onFileDefect(defect, clientId) {
+        if (!controller) throw Error("controller_unavailable");
+        const message = controller.submitMessage({ clientId, chatLane: "brain",
+          content: `系统巡检确认新缺陷（${defect.fp}）。请安排现有维护组按仓库排队处理，不抢占。核查语义引擎重启配额耗尽和本地降级。` });
+        const unsubscribe = controller.onChatSettled(message.id, () => {
+          unsubscribe(); routineHealth.link(defect.fp, message.id, store);
+        });
+      },
+    });
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
+      patrol: { onRoutineTick: routineHealth.tick },
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
       missionWorkspaces, vault: assistantVault, repoQueue, voice, ...(hostOverlay ? { hostOverlay } : {}), ...(nativeBackend ? { nativeBackend } : {}),
     });

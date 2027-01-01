@@ -68,26 +68,34 @@ impl Seal {
     }
 }
 
+type ExitSignal = std::sync::Arc<std::sync::atomic::AtomicBool>;
+
 trait Launcher {
-    fn launch(&mut self, app: &Path, tx: Option<&str>) -> io::Result<()>;
+    fn launch(&mut self, app: &Path, tx: Option<&str>) -> io::Result<Option<ExitSignal>>;
 }
 
 struct Native;
 impl Launcher for Native {
-    fn launch(&mut self, app: &Path, tx: Option<&str>) -> io::Result<()> {
+    fn launch(&mut self, app: &Path, tx: Option<&str>) -> io::Result<Option<ExitSignal>> {
         use std::process::{Command, Stdio};
         let exe = app.join("Contents/MacOS/pios-desktop");
         ensure(exe.canonicalize()? == exe && exe.is_file(), "invalid_executable")?;
         let mut cmd = Command::new(exe);
-        cmd.env_remove("PIOS_RELEASE_TRIAL_TX").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        cmd.env_remove("PIOS_RELEASE_TRIAL_TX").env_remove("PIOS_STARTUP_RECOVERY_TX").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         if let Some(id) = tx {
             cmd.env("PIOS_RELEASE_TRIAL_TX", id);
         }
         let mut child = cmd.spawn()?;
-        std::thread::spawn(move|| {
-            let _ = child.wait();
+        let exited = tx.map(|_| ExitSignal::default());
+        let signal = exited.clone();
+        std::thread::spawn(move || {
+            if child.wait().is_ok() {
+                if let Some(flag) = signal {
+                    flag.store(true, std::sync::atomic::Ordering::Release);
+                }
+            }
         });
-        Ok(())
+        Ok(exited)
     }
 }
 
@@ -150,7 +158,15 @@ fn parent(path: &Path) -> io::Result<&Path> {
     path.parent().ok_or(io::Error::other("invalid_path"))
 }
 
+#[cfg(test)]
 fn execute(flag: &str, path: &Path, launcher: &mut dyn Launcher) -> io::Result<()> {
+    run(flag, path, launcher, None).map(|_| ())
+}
+
+// Only the startup caller uses these statuses. Manual --recover keeps exit 0 on success.
+const HANDLED: i32 = 20;
+const BUSY: i32 = 21;
+fn run(flag: &str, path: &Path, launcher: &mut dyn Launcher, startup: Option<(&str, &Path)>) -> io::Result<i32> {
     let recover = flag == "--recover";
     ensure(recover||flag == "--sealed", "invalid_command")?;
     let dir = if recover {
@@ -162,13 +178,23 @@ fn execute(flag: &str, path: &Path, launcher: &mut dyn Launcher) -> io::Result<(
     ensure(dir.file_name().is_some_and(|v|v == "update"), "update_path")?;
     private::directory(root)?;
     private::directory(dir)?;
-    let _guard = lock(dir)?;
+    let _guard = match lock(dir) {
+        Err(e) if startup.is_some() && e.kind() == io::ErrorKind::WouldBlock => return Ok(BUSY),
+        result => result?,
+    };
     let journal = dir.join("journal.json");
     let prior = if journal.try_exists()? {
         read(&journal)?
     } else {
         Value::Null
     };
+    if let Some((tx, _)) = startup {
+        ensure(recover && private::valid(tx), "invalid_startup")?;
+        // Another watchdog may have finished between the shell's read and our lock.
+        if prior["txId"] != tx || matches!(prior["phase"].as_str(), Some("RolledBack"|"Resumed"|"Aborted")) {
+            return Ok(BUSY);
+        }
+    }
     let file = if recover {
         let id = prior["txId"].as_str().filter(|t|private::valid(t)).ok_or(io::Error::other("journal"))?;
         dir.join(format!("sealed-{id}.json"))
@@ -189,15 +215,29 @@ fn execute(flag: &str, path: &Path, launcher: &mut dyn Launcher) -> io::Result<(
         ensure(prior["version"] == 1
             && prior["txId"] == t.s.tx_id
             && prior["sealedManifestHash"] == t.s.sealed_manifest_hash, "journal_mismatch")?;
-        return t.recover(&prior)
+        if let Some((_, exe)) = startup {
+            ensure(prior["targetApp"] == json!(t.s.target_app)
+                && exe == t.s.target_app.join("Contents/MacOS/pios_watchdog"), "foreign_bundle")?;
+        }
+        t.recover(&prior)?;
+        return Ok(if startup.is_some() { HANDLED } else { 0 })
     }
     ensure(!t.file("decision").try_exists()?
         && (prior.is_null()||matches!(prior["phase"].as_str(), Some("RolledBack"|"Resumed"|"Aborted"))), "transaction_busy")?;
-    t.forward()
+    t.forward()?;
+    Ok(0)
 }
 
-pub(super) fn cli() -> io::Result<()> {
+pub(super) fn cli() -> io::Result<i32> {
     let args = std::env::args_os().collect::<Vec<_>>();
     ensure(args.len() == 3, "usage: pios_watchdog --sealed FILE | --recover DIR")?;
-    execute(args[1].to_str().unwrap_or_default(), Path::new(&args[2]), &mut Native)
+    let flag = args[1].to_str().unwrap_or_default();
+    let path = Path::new(&args[2]);
+    if flag == "--recover" {
+        if let Some(tx) = std::env::var_os("PIOS_STARTUP_RECOVERY_TX") {
+            let exe = std::env::current_exe()?.canonicalize()?;
+            return run(flag, path, &mut Native, Some((tx.to_str().unwrap_or_default(), &exe)));
+        }
+    }
+    run(flag, path, &mut Native, None)
 }

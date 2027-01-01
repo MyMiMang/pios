@@ -4,6 +4,7 @@ import type { RepoQueueService } from "./repo-queue.ts";
 import { guarded, type createSelfHealController } from "./self-heal.ts";
 
 export type MissionPatrolOptions = Readonly<{
+  onRoutineTick?: (at: number) => void;
   patrolIntervalMs?: number;
   headTakeoverIdleMs?: number;
   headTakeoverCooldownMs?: number;
@@ -97,6 +98,7 @@ export function createMissionPatrol(store: CompanyStore, scheduleRoot: (id: Miss
       inspect(tree, at);
     }
     for (const id of specialistNotices.keys()) if (!runningSpecialists.has(id)) specialistNotices.delete(id);
+    try { options.onRoutineTick?.(at); } catch { /* Routine checks must not interrupt mission patrol. */ }
   }
 
   return { sweep };

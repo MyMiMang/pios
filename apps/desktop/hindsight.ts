@@ -8,6 +8,7 @@ import { daemon } from "../../packages/platform/src/hindsight-daemon.ts";
 import { hindsightHttp, HindsightPrivacyError } from "../../packages/platform/src/hindsight-http.ts";
 import { hindsightInstaller, type HindsightFixture } from "../../packages/platform/src/hindsight-install.ts";
 import { HindsightCommandError } from "../../packages/platform/src/hindsight-process.ts";
+import { recentRestarts, reserveRestart } from "./health-policy.ts";
 import { hindsightStore } from "../../packages/platform/src/hindsight-store.ts";
 import type { Writer } from "../../packages/platform/src/index.ts";
 import { endpoint, resourceRequest, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
@@ -201,24 +202,36 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
       departmentStamp = stamp;
     } catch { set("error", "本地同步队列不可用", "integrity_error"); }
   });
-  async function halt() {
-    clearTimeout(retry); clearTimeout(health); clearTimeout(syncTimer);
+  async function halt(automatic = false) {
+    clearTimeout(retry); retry = undefined;
+    clearTimeout(health); clearTimeout(syncTimer);
     controller.abort();
     index?.connect();
     await Promise.allSettled([drain, probing]);
-    await connection?.close();
+    await connection?.close(automatic);
     connection = undefined;
+  }
+  function degradeLocal() {
+    clearTimeout(retry); retry = undefined;
+    clearTimeout(health); clearTimeout(syncTimer);
+    controller.abort(); index?.connect();
+    set("down", "自动重连次数已达上限，已切回本地检索。", lastError ?? "unavailable");
   }
   function reconnect(privacy = false) {
     if (closed || paused || !config.enabled || (privacy && privacyRetries >= privacyLimit)) return;
     clearTimeout(retry);
     const backoff = privacy ? privacyRetries++ : attempts++;
     retry = setTimeout(() => {
-      if (!operation && !closed && !paused && config.enabled) void launch().catch(() => {});
+      retry = undefined;
+      if (operation || closed || paused || !config.enabled) return;
+      try {
+        if (reserveRestart(store, Date.now())) void launch(true).catch(() => {});
+        else degradeLocal();
+      } catch { degradeLocal(); }
     }, fixture ? 300 : Math.min(120000, 2000 * 2 ** Math.min(backoff, 6))).unref();
   }
-  async function connect() {
-    await halt();
+  async function connect(automatic: boolean) {
+    await halt(automatic);
     if (closed || paused || !config.enabled) return;
     if (config.mode === "local" && !installer.ready(config).installed) {
       set("not_installed", "请先安装所选本地环境与模型", "not_installed"); return;
@@ -233,7 +246,7 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
       check(pick, "model_unavailable");
       return runtime.memoryModel(pick, system, prompt, signal);
     });
-    const client = await connection.start(signal);
+    const client = await connection.start(signal, automatic);
     signal.throwIfAborted();
     // Revoke the whole session here, before recall can swallow the error or a drain can retry it.
     index!.connect(async (path, method, body, requestSignal, beforePost) => {
@@ -261,9 +274,9 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
       try { await client.health(signal); failures = 0; sync(); }
       catch { failures++; }
       if (signal.aborted || closed) return;
-      if (failures >= 2 && !operation) {
+      if (failures >= 3 && !operation) {
         controller.abort();
-        set("down", "服务不可用，已切回本地检索", "transport_failed");
+        set("down", "服务不可用，已切回本地检索", config.mode === "local" ? "unavailable" : "transport_failed");
         index?.connect();
         reconnect();
       } else scheduleInspect();
@@ -271,7 +284,7 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     scheduleInspect();
   }
   let task: Promise<void> | undefined;
-  function work(op: NonNullable<HindsightStatus["operation"]>, fn: () => Promise<void>) {
+  function work(op: NonNullable<HindsightStatus["operation"]>, fn: () => Promise<void>, automatic = false) {
     check(!closed && !operation, "busy");
     operation = op;
     const run = Promise.resolve().then(fn).catch(async error => {
@@ -279,7 +292,7 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
       if (op === "install" && progress) progress = { ...progress, phase: "error" };
       const diagnostic = error instanceof HindsightCommandError ? error.userDetail : null;
       if (op === "start" || state === "starting") {
-        await halt().catch(() => {});
+        await halt(automatic).catch(() => {});
         if (error instanceof HindsightPrivacyError) { privacyFailure(error); return; }
         set("down", diagnostic || "语义服务启动或身份核验失败", code);
         if (["transport_failed","request_timeout","proxy_unavailable","unavailable","provider_rejected"].includes(code))
@@ -290,7 +303,15 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     notify();
     return run;
   }
-  const launch = () => work("start", connect);
+  const launch = (automatic = false) => work("start", () => connect(automatic), automatic);
+  function healthSnapshot() {
+    const enabled = config.enabled && !paused && !closed && !damaged;
+    return { enabled, state, local: config.mode === "local", lastError, pendingCount: index?.pending() ?? 0,
+      retryPending: !!(retry || operation || consolidating), recentRestarts: enabled ? recentRestarts(store, Date.now()) : 0 };
+  }
+  function restartOwned() {
+    if (!closed && !paused && !operation && !consolidating && config.enabled && config.mode === "local") void launch(true);
+  }
   async function configure(patch: HindsightPatch) {
     check(patch && typeof patch === "object" && !Array.isArray(patch) && Object.keys(patch).length &&
       Object.keys(patch).every(k => k === "remoteKey" || (k !== "hasRemoteKey" && Object.hasOwn(defaults, k))));
@@ -401,6 +422,6 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     await Promise.allSettled([task, consolidating]);
     await halt();
   }
-  return { adapter, execute, boot, close, onChange(fn: () => void) { observers.add(fn); return () => observers.delete(fn); } };
+  return { adapter, execute, boot, close, healthSnapshot, restartOwned, degradeLocal, onChange(fn: () => void) { observers.add(fn); return () => observers.delete(fn); } };
 }
 export type ManagedHindsight = ReturnType<typeof createManagedHindsight>;

@@ -6,13 +6,66 @@ use serde_json::{json, Value};
 const KEY: &str = "PIOS_RELEASE_TRIAL_TX";
 static TRIAL: OnceLock<(String, PathBuf)> = OnceLock::new();
 
+fn pending(j: &Value) -> io::Result<bool> {
+    ensure(j["version"] == 1 && j["txId"].as_str().is_some_and(valid), "invalid_journal")?;
+    match j["phase"].as_str() {
+        Some("Resumed" | "RolledBack" | "Aborted") => Ok(false),
+        Some("Preflight" | "Draining" | "Sealed" | "Exited" | "Swapped" | "Probing"
+            | "Prepared" | "Committed" | "RollbackIntent") => Ok(true),
+        _ => Err(io::Error::other("invalid_phase")),
+    }
+}
+
+fn recover(dir: &std::path::Path) -> io::Result<()> {
+    use std::time::{Duration, Instant};
+    let journal = dir.join("journal.json");
+    for path in [dir, journal.as_path()] {
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            result => { ensure(!result?.is_symlink(), "unsafe_update")?; }
+        }
+    }
+    private::directory(dir.parent().ok_or(io::Error::other("root"))?)?;
+    let j = read(&journal)?;
+    if !pending(&j)? { return Ok(()); }
+    let exe = env::current_exe()?.canonicalize()?;
+    let app = exe.ancestors().nth(3).ok_or(io::Error::other("bundle"))?;
+    let helper = app.join("Contents/MacOS/pios_watchdog");
+    ensure(app.extension().is_some_and(|v| v == "app")
+        && exe == app.join("Contents/MacOS/pios-desktop") && j["targetApp"] == json!(app)
+        && helper.symlink_metadata()?.is_file() && helper.canonicalize()? == helper, "invalid_bundle")?;
+    let mut child = Command::new(helper).arg("--recover").arg(dir)
+        .env("PIOS_STARTUP_RECOVERY_TX", j["txId"].as_str().unwrap())
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(45);
+    loop {
+        match child.try_wait() {
+            // Recovery owns the launch (or found a live instance). Never open a second shell.
+            Ok(Some(status)) if status.code() == Some(21) => std::process::exit(0),
+            Ok(Some(status)) if status.success() || status.code() == Some(20) => {
+                let done = read(&journal)?;
+                ensure(done["txId"] == j["txId"] && done["targetApp"] == j["targetApp"]
+                    && !pending(&done)?, "incomplete_recovery")?;
+                // Both restored and committed launches belong exclusively to the helper.
+                std::process::exit(0);
+            }
+            Ok(Some(_)) => return Err(io::Error::other("recovery_failed")),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = result?;
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "recovery_timeout"));
+            }
+        }
+    }
+}
+
 pub fn start() -> io::Result<()> {
-    let Some(raw) = env::var_os(KEY) else {
-        return Ok(())
-    };
-    let tx = raw.to_str().filter(|t|valid(t)).ok_or(io::Error::other("invalid_trial"))?;
     let home = PathBuf::from(env::var_os("HOME").ok_or(io::Error::other("home"))?);
     let dir = home.join("Library/Application Support").join(crate::protocol::product().product_name).join("update");
+    let Some(raw) = env::var_os(KEY) else { return recover(&dir); };
+    let tx = raw.to_str().filter(|t|valid(t)).ok_or(io::Error::other("invalid_trial"))?;
     private::directory(&dir)?;
     let exe = env::current_exe()?.canonicalize()?;
     let app = exe.ancestors().nth(3).ok_or(io::Error::other("bundle"))?;
@@ -56,6 +109,16 @@ pub fn forward(cmd: &mut Command) -> Result<(), &'static str> {
     }
     Ok(())
 }
+#[test]
+fn startup_journal_phases() {
+    let check = |phase: &str| pending(&json!({"version":1,"txId":"12345678","phase":phase}));
+    for phase in ["Resumed", "RolledBack", "Aborted"] { assert!(!check(phase).unwrap()); }
+    for phase in ["Preflight", "Draining", "Sealed", "Exited", "Swapped", "Probing",
+        "Prepared", "Committed", "RollbackIntent"] { assert!(check(phase).unwrap()); }
+    assert!(check("unknown").is_err());
+    assert!(pending(&Value::Null).is_err());
+}
+
 #[test]
 fn rejects_invalid_trial_ids() {
     assert!(valid("abcdefgh-123_X"));

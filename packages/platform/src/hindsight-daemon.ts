@@ -220,7 +220,7 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
   let leader: ChildProcess | undefined;
   let terminate: (() => Promise<void>) | undefined;
   const life = new AbortController();
-  async function start(parent: AbortSignal) {
+  async function start(parent: AbortSignal, automatic = false) {
     const policy = startupPolicy();
     const signal = AbortSignal.any([life.signal, parent, AbortSignal.timeout(policy.totalMs)]);
     if (config.mode === "remote") {
@@ -268,7 +268,7 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
     // Persist only non-secret profile settings. Both capabilities are inherited through the isolated environment.
     Object.assign(env, settings, policy.env, { HINDSIGHT_API_TENANT_API_KEY: tenantKey, HINDSIGHT_API_LLM_API_KEY: bridge.token,
       HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", UV_OFFLINE: "1" });
-    try { await reapStaleDaemons(store); } catch { /* best effort orphan cleanup */ }
+    if (!automatic) try { await reapStaleDaemons(store); } catch { /* best effort orphan cleanup */ }
     signal.throwIfAborted();
     const args = (...args: string[]) => runArgs(installer.project, "hindsight-embed", ...args);
     await runUv(store, runner, env, args("profile","create","pios","--merge","--port",String(port),
@@ -297,7 +297,7 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
       }
     }
   }
-  async function close() {
+  async function close(automatic = false) {
     life.abort();
     try {
       try { await bridge?.close(); }
@@ -305,7 +305,7 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
     } finally {
       try { if (leader) await stopGroup(leader, false); }
       finally {
-        if (config.mode === "local") {
+        if (!automatic && config.mode === "local") {
           try { await reapStaleDaemons(store); } catch { /* best effort orphan cleanup */ }
         }
       }

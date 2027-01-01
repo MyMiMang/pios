@@ -62,9 +62,9 @@ impl Transaction<'_> {
             "expectedCheckpointCount": s.expected_checkpoint_count, "sealedManifestHash": s.sealed_manifest_hash,
             "deadline": deadline, "createdAt": created
         }))?;
-        self.launcher.launch(&s.target_app, Some(&s.tx_id))?;
+        let exited = self.launcher.launch(&s.target_app, Some(&s.tx_id))?;
         self.journal("Probing", None)?;
-        let meta = uds::wait(self.root, s, deadline)?;
+        let meta = uds::wait(self.root, s, deadline, exited.as_ref())?;
         for verb in ["probe", "prepare"] {
             ensure(now()<deadline, "trial_timeout")?;
             uds::call(self.root, s, &meta, &challenge, verb)?;
@@ -141,7 +141,7 @@ impl Transaction<'_> {
             }))?;
         }
         self.journal("RolledBack", Some(reason))?;
-        self.launcher.launch(&s.target_app, None)
+        self.launcher.launch(&s.target_app, None).map(|_| ())
     }
     pub(super) fn recover(&mut self, j: &Value) -> io::Result<()> {
         let path = self.file("decision");
@@ -181,9 +181,13 @@ impl Transaction<'_> {
             live |= process::live(pid(&m)?, &s.shell(), started(&m)?)?;
         }
         self.cleanup()?;
-        if !live && process::writer_free(self.root)? {
+        let launch = !live && process::writer_free(self.root)?;
+        // A normal shell reads the journal before opening a window. Publish the
+        // terminal phase durably before spawning it, as on the rollback path.
+        self.journal("Resumed", None)?;
+        if launch {
             self.launcher.launch(&s.target_app, None)?;
         }
-        self.journal("Resumed", None)
+        Ok(())
     }
 }

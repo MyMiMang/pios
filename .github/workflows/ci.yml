@@ -46,6 +46,8 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy --no-self-update
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run stage:desktop
+      - run: cargo build --bin pios_watchdog --locked
+        working-directory: apps/desktop/src-tauri
       - run: PIOS_OFFLINE=1 npm run check
       - run: cargo check --locked
         working-directory: apps/desktop/src-tauri

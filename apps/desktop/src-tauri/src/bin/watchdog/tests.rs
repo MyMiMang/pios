@@ -215,21 +215,22 @@ impl Drop for Fake<'_> {
 }
 
 impl Launcher for Fake<'_> {
-    fn launch(&mut self, app: &Path, tx: Option<&str>) -> io::Result<()> {
+    fn launch(&mut self, app: &Path, tx: Option<&str>) -> io::Result<Option<super::ExitSignal>> {
         let f = self.fixture;
         assert_eq!(app, f.app);
         self.launches.push(tx.map(str::to_owned));
         if tx.is_none() {
             let journal = private::read(&f.update.join("journal.json"))?;
-            if journal["phase"] == "Committed" {
+            if journal["phase"] == "Resumed" {
                 decision(&f.update, "committed");
                 f.check_pair(true);
             } else {
+                assert_eq!(journal["phase"], "RolledBack");
                 decision(&f.update, "rollback");
                 f.check_pair(false);
                 f.check_handback();
             }
-            return Ok(());
+            return Ok(None);
         }
         f.check_pair(true);
         assert_eq!(tx, Some(TX));
@@ -254,7 +255,7 @@ impl Launcher for Fake<'_> {
         let update = f.update.clone();
         let fail = self.fail;
         self.server = Some((stop, thread::spawn(move || serve(listener, rx, update, fail))));
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -313,7 +314,14 @@ fn recover(phase: &str) {
         })).unwrap();
     }
     let mut fake = Fake::new(&f, "");
-    execute("--recover", &f.update, &mut fake).unwrap();
+    let exe = f.app.join("Contents/MacOS/pios_watchdog");
+    let startup = Some((TX, exe.as_path()));
+    let held = super::lock(&f.update).unwrap();
+    assert_eq!(super::run("--recover", &f.update, &mut fake, startup).unwrap(), super::BUSY);
+    drop(held);
+    assert!(fake.launches.is_empty());
+    assert_eq!(super::run("--recover", &f.update, &mut fake, startup).unwrap(), super::HANDLED);
+    assert_eq!(super::run("--recover", &f.update, &mut fake, startup).unwrap(), super::BUSY);
     f.check_final(committed);
     assert_eq!(fake.launches, [None]);
     if committed {
@@ -373,4 +381,13 @@ fn lost_commit_ack_cannot_reverse_the_decision() {
     f.check_final(true);
     assert_eq!(fs::read(&path).unwrap(), original);
     assert!(!f.update.join(format!("handback-{TX}.json")).exists());
+}
+
+#[test]
+fn exited_candidate_without_control_metadata_fails_fast() {
+    let f = Fixture::new();
+    let seal = serde_json::from_value(f.seal.clone()).unwrap();
+    let exited = super::ExitSignal::new(true.into());
+    let error = super::uds::wait(&f.root.0, &seal, now() + 2_000, Some(&exited)).unwrap_err();
+    assert_eq!(error.to_string(), "candidate_exited");
 }
