@@ -14,7 +14,7 @@ import { partitionNonGitScopes } from "../../packages/platform/src/git-collab.ts
 import { assertCleanSyntax, assertNamesAllowed } from "../../packages/platform/src/hard-guard/index.ts";
 import { branch, teams } from "./brief.ts";
 import { requestHeadDecision } from "./head-decisions.ts";
-import { executeTaskHandoff } from "./context-handoff.ts";
+import { executeHostHandoff, executeTaskHandoff, type HostHandoffState } from "./context-handoff.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import type { GuardedHostOverlay } from "./host-action-executor.ts";
 import { HEAD_TOOL_NAMES } from "./head-tools.ts";
@@ -336,6 +336,14 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         if (run.target.kind !== "task") throw new CompanyError("denied", "Wrong target");
         return { value: branch(store, run.missionId!, run.target.taskId) };
       }
+      case "mission.origin_read": {
+        return { value: store.readMissionOriginSegment(actor, {
+          ...(cmd.target !== undefined ? { target: cmd.target } : {}),
+          ...(cmd.supplementCursor !== undefined ? { supplementCursor: cmd.supplementCursor } : {}),
+          ...(cmd.offsetChars !== undefined ? { offsetChars: cmd.offsetChars } : {}),
+          ...(cmd.maxChars !== undefined ? { maxChars: cmd.maxChars } : {}),
+        }) };
+      }
       case "skill.read": {
         if (!piSkills) throw new CompanyError("not_found", "Skills unavailable");
         return { value: piSkills.readSkill(cmd.name, cmd.path) };
@@ -509,6 +517,13 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     finally { activeWrite = false; }
   }
 
+  function adoptHostHandoff(state: HostHandoffState): boolean {
+    if (disposition || activeWrite || activeReads > 0 || active.pending.size) return false;
+    checkAttempt(store, run);
+    disposition = executeHostHandoff(store, run, state, worktrees);
+    return true;
+  }
+
   function conclude(hasSupplement = false): Disposition {
     if (activeWrite || activeReads > 0 || active.pending.size) throw new CompanyError("conflict", "Unconfirmed action");
     if (disposition) return disposition;
@@ -519,7 +534,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     if (canYield(hasSupplement)) return { type: "yield" };
     throw new RuntimeError("missing_delivery", "conflict");
   }
-  return { invoke, voiceHost, conclude, isHandoffSettled: () => disposition?.type === "handoff" || disposition?.type === "await_decision",
+  return { invoke, voiceHost, adoptHostHandoff, conclude, isHandoffSettled: () => disposition?.type === "handoff" || disposition?.type === "await_decision",
     wouldMissDelivery: (hasSupplement = false) => !disposition && run.target.kind !== "chat" && !canYield(hasSupplement),
     pendingUnmerged: () => pendingGit(run.target.kind === "task" ? run.target.taskId : undefined),
     requestedWorkspaceDir: () => requestedMissionWorkspace };

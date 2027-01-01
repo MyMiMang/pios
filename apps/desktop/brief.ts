@@ -1,4 +1,5 @@
 import { isMissionCompletionReceipt } from "./mission-completion-receipt.ts";
+import { compileBrief, prefix, type BriefCapabilities } from "./brief-compiler.ts";
 import { resolveContinuationContext } from "./context-handoff.ts";
 import { createLearning } from "./learning.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
@@ -19,7 +20,8 @@ import {
 import { extractImportVideoFrames, VIDEO_FRAME_TIMEOUT_MS, type VideoFrameExtractor } from "../../packages/platform/src/index.ts";
 import type { ToolKit } from "../../packages/tools/src/index.ts";
 import type { PiPromptsStore, PiSessionStore, PiSkillsAdapter, PiWorkspaceConfig } from "../../packages/pi-adapter/src/index.ts";
-import { AGY_MAX_CHARS, RuntimeError, toolSchemaChars, type RunInput, type Runtime, type ToolDefinition } from "../../packages/runtime/src/index.ts";
+import { RuntimeError, type RunInput, type Runtime, type ToolDefinition } from "../../packages/runtime/src/index.ts";
+export { compileBrief, trimAgyChatPrompt } from "./brief-compiler.ts";
 export function teams(store: CompanyStore, only?: string, missionWorkspaces?: MissionWorkspacesService) {
   return store.getDepartmentViews().filter(d => d.lifecycle === "active" && (!only || d.id === only)).map(d => ({
     id: d.id, name: d.name, rev: d.rev, kind: d.kind, charter: d.charter,
@@ -117,230 +119,6 @@ function references(source: InboxMessage, kit?: ToolKit, videoNotices?: Readonly
   return { referenceNotice: REFERENCE_NOTICE, importedFiles };
 }
 
-const AGY_TRIM_SUFFIX = "\n...[内容已按单轮上下文上限裁剪，可调用 pi.attachment.read 按 id 分段读取剩余全文]";
-type JsonRecord = Record<string, unknown>;
-
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function prefix(value: string, chars: number) {
-  let end = Math.max(0, Math.min(value.length, Math.floor(chars)));
-  if (end > 0 && end < value.length && value.charCodeAt(end - 1) >= 0xd800 && value.charCodeAt(end - 1) <= 0xdbff) end -= 1;
-  return value.slice(0, end);
-}
-function suffix(value: string, chars: number) {
-  let start = Math.max(0, Math.min(value.length, value.length - Math.floor(chars)));
-  if (start > 0 && start < value.length && value.charCodeAt(start) >= 0xdc00 && value.charCodeAt(start) <= 0xdfff) start += 1;
-  return value.slice(start);
-}
-function encodedSize(payload: JsonRecord) {
-  return JSON.stringify(payload).length;
-}
-function compactImportedFiles(next: JsonRecord, maxChars: number) {
-  if (!Array.isArray(next.importedFiles)) return encodedSize(next) <= maxChars;
-  const files: JsonRecord[] = next.importedFiles.map(value =>
-    isRecord(value) ? { ...value } : { name: String(value), truncated: true });
-  next.importedFiles = files;
-  for (let round = 0; round < 96; round += 1) {
-    const size = encodedSize(next);
-    if (size <= maxChars) return true;
-    const active = files.filter(item => typeof item.content === "string" && item.content.length > 0);
-    if (!active.length) break;
-    const share = Math.max(1, Math.ceil((size - maxChars) / active.length) + 8);
-    for (const item of active) {
-      const content = item.content as string;
-      const keep = Math.max(0, content.length - share);
-      if (keep <= AGY_TRIM_SUFFIX.length + 8) {
-        item.content = "";
-        item.truncated = true;
-      } else {
-        item.content = prefix(content, keep - AGY_TRIM_SUFFIX.length) + AGY_TRIM_SUFFIX;
-        item.truncated = true;
-      }
-    }
-  }
-  next.importedFiles = files.map(item => {
-    if (typeof item.content !== "string") return item;
-    return { ...item, content: "", truncated: true };
-  });
-  if (encodedSize(next) <= maxChars) return true;
-  // Keep the stable lookup key and display name even when optional metadata itself is expensive.
-  next.importedFiles = files.map(item => ({
-    ...(typeof item.videoNotice === "string" ? { videoNotice: item.videoNotice } : {}),
-    ...(typeof item.id === "string" ? { id: item.id } : {}),
-    ...(typeof item.name === "string" ? { name: item.name } : {}),
-    truncated: true,
-  }));
-  return encodedSize(next) <= maxChars;
-}
-function compactMaterials(next: JsonRecord, maxChars: number) {
-  if (!Array.isArray(next.materials)) return encodedSize(next) <= maxChars;
-  const materials: JsonRecord[] = next.materials.map(value =>
-    isRecord(value) ? { ...value } : { title: String(value) });
-  next.materials = materials.map(item => {
-    if (typeof item.preview !== "string" || item.preview.length <= 256) return item;
-    return { ...item, preview: prefix(item.preview, Math.max(0, 256 - AGY_TRIM_SUFFIX.length)) + AGY_TRIM_SUFFIX, truncated: true };
-  });
-  for (let round = 0; round < 64; round += 1) {
-    if (encodedSize(next) <= maxChars) return true;
-    const active = materials.filter(item => typeof item.preview === "string" && item.preview.length > 0);
-    if (!active.length) break;
-    const share = Math.max(1, Math.ceil((encodedSize(next) - maxChars) / active.length) + 4);
-    for (const item of active) {
-      const preview = item.preview as string;
-      item.preview = prefix(preview, Math.max(0, preview.length - share));
-      item.truncated = true;
-    }
-  }
-  next.materials = materials.map(item => {
-    const copy = { ...item };
-    delete copy.preview;
-    copy.truncated = true;
-    return copy;
-  });
-  return encodedSize(next) <= maxChars;
-}
-function compactOrganization(next: JsonRecord) {
-  const project = next.project;
-  if (isRecord(project)) {
-    next.project = {
-      ...(typeof project.id === "string" ? { id: project.id } : {}),
-      ...(typeof project.title === "string" ? { title: project.title } : {}),
-      ...(typeof project.goal === "string" ? { goal: project.goal } : {}),
-      ...(Array.isArray(project.hardConstraints) ? { hardConstraints: project.hardConstraints } : {}),
-      ...(Array.isArray(project.acceptance) ? { acceptance: project.acceptance } : {}),
-      ...(typeof project.controlState === "string" ? { controlState: project.controlState } : {}),
-      ...(typeof project.epoch === "number" ? { epoch: project.epoch } : {}),
-      ...(typeof project.rev === "number" ? { rev: project.rev } : {}),
-    };
-  }
-  if (Array.isArray(next.team)) {
-    next.team = next.team.filter(isRecord).map(item => ({
-      ...(typeof item.id === "string" ? { id: item.id } : {}),
-      ...(typeof item.name === "string" ? { name: item.name } : {}),
-      ...(typeof item.kind === "string" ? { kind: item.kind } : {}),
-      ...(typeof item.workspaceDir === "string" ? { workspaceDir: item.workspaceDir } : {}),
-      ...(isRecord(item.head) && typeof item.head.id === "string" ? { head: { id: item.head.id, title: item.head.title } } : {}),
-      ...(Array.isArray(item.employees) ? { employees: item.employees.filter(isRecord).map(person => ({
-        roleId: person.roleId ?? person.id, title: person.title, status: person.status,
-      })) } : {}),
-    }));
-  }
-  if (isRecord(next.progress)) {
-    const progress = next.progress;
-    next.progress = {
-      ...(isRecord(progress.root) ? {
-        root: {
-          ...(typeof progress.root.id === "string" ? { id: progress.root.id } : {}),
-          ...(typeof progress.root.title === "string" ? { title: progress.root.title } : {}),
-          ...(typeof progress.root.goal === "string" ? { goal: progress.root.goal } : {}),
-          ...(typeof progress.root.controlState === "string" ? { controlState: progress.root.controlState } : {}),
-          ...(typeof progress.root.rev === "number" ? { rev: progress.root.rev } : {}),
-        },
-      } : {}),
-      ...(Array.isArray(progress.children) ? { children: progress.children.filter(isRecord).map(child => ({
-        ...(typeof child.id === "string" ? { id: child.id } : {}),
-        ...(typeof child.title === "string" ? { title: child.title } : {}),
-        ...(typeof child.state === "string" ? { state: child.state } : {}),
-        ...(typeof child.rev === "number" ? { rev: child.rev } : {}),
-        ...(typeof child.departmentId === "string" ? { departmentId: child.departmentId } : {}),
-        ...(isRecord(child.owner) && typeof child.owner.id === "string" ? { owner: { id: child.owner.id } } : {}),
-        ...(isRecord(child.result) && typeof child.result.id === "string" ? { result: { id: child.result.id, ...(typeof child.result.level === "string" ? { level: child.result.level } : {}) } } : {}),
-      })) } : {}),
-      ...(Array.isArray(progress.dependencies) ? { dependencies: progress.dependencies.filter(isRecord).map(edge => ({
-        ...(typeof edge.prerequisite === "string" ? { prerequisite: edge.prerequisite } : {}),
-        ...(typeof edge.dependent === "string" ? { dependent: edge.dependent } : {}),
-      })) } : {}),
-    };
-  }
-  if (Array.isArray(next.segmentAttachments)) {
-    next.segmentAttachments = next.segmentAttachments.filter(isRecord).map(item => ({
-      ...(typeof item.id === "string" ? { id: item.id } : {}),
-      ...(typeof item.name === "string" ? { name: item.name } : {}),
-      ...(typeof item.mediaType === "string" ? { mediaType: item.mediaType } : {}),
-      ...(typeof item.sizeBytes === "number" ? { sizeBytes: item.sizeBytes } : {}),
-    }));
-  }
-  if (typeof next.segmentAttachmentsNotice === "string") delete next.segmentAttachmentsNotice;
-}
-
-function compactOwnerContext(next: JsonRecord, budget: number) {
-  if (encodedSize(next) <= budget) return;
-  // Preserve the actual answers and selected alternatives before proposal detail.
-  if (Array.isArray(next.ownerDecisions)) {
-    next.ownerDecisions = next.ownerDecisions.filter(isRecord).map(d => ({
-      id: d.id, taskId: d.taskId, question: d.question, selectedOptionId: d.selectedOptionId,
-      options: Array.isArray(d.options) ? d.options.filter(isRecord).filter(o => o.id === d.selectedOptionId) : [],
-      ownerAnswer: d.ownerAnswer, nextStep: d.nextStep, proposedPlan: d.proposedPlan,
-    }));
-  }
-  // Drop older historical context only after reducing proposal detail. Never discard the latest decision.
-  if (Array.isArray(next.ownerDecisions)) {
-    while (next.ownerDecisions.length > 1 && encodedSize({ ...next, ownerOriginalRequest: undefined }) > budget - 1024)
-      next.ownerDecisions.shift();
-  }
-  const original = next.ownerOriginalRequest;
-  if (typeof original !== "string" || encodedSize(next) <= budget) return;
-  // Measure serialized length: escapes can make the raw character count misleading.
-  let low = Math.min(128, original.length), high = original.length;
-  const clipped = (n: number) => prefix(original, Math.ceil(n / 2)) + "\n…[原话中段已裁剪]…\n" + suffix(original, Math.floor(n / 2));
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    next.ownerOriginalRequest = clipped(mid);
-    if (encodedSize(next) <= budget) low = mid;
-    else high = mid - 1;
-  }
-  if (low < original.length) next.ownerOriginalRequest = clipped(low);
-}
-
-export function trimAgyChatPrompt(system: string, payload: Record<string, unknown>, tools: readonly ToolDefinition[] = []): string {
-  const ownerContext = payload.ownerOriginalRequest !== undefined || payload.ownerDecisions !== undefined;
-  const budget = ownerContext ? Math.min(42_000, 60_000 - toolSchemaChars(tools)) : AGY_MAX_CHARS - toolSchemaChars(tools);
-  const maxPromptChars = budget - system.length - 1;
-  if (maxPromptChars < 0) throw new RuntimeError("context_budget_exceeded", "bad_request");
-  const next: JsonRecord = { ...payload };
-  let serialized = JSON.stringify(next);
-  if (serialized.length <= maxPromptChars) return serialized;
-  if (next.recalledMemories !== undefined) {
-    delete next.recalledMemories;
-    delete next.recalledMemoriesNotice;
-    serialized = JSON.stringify(next);
-    if (serialized.length <= maxPromptChars) return serialized;
-  }
-
-  // 1. Keep the user request; trim prior conversation before attachments.
-  for (let round = 0; round < 64 && typeof next.conversationHistory === "string"; round += 1) {
-    if (serialized.length <= maxPromptChars) return serialized;
-    const history = next.conversationHistory as string;
-    const keep = history.length - Math.max(1, serialized.length - maxPromptChars) - 16;
-    if (keep <= 64) delete next.conversationHistory;
-    else next.conversationHistory = "...[历史已裁剪]\n" + suffix(history, keep);
-    serialized = JSON.stringify(next);
-  }
-  if (serialized.length <= maxPromptChars) return serialized;
-
-  if (next.otherLaneContext !== undefined) {
-    delete next.otherLaneContext;
-    serialized = JSON.stringify(next);
-    if (serialized.length <= maxPromptChars) return serialized;
-  }
-
-  // 2. Imported text is shrunk fairly, then reduced to stable id/name lookup skeletons.
-  if (compactImportedFiles(next, maxPromptChars)) return JSON.stringify(next);
-  serialized = JSON.stringify(next);
-
-  // 3. Material previews lose detail before their identifiers and metadata.
-  if (compactMaterials(next, maxPromptChars)) return JSON.stringify(next);
-  serialized = JSON.stringify(next);
-
-  // 4. Keep core task/safety fields and only stable organization identifiers.
-  compactOrganization(next);
-  if (ownerContext) compactOwnerContext(next, maxPromptChars);
-  serialized = JSON.stringify(next);
-  if (serialized.length > maxPromptChars) throw new RuntimeError("context_budget_exceeded", "bad_request");
-  return serialized;
-}
-
 // Shared across still pictures and sampled video frames. This is a model context budget, not an upload limit.
 const MODEL_INLINE_IMAGE_BUDGET_BYTES = 4 * 1024 * 1024;
 const MODEL_INLINE_IMAGE_COUNT = 4;
@@ -407,6 +185,7 @@ export type BriefOptions = Readonly<{
   videoFrameExtractor?: VideoFrameExtractor;
   activeBrainTask?: ActiveBrainTask | null;
   tools?: readonly ToolDefinition[];
+  contextWindowTokens?: number;
   recalledMemories?: readonly RecalledMemoryNote[];
   recallCandidates?: readonly RecalledEntry[];
   supplements?: ReturnType<CompanyStore["missionSupplementsForRun"]>["entries"];
@@ -419,7 +198,10 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   piSkills?: PiSkillsAdapter, options: BriefOptions = {}): Pick<RunInput, "system" | "prompt" | "resumePrompt" | "images" |
     "priorTurns" | "contextBaseline" | "contextFingerprint" | "turnPrompt" | "freshSession"> {
   const target = r.target;
-  const channelKind = runtime.view().channels.find(c => c.id === r.modelSnapshot.provider)?.kind;
+  const channel = runtime.view().channels.find(c => c.id === r.modelSnapshot.provider);
+  const channelKind = channel?.kind;
+  const contextWindowTokens = options.contextWindowTokens ??
+    channel?.models.find(m => m.platform === process.platform && m.id === r.modelSnapshot.model)?.contextLimit;
   const cli = isCliKind(channelKind), isAntigravity = channelKind === "antigravity";
   const task = target.kind === "task" ? store.getTask(target.taskId) : null;
   const message = target.kind === "chat" ? store.getMessage(target.messageId) : null;
@@ -453,9 +235,34 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
     temporary, followup, completionReceipt, brainSupplement, frontCanSupplement, hubDir: options.workspace?.resolvedDir() ?? null,
     mailboxes: options.vault?.mailboxSummariesSync() ?? [],
   }, kit?.skills, piSkills);
-  const serialize = (data: Record<string, unknown>) => isAntigravity ? trimAgyChatPrompt(system, data, options.tools) : JSON.stringify(data);
+  const canReadOrigin = executable.includes("mission.origin_read");
+  const originReadCursors = canReadOrigin && r.missionId && r.missionEpoch !== null && target.kind !== "chat"
+    ? store.missionOriginReadCursors(r.missionId, r.missionEpoch, target.kind, target.kind === "task" ? target.taskId : target.missionId, r.targetRev)
+    : undefined;
+  const capabilities: BriefCapabilities = {
+    canReadOrigin,
+    canReadAttachment: executable.includes("pi.attachment.read"),
+    ...(executable.includes("artifact.read") ? { canReadArtifact: (id: string) => store.canReadArtifact(r.id, id as ArtifactId) } : {}),
+    ...(originReadCursors ? { originReadCursors } : {}),
+  };
+  const compileWith = (imagesCount: number, priorTurns: NonNullable<RunInput["priorTurns"]> = []) =>
+    (data: Record<string, unknown>) => {
+      const compiled = compileBrief({
+        system,
+        payload: data,
+        ...(channelKind ? { channelKind } : {}),
+        model: r.modelSnapshot.model,
+        ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
+        ...(options.tools ? { tools: options.tools } : {}),
+        imagesCount,
+        priorTurns,
+        capabilities,
+      });
+      if (compiled.status !== "fit") throw new RuntimeError("context_budget_exceeded", "bad_request");
+      return compiled.serialized;
+    };
   if (message && completionReceipt) {
-    return { system, ...arrangePrompt({ request: message.content }, baseline, serialize, cli) };
+    return { system, ...arrangePrompt({ request: message.content }, baseline, compileWith(0), cli) };
   }
   if (message) {
     const parent = message.replyToId ? store.getMessage(message.replyToId) : null;
@@ -503,7 +310,7 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
       ...(directDept ? { team: teams(store, directDept, options.missionWorkspaces), activeTeamProjects: teamProjectStatus(store, directDept) } : {}),
       ...(!followup ? otherLaneContext(store, role, message) : {}), ...recalled,
     };
-    return { system, ...arrangePrompt(payload, baseline, serialize, cli, temporary ? undefined : { conversationHistory, priorTurns }),
+    return { system, ...arrangePrompt(payload, baseline, compileWith(images.length, priorTurns), cli, temporary ? undefined : { conversationHistory, priorTurns }),
       ...(images.length ? { images } : {}) };
   }
   if (!r.missionId) throw new Error("Missing project");
@@ -531,7 +338,7 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   } : {};
   if (task && continuation) {
     const worktree = options.worktrees?.forRun(r.id);
-    return { system, freshSession: continuation.freshSession, prompt: serialize({
+    return { system, freshSession: continuation.freshSession, prompt: compileWith(0)({
       goal: tree.root.goal, hardConstraints: tree.root.hardConstraints,
       assignment: { id: task.id, title: task.spec.title, instructions: task.spec.instructions,
         acceptance: tree.root.acceptance.filter(c => task.criteriaIds.includes(c.id)), reviewNote: task.reviewNote },
@@ -574,5 +381,5 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
       ? excerpt(store, revision.id) : { id: revision.id, binary: true, truncated: true } } : {}),
     prerequisites, ...progress, ...recalled,
   };
-  return { system, ...arrangePrompt(taskPayload, baseline, serialize, cli), ...(images.length ? { images } : {}) };
+  return { system, ...arrangePrompt(taskPayload, baseline, compileWith(images.length), cli), ...(images.length ? { images } : {}) };
 }

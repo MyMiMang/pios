@@ -358,7 +358,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               }
             } } : {}),
             ...retry.continuation(brief, specs, handoff.text("")), tools: specs,
-            ...(!chat && !oneShot ? { beforeAccept: state => selfHeal.beforeAccept(r, gateway, !continuation && supplements?.through != null, state), maxClosureNudges: 2 } : {}),
+            ...(!chat && !oneShot ? { beforeAccept: state => selfHeal.beforeAccept(r, gateway, !continuation && supplements?.through != null, state), onHostHandoff: state => gateway.adoptHostHandoff(state), maxClosureNudges: 2 } : {}),
             invoke: (ctx, name, args) => retry.invoke(name, args, () => supervisor.duringTool(r, live.controller.signal,
               () => traceToolInvoke(handoff, r, role.title, frameSegment, name,
                 name === "pi.brain.supplement" ? { mode: args.mode === "redirect" ? "redirect" : "append" } : (name === "task.handoff" || name === "task.request_decision" || RUNTIME_OPS_NAMES.has(name)) ? {} : args,
@@ -377,7 +377,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               checkAttempt(store, r);
               const decision = gateway.conclude(!continuation && supplements?.through != null);
               if (chat && !result.text.trim() && decision.type === "finish") throw new RuntimeError("empty_response");
-              const output = store.settleModelRun(r.id, { ...result, supplementThrough: continuation ? null : supplements?.through ?? null }, decision);
+              const output = store.settleModelRun(r.id, { ...result, supplementThrough: (continuation || decision.type === "handoff") ? null : supplements?.through ?? null }, decision);
               if (decision.type === "open" && output.missionId) {
                 piServices.missionWorkspaces?.bindForMission(output.missionId, decision.project.title, gateway.requestedWorkspaceDir(), store.fullAccessState().enabled);
                 onMissionOpened(output.missionId);

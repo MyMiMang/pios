@@ -152,7 +152,8 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     const violation = key === "tool_denied" || key === "forged_identity" || key === "protected_path";
     const seal = r.missionId !== null && r.missionEpoch !== null;
     if (!options.cancelled && !(options.pending && key === "context_too_long") &&
-        r.target.kind === "task" && current.state === "running" && current.checkpoint?.kind !== "handoff" && options.fallbackCheckpoint)
+        r.target.kind === "task" && current.state === "running" &&
+        current.checkpoint?.kind !== "handoff" && current.checkpoint?.kind !== "host_handoff" && options.fallbackCheckpoint)
       store.saveCheckpoint(r.id, options.fallbackCheckpoint);
     if (options.pending && seal) {
       store.openIncident(r.id, { kind: "unknown_effects", severity: "critical", failureKey: key,

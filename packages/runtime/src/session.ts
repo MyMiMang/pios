@@ -1,4 +1,4 @@
-import { isParallelReadOnlyCall, resolveContextBudget, type CallObservation, type FastState, type Id, type ModelPick, type ModelRouteSnapshot, type Usage } from "../../contracts/src/index.ts";
+import { HOST_HANDOFF_RATIO, isParallelReadOnlyCall, resolveContextBudget, type CallObservation, type FastState, type Id, type ModelPick, type ModelRouteSnapshot, type Usage } from "../../contracts/src/index.ts";
 import { CONTEXT_HANDOFF_NUDGE, createContextBudgetTracker } from "./context-budget.ts";
 import { ensure, frozen, object, RuntimeError, runtimeToolFeedback, text } from "./guard.ts";
 import { allowedTools, assertTool, depthOf, validateArguments } from "./policy.ts";
@@ -6,7 +6,7 @@ import { AGY_MAX_CHARS, AGY_TOOL_RESULT_MAX_BYTES, AGY_TURN_TOTAL_CHARS, MAX_MOD
   type AdapterIO, type ContextBudgetOptions, type ExecutionAdapter, type RunBinding, type RunContext,
   type RunInput, type SessionResult, type ToolReply } from "./protocol.ts";
 import { hash, type AccountLease, type AttemptFiles, type RuntimeFiles } from "./settings.ts";
-import { createSpinGuard, type SpinWarning } from "./spin-guard.ts";
+import { createSpinGuard, isToolFailureResult, type SpinWarning } from "./spin-guard.ts";
 import { isCli } from "./catalog.ts";
 import type { createCliSessionPool } from "./cli-session-pool.ts";
 import { modelToolReply } from "./tool-images.ts";
@@ -131,6 +131,13 @@ function truncateAgyValue(value: unknown, maxBytes: number): unknown {
   return { truncated: true };
 }
 
+function isFailedBusinessToolValue(value: unknown): boolean {
+  if (isToolFailureResult(value)) return true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return record.ok === false || record.denied === true || record.success === false || record.isError === true;
+}
+
 function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: ContextBudgetOptions,
   tracker: ReturnType<typeof createContextBudgetTracker>, ledger: ToolConclusionLedger) {
   const tools = new Map<string, string>(), seen = new Set<string>();
@@ -185,7 +192,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
     }
     throw error;
   }
-  let output = "", calls = 0, terminal = false;
+  let output = "", calls = 0, terminal = false, hostHandedOff = false, successfulBusinessToolCount = 0;
   let hostMs = 0, busySince = 0, inFlightReads = 0, inFlightWrite = false;
   const isBusy = () => inFlightWrite || inFlightReads > 0;
   let fast: FastState = ctx.modelRoute.fast, reported: string | null = null;
@@ -204,11 +211,11 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
   const maxNudges = Number.isFinite(requested) ? Math.max(0, Math.min(2, Math.trunc(requested))) : 2;
   async function beforeFinish() {
     finishChecks++;
-    if (terminal || ctx.oneShot || ctx.target.kind === "chat") return null;
+    if (terminal || hostHandedOff || ctx.oneShot || ctx.target.kind === "chat") return null;
     if (calls >= MAX_MODEL_CALLS && !tracker.handoffRequired()) return null;
     assertLive();
     const handoffRequired = tracker.handoffRequired();
-    const next = (!handoffRequired && nudgeCount < maxNudges) || (handoffRequired && !handoffNudged)
+    const next = ((!handoffRequired && nudgeCount < maxNudges) || (handoffRequired && !handoffNudged)) && calls < MAX_MODEL_CALLS
       ? await input.beforeAccept?.({ text: output, nudgeCount, terminal, budget: tracker.snapshot(), handoffRequired }) : null;
     if (terminal) return null;
     assertLive();
@@ -217,7 +224,28 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
       handoffNudged = true;
       nudge = next?.nudge.trim() ? text(next.nudge, 32_768) : CONTEXT_HANDOFF_NUDGE;
     } else {
-      ensure(!handoffRequired, "context_too_long");
+      if (handoffRequired) {
+        const snapshot = tracker.snapshot();
+        const safePoint = canHandoff &&
+          (snapshot.ratio ?? 0) >= HOST_HANDOFF_RATIO &&
+          (!snapshot.spec.supportsInPlaceCompaction || compactionExhausted) &&
+          calls >= 1 && observations.length === calls &&
+          !terminal && !isBusy() &&
+          successfulBusinessToolCount >= 1;
+        if (safePoint && input.onHostHandoff) {
+          const adopted = await input.onHostHandoff({
+            text: output,
+            budget: snapshot,
+            toolConclusions: ledger.settledLines(),
+            successfulBusinessToolCount,
+          });
+          if (adopted) {
+            hostHandedOff = true;
+            return null;
+          }
+        }
+        ensure(false, "context_too_long");
+      }
       if (!next?.nudge.trim() || calls >= MAX_MODEL_CALLS) return null;
       nudge = text(next.nudge, 32_768);
     }
@@ -319,10 +347,12 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
       else inFlightWrite = true;
       try {
         let reply: ToolReply;
+        let toolThrew = false;
         try {
           ledger.startInFlight(id, tool, values);
           reply = await input.invoke(ctx, tool, values);
         } catch (error) {
+          toolThrew = true;
           assertLive();
           const feedback = ctx.target.kind === "chat" ? runtimeToolFeedback(error) : undefined;
           if (!feedback) {
@@ -341,6 +371,9 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
         ledger.finishInFlight(id);
         checkLease();
         ledger.record(tool, values, reply);
+        if (!reply.terminal && !toolThrew && tool !== "task.handoff" && !isFailedBusinessToolValue(reply.value)) {
+          successfulBusinessToolCount += 1;
+        }
         if (reply.terminal) {
           terminal = true;
           const modelReply = modelToolReply(reply, r.account.capabilities.supportsImageInput);
@@ -406,16 +439,17 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
   };
   const result = (): SessionResult => {
     checkLease();
-    ensure(!tracker.handoffRequired() || terminal, "context_too_long");
+    ensure(!tracker.handoffRequired() || terminal || hostHandedOff, "context_too_long");
     ensure(!isBusy() && calls && observations.length === calls, "missing_completion");
     if (observations.some(o => o.fast.observed !== fast.observed)) fast = { ...fast, observed: "unconfirmed" };
     if (observations.some(o => o.reportedModel !== reported)) reported = null;
-    return frozen({ text: output, contextBudget: tracker.snapshot(), toolConclusions: ledger.lines(), receipt: {
+    return frozen({ text: output, contextBudget: tracker.snapshot(), toolConclusions: ledger.lines(),
+      ...(hostHandedOff ? { hostHandedOff: true } : {}), receipt: {
       calls, observations, route: { ...ctx.modelRoute, providerReportedModel: reported, fast }, usage,
     } });
   };
   return { io, result, fatal: () => spinFatal, finishChecks: () => finishChecks, beforeFinish,
-    commitDialog() { if (!terminal && !ctx.abortSignal.aborted) dialogCommit?.(); } };
+    commitDialog() { if (!terminal && !hostHandedOff && !ctx.abortSignal.aborted) dialogCommit?.(); } };
 }
 
 /** The one-shot mint is bound by object identity. A spread clone, stale context or repeated start is invalid. */
@@ -487,7 +521,7 @@ export function createRunSession(ctx: RunContext) {
         await input.drain();
       }
       const receipt = result();
-      const dropNative = !native || tracker.handoffRequired() || (cli && options.shouldInvalidateCliSession?.());
+      const dropNative = !native || tracker.handoffRequired() || receipt.hostHandedOff === true || (cli && options.shouldInvalidateCliSession?.());
       input.accept?.(receipt);
       accepted = true;
       if (dropNative) invalidate();

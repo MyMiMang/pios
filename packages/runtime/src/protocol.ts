@@ -42,6 +42,8 @@ export type RunInput = ContextBudgetOptions & DialogPromptLayout & Readonly<{
   onDelta(text: string): void;
   beforeAccept?(state: Readonly<{ text: string; nudgeCount: number; terminal: boolean; budget: ContextBudgetSnapshot; handoffRequired: boolean }>):
     Promise<Readonly<{ nudge: string }> | null | undefined> | Readonly<{ nudge: string }> | null | undefined;
+  onHostHandoff?(state: Readonly<{ text: string; budget: ContextBudgetSnapshot; toolConclusions: readonly string[]; successfulBusinessToolCount: number }>):
+    Promise<boolean> | boolean;
   maxClosureNudges?: number;
   onClosureNudge?(info: Readonly<{ count: number; nudge: string }>): void;
   onSpinWarning?(warning: SpinWarning): void;
@@ -54,7 +56,7 @@ export type RunInput = ContextBudgetOptions & DialogPromptLayout & Readonly<{
   /** The account lease lasts until all attempt-local resources have stopped. */
   drain?(): Promise<void>;
 }>;
-export type SessionResult = Readonly<{ text: string; receipt: ModelReceipt; contextBudget?: ContextBudgetSnapshot; toolConclusions?: readonly string[] }>;
+export type SessionResult = Readonly<{ text: string; receipt: ModelReceipt; contextBudget?: ContextBudgetSnapshot; toolConclusions?: readonly string[]; hostHandedOff?: boolean }>;
 export type RunBinding = ContextBudgetOptions & Readonly<{
   companyId: CompanyId; run: Run; role: RoleVersion; tools: readonly string[];
   abortSignal: AbortSignal; oneShot: boolean; ephemeral: boolean; threadKey?: string | null; assertLive(): void;

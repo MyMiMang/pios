@@ -6,7 +6,7 @@ import type { InboxMessage, Run } from "./work.ts";
 export const PARALLEL_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "pi.peer.list", "pi.peer.ping",
   "pi.read", "pi.ls", "pi.find", "pi.grep", "workspace.list", "workspace.read", "workspace.diff", "text.count",
-  "pi.attachment.read", "skill.read", "artifact.read", "department.view", "mission.view", "task.view",
+  "pi.attachment.read", "skill.read", "artifact.read", "department.view", "mission.view", "task.view", "mission.origin_read",
   "pi.missions.list", "pi.mission.inspect", "pi.team.status", "pi.team.inspect", "pi.runtime.status", "pi.diagnostics.recent",
   "pi.memory_recall", "pi.memory_reflect", "pi.vault.list", "pi.async_task.list",
 ]);

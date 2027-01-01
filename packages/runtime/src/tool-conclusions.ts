@@ -45,7 +45,7 @@ const short = (value: string, limit = 100) => cut(redactToolText(value), limit);
 // Match even long targets without retaining raw argument data in ledger keys.
 const key = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 const writes = new Set(["pi.write", "pi.edit", "pi.patch", "workspace.write"]);
-const reads = new Set(["pi.read", "artifact.read", "pi.attachment.read", "workspace.read", "task.git_diff"]);
+const reads = new Set(["pi.read", "artifact.read", "pi.attachment.read", "workspace.read", "task.git_diff", "mission.origin_read"]);
 const operations = new Set(["artifact.submit", "artifact.revise", "artifact.review", "task.review", "task.git_merge",
   "task.git_rollback", "task.rollback", "pi.stage.present", "pi.memory_remember", "pi.memory_forget"]);
 
@@ -190,7 +190,12 @@ export function createToolConclusionLedger(): ToolConclusionLedger {
         if (path) put(modified, key(path), `已修改 ${short(path, 155)} ${name} 成功 ${short(first(value.hash, value.applied), 24)}`);
       }
     } else if (!failed && reads.has(name)) {
-      const ref = target || (name === "task.git_diff" ? "当前差异" : "");
+      const originRef = name === "mission.origin_read"
+        ? (args.target === "supplement"
+          ? `supplement#${first(args.supplementCursor)}@${first(args.offsetChars) || "0"}`
+          : `source@${first(args.offsetChars) || "0"}`)
+        : "";
+      const ref = target || originRef || (name === "task.git_diff" ? "当前差异" : "");
       if (ref) put(inspected, key(ref), `已查看 ${name} ${short(ref, 180)}`, 12);
     } else if (!failed && operations.has(name)) {
       const result = first(args.decision, value.commit, value.mergeCommit, value.rollbackRef, value.artifactId, value.id,
