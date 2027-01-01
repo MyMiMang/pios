@@ -284,8 +284,9 @@ test("host-projection hides internal brain-escalate & standing-route messages an
     messageId: m1, missionId: null, tool: "pi.brain.escalate", argsSummary: "交由大脑统筹",
     status: "ok", durationMs: 310, startedAt: 1200,
   }], []);
-  assert.match(chatHtml, /data-lane-badge="brain"/);
-  assert.match(chatHtml, /总控大脑/);
+  assert.doesNotMatch(chatHtml, /data-lane-badge="brain"/);
+  assert.doesNotMatch(chatHtml, /chat-lane-badge/);
+  assert.match(chatHtml, /总控大脑已完成深度方案分析。/);
   assert.match(chatHtml, /data-tool-trace-block="true"/);
   assert.doesNotMatch(chatHtml, /内部转交大脑提示词|内部派发常设小组提示词/);
 });

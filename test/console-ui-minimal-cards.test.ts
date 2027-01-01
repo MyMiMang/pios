@@ -318,7 +318,7 @@ test("2. ChatCards components keep diagnostics, retry, offline copy, failover re
     roleId: "role-brain" as RoleId, chatLane: "brain", text: "正在收敛方案",
   });
   assert.match(streamHtml, /data-chat-lane="brain"/);
-  assert.match(streamHtml, /data-lane-badge="brain"/);
+  assert.doesNotMatch(streamHtml, /data-lane-badge="brain"/);
 
   const supHtml = api.renderSupplementNotice("已静默补充给总控大脑", "02:35");
   assert.match(supHtml, /data-supplement-receipt="m-sup-1"/);

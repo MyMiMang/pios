@@ -315,7 +315,7 @@ test("A1: brain background stream & brain chat run never lock main ChatView comp
   assert.match(html, /id="btn-send"/);
   assert.match(html, /data-brain-background-pill="true"/);
   assert.match(html, /orca-dot-pulse/);
-  assert.match(html, /总控大脑后台推演中/);
+  assert.match(html, /正在深度思考中 · 可切直聊查看/);
 
   // Clicking the pill triggers onOpenBrain
   assert.equal(harness.clickBrainPill(), 1);
