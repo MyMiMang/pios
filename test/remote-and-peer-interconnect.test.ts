@@ -159,6 +159,10 @@ test("mobile: opt-in, restart, cookie-bound commands, limited access and immedia
   const device = first((await a.status()).devices);
   assert.equal(device.name, "phone");
   const run = (payload: Json) => post(url, commandPath, payload, { Cookie, ...mobileHeaders });
+  const upload = await run({ kind: "import.put", name: "large.txt", mediaType: "text/plain", encoding: "base64",
+    data: Buffer.alloc(530000, 65).toString("base64") });
+  assert.equal(upload.status, 200);
+  assert.equal((await upload.json()).ok, true);
   const snapshot = { kind: "console.snapshot" };
   assert.equal((await post(url, commandPath, snapshot, { Cookie })).status, 403);
   assert.equal((await post(url, commandPath, snapshot, mobileHeaders)).status, 401);

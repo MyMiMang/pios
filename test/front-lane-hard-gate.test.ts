@@ -75,11 +75,14 @@ test("仅普通老板前台触发自动升级；快照只含未解现场，图�
     assert.equal(evaluateFrontAutoEscalation(s, { ...request, clientId: prefix + "test" }), null);
   for (const extra of [{ ephemeral: true }, { chatLane: "brain" as const }, { targetMissionId: root.id },
     { targetRoleId: s.getCompany().executiveRoleId }]) assert.equal(evaluateFrontAutoEscalation(s, { ...request, ...extra }), null);
+  for (const content of ["PiOS又报错了", "项目被暂停了", "派司打不开", "错误日志", "帮我排查超时"])
+    assert(evaluateFrontAutoEscalation(s, { ...request, content }), content);
+  assert.equal(evaluateFrontAutoEscalation(s, { ...request, content: "错误", attachments: ["missing" as import("@pios/contracts").ArtifactId] }), null);
   const image = { id: "a".repeat(32), mediaType: "image/png", name: "sample.png", sizeBytes: 1, sha256: "b".repeat(64) };
-  for (const content of ["你好", "天气如何", "明天九点提醒我吃饭", "这是谁"]) {
+  for (const content of ["你好", "天气如何", "明天九点提醒我吃饭", "这是谁", "看看这个", "截图", "怎么回事", "帮我翻译报错信息", "翻译这段错误日志", "写一篇关于超时的文章", "看看这个截图的配色"]) {
     assert.equal(evaluateFrontAutoEscalation(s, { ...request, content, importedFiles: [image] }), null);
   }
-  for (const content of ["错误", "怎么回事", "看看这个", "故障", "失败", "截图", "System Error"]) {
+  for (const content of ["错误", "故障", "失败", "截图里有错误", "System Error"]) {
     assert.equal(evaluateFrontAutoEscalation(s, { ...request, content }), null);
     assert(evaluateFrontAutoEscalation(s, { ...request, content, importedFiles: [image] }));
   }
@@ -143,4 +146,33 @@ test("原件附件与超长原话不丢失；快照变化不触发重复排队�
   const before = s.getConsoleSnapshot().messages.length;
   rejects("bad_request", () => s.acceptBrainEscalation({ ...input, clientId: "rollback" }, "\0"));
   assert.equal(s.getConsoleSnapshot().messages.length, before);
+});
+
+test("发布屏障保留普通及自动升级队列，回放与恢复不重复调度", async t => {
+  let close = async () => {}; t.after(() => close());
+  const { store, runtime } = environment(t);
+  const loop = await server(t, (_, res) => chatReply(res, "收到"));
+  await configure(runtime, api(loop.url));
+  store.initializeCompany(setup);
+  const o = createCompanyOrchestrator(store, runtime, []);
+  close = () => o.close();
+  const bridge = o.releaseBridge(), inputs: import("@pios/contracts").MessageInput[] = [];
+  bridge.setBarrier(input => inputs.push(input));
+  for (const content of ["你好", "派司卡死了"]) {
+    const input = { clientId: content, content };
+    assert.equal(o.submitMessage(input).id, o.submitMessage(input).id);
+  }
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(inputs.length, 2);
+  assert.equal(store.schedulingWork().queued.length, 2);
+  bridge.setBarrier(() => { throw Error("queue_full"); });
+  const stored = o.submitMessage({ clientId: "mirror-failed", content: "早上好" });
+  assert.equal(store.getMessageResult(stored.id).runs.length, 1);
+  bridge.setBarrier(null);
+  for (const input of inputs) store.acceptMessage(input);
+  bridge.resumeAfterRelease();
+  await o.whenIdle();
+  const messages = store.getConsoleSnapshot().messages;
+  assert.equal(messages.length, 4);
+  assert.deepEqual(messages.map(m => store.getMessageResult(m.id).outputs.length), [1, 0, 1, 1]);
 });

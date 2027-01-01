@@ -219,7 +219,7 @@ export function createChatTools(
     ...(hostGuard && (engines.host || nativeBackend) ? [
       { name: "host.screen", description: "只读当前经授权的本机窗口。", inputSchema: schema({}), authorization: "read" as const,
         async execute() { throw new ToolError("denied", "guard_required"); } },
-      { name: "host.input", description: "经本机护栏和岗位审批后执行一个本机动作。", inputSchema,
+      { name: "host.input", description: "经本机护栏和岗位审批后执行一个本机动作。", inputSchema: schema(inputSchema, ["kind"]),
         authorization: (args: Obj) => ({ kind: "computer" as const, action: summarizeArgs("host.input", args) }),
         async execute() { throw new ToolError("denied", "guard_required"); } },
     ] : []),
