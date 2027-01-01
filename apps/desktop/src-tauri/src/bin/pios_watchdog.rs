@@ -1,4 +1,5 @@
 #[cfg(target_os = "macos")]
+#[path = "../watchdog/mod.rs"]
 mod watchdog;
 
 fn main() {

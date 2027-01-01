@@ -2,8 +2,8 @@
 路径均相对仓库根。工作区包的入口为各自 `src/index.ts`，桌面侧车用显式相对导入，暂存后不依赖开发工作区链接。
 | 目录或文件 | 责任与依赖 |
 | --- | --- |
-| `apps/desktop/src-tauri/src/bin/pios_watchdog.rs`、`bin/watchdog/{mod,transaction,private,process,uds}.rs` | V4.1 私有单写锁、进程身份与 SQLite 锁探测、试启动握手、提交裁决及回交恢复 |
-| `apps/desktop/src-tauri/src/bin/watchdog/{digest,swap,tests}.rs` | 跨端包摘要、macOS 同卷原子交换、隔离双向交换与套接字回归 |
+| `apps/desktop/src-tauri/src/bin/pios_watchdog.rs`、`apps/desktop/src-tauri/src/watchdog/{mod,transaction,private,process,uds}.rs` | V4.1 私有单写锁、进程身份与 SQLite 锁探测、试启动握手、提交裁决及回交恢复 |
+| `apps/desktop/src-tauri/src/watchdog/{digest,swap,tests}.rs` | 跨端包摘要、macOS 同卷原子交换、隔离双向交换与套接字回归 |
 | `apps/desktop/health-policy.ts` | 复用巡检与 v16 游标，规则反思、重启配额与缺陷去重立项 |
 | `apps/desktop/src-tauri/src/release_trial.rs` | 普通启动受锁恢复、候选壳早期登记、回滚拦截及向侧车透传受限事务标识 |
 | `packages/company/src/{qa-gate,effect-tier}.ts` | 非作者独立验收、证据与构建门禁；工具效果纯规则分级。 |

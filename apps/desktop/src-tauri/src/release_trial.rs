@@ -1,4 +1,4 @@
-#[path = "bin/watchdog/private.rs"]
+#[path = "watchdog/private.rs"]
 mod private;
 use private::{ensure, read, write, valid, now};
 use std::{env, fs, io, path::PathBuf, process::Command, sync::OnceLock};
