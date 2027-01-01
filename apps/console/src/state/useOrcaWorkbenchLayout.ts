@@ -21,6 +21,45 @@ function isNarrowViewport(): boolean {
   return typeof window !== "undefined" && window.innerWidth <= 900;
 }
 
+export interface AutoCollapsedPanels {
+  readonly sidebar: boolean;
+  readonly inspector: boolean;
+}
+
+export interface ResponsivePanelState {
+  readonly sidebarOpen: boolean;
+  readonly inspectorPrefOpen: boolean;
+  readonly inspectorWideOverride: boolean;
+  readonly autoCollapsed: AutoCollapsedPanels;
+}
+
+export function resolveResponsivePanelTransition(
+  prevNarrow: boolean,
+  nextNarrow: boolean,
+  current: ResponsivePanelState,
+): ResponsivePanelState {
+  if (!prevNarrow && nextNarrow) {
+    return {
+      sidebarOpen: false,
+      inspectorPrefOpen: false,
+      inspectorWideOverride: false,
+      autoCollapsed: {
+        sidebar: current.sidebarOpen,
+        inspector: current.inspectorPrefOpen,
+      },
+    };
+  }
+  if (prevNarrow && !nextNarrow) {
+    return {
+      sidebarOpen: current.sidebarOpen || current.autoCollapsed.sidebar,
+      inspectorPrefOpen: current.inspectorPrefOpen || current.autoCollapsed.inspector,
+      inspectorWideOverride: current.inspectorWideOverride,
+      autoCollapsed: { sidebar: false, inspector: false },
+    };
+  }
+  return current;
+}
+
 export function useOrcaWorkbenchLayout() {
   const [tabState, setTabState] = useState(createInitialTabState);
   const [viewportWidth, setViewportWidth] = useState(readViewportWidth);
@@ -31,6 +70,10 @@ export function useOrcaWorkbenchLayout() {
   const [stageState, setStageState] = useState(createInitialStageState);
   const [inspectorFocusSeq, setInspectorFocusSeq] = useState(0);
   const prevNarrowRef = useRef(isNarrow);
+  const autoCollapsedRef = useRef<AutoCollapsedPanels>({ sidebar: false, inspector: false });
+  const sidebarOpenRef = useRef(sidebarOpen);
+  const inspectorPrefOpenRef = useRef(inspectorPrefOpen);
+  const inspectorWideOverrideRef = useRef(inspectorWideOverride);
 
   const activeTab = tabState.tabs.find(t => t.id === tabState.activeId) ?? MAIN_CHAT_TAB;
   const isWideTab = isWideWorkbenchTab(activeTab.kind);
@@ -38,6 +81,13 @@ export function useOrcaWorkbenchLayout() {
   const effectiveStageWidthPx = resolveEffectiveStageWidth(stageState, viewportWidth, sidebarOpen);
 
   useEffect(() => {
+    sidebarOpenRef.current = sidebarOpen;
+    inspectorPrefOpenRef.current = inspectorPrefOpen;
+    inspectorWideOverrideRef.current = inspectorWideOverride;
+  }, [sidebarOpen, inspectorPrefOpen, inspectorWideOverride]);
+
+  useEffect(() => {
+    inspectorWideOverrideRef.current = false;
     setInspectorWideOverride(false);
   }, [activeTab.id]);
 
@@ -47,10 +97,21 @@ export function useOrcaWorkbenchLayout() {
       const narrow = nextVp <= 900;
       setViewportWidth(nextVp);
       setIsNarrow(narrow);
-      if (narrow && !prevNarrowRef.current) {
-        setSidebarOpen(false);
-        setInspectorPrefOpen(false);
-        setInspectorWideOverride(false);
+      const prevNarrow = prevNarrowRef.current;
+      if (prevNarrow !== narrow) {
+        const next = resolveResponsivePanelTransition(prevNarrow, narrow, {
+          sidebarOpen: sidebarOpenRef.current,
+          inspectorPrefOpen: inspectorPrefOpenRef.current,
+          inspectorWideOverride: inspectorWideOverrideRef.current,
+          autoCollapsed: autoCollapsedRef.current,
+        });
+        sidebarOpenRef.current = next.sidebarOpen;
+        inspectorPrefOpenRef.current = next.inspectorPrefOpen;
+        inspectorWideOverrideRef.current = next.inspectorWideOverride;
+        autoCollapsedRef.current = next.autoCollapsed;
+        setSidebarOpen(next.sidebarOpen);
+        setInspectorPrefOpen(next.inspectorPrefOpen);
+        setInspectorWideOverride(next.inspectorWideOverride);
       }
       prevNarrowRef.current = narrow;
     };
@@ -60,6 +121,7 @@ export function useOrcaWorkbenchLayout() {
 
   const openTab = useCallback((tab: WorkbenchTab) => {
     setTabState(prev => openOrFocusTab(prev, tab));
+    if (isNarrowViewport()) sidebarOpenRef.current = false;
     if (isNarrowViewport()) setSidebarOpen(false);
   }, []);
 
@@ -98,35 +160,45 @@ export function useOrcaWorkbenchLayout() {
   const goForward = useCallback(() => setTabState(stepHistoryForward), []);
 
   const setInspectorOpen = useCallback((next: boolean) => {
-    if (isWideTab) setInspectorWideOverride(next);
-    else setInspectorPrefOpen(next);
+    if (isWideTab) {
+      inspectorWideOverrideRef.current = next;
+      setInspectorWideOverride(next);
+    } else {
+      inspectorPrefOpenRef.current = next;
+      setInspectorPrefOpen(next);
+    }
   }, [isWideTab]);
 
   const toggleSidebar = useCallback(() => {
-    setSidebarOpen(prev => {
-      const next = !prev;
-      if (next && isNarrowViewport()) {
-        setInspectorPrefOpen(false);
-        setInspectorWideOverride(false);
-      }
-      return next;
-    });
+    const next = !sidebarOpenRef.current;
+    sidebarOpenRef.current = next;
+    setSidebarOpen(next);
+    if (next && isNarrowViewport()) {
+      inspectorPrefOpenRef.current = false;
+      inspectorWideOverrideRef.current = false;
+      setInspectorPrefOpen(false);
+      setInspectorWideOverride(false);
+    }
   }, []);
 
   const toggleInspector = useCallback(() => {
     if (isWideTab) {
-      setInspectorWideOverride(prev => {
-        const next = !prev;
-        if (next && isNarrowViewport()) setSidebarOpen(false);
-        return next;
-      });
+      const next = !inspectorWideOverrideRef.current;
+      inspectorWideOverrideRef.current = next;
+      setInspectorWideOverride(next);
+      if (next && isNarrowViewport()) {
+        sidebarOpenRef.current = false;
+        setSidebarOpen(false);
+      }
       return;
     }
-    setInspectorPrefOpen(prev => {
-      const next = !prev;
-      if (next && isNarrowViewport()) setSidebarOpen(false);
-      return next;
-    });
+    const next = !inspectorPrefOpenRef.current;
+    inspectorPrefOpenRef.current = next;
+    setInspectorPrefOpen(next);
+    if (next && isNarrowViewport()) {
+      sidebarOpenRef.current = false;
+      setSidebarOpen(false);
+    }
   }, [isWideTab]);
 
   const setInspectorTab = useCallback((tab: StageTabId) => {
@@ -134,10 +206,18 @@ export function useOrcaWorkbenchLayout() {
   }, []);
 
   const revealStage = useCallback(() => {
-    if (isWideTab) setInspectorWideOverride(true);
-    else setInspectorPrefOpen(true);
+    if (isWideTab) {
+      inspectorWideOverrideRef.current = true;
+      setInspectorWideOverride(true);
+    } else {
+      inspectorPrefOpenRef.current = true;
+      setInspectorPrefOpen(true);
+    }
     setInspectorFocusSeq(seq => seq + 1);
-    if (isNarrowViewport()) setSidebarOpen(false);
+    if (isNarrowViewport()) {
+      sidebarOpenRef.current = false;
+      setSidebarOpen(false);
+    }
   }, [isWideTab]);
 
   const openInspectorTab = useCallback((tab: StageTabId) => {
@@ -183,6 +263,9 @@ export function useOrcaWorkbenchLayout() {
   }, [openInspectorTab]);
 
   const closeMobileDrawers = useCallback(() => {
+    sidebarOpenRef.current = false;
+    inspectorPrefOpenRef.current = false;
+    inspectorWideOverrideRef.current = false;
     setSidebarOpen(false);
     setInspectorPrefOpen(false);
     setInspectorWideOverride(false);
