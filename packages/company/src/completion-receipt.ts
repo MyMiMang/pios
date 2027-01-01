@@ -1,5 +1,5 @@
 import type { MissionId } from "../../contracts/src/index.ts";
-import { missionReceiptPrefix, receive } from "./inbox.ts";
+import { brainEscalatePrefix, missionReceiptPrefix, receive, resolveOwnerSourceMessage } from "./inbox.ts";
 import { all, emit, find, num, one, requireThat, str, type Ledger } from "./ledger.ts";
 import { company, message, mission } from "./records.ts";
 import { queueRun } from "./runs.ts";
@@ -41,11 +41,13 @@ export function acceptMissionCompletionReceipt(l: Ledger, input: ReceiptInput) {
   if (existing) return { created: false as const, message: message(l, str(existing, "id")), queued: null };
   const { completionPath } = missionCompletionReceiptContext(l, root.id);
   requireThat(completionPath, "No pending project completion receipt");
-  const replyToSource = !source.clientId.startsWith("brain-escalate-") && (source.chatLane ?? "front") === "front" &&
-    str(one(l, "SELECT role_id FROM role_versions WHERE id=?", source.executiveRoleVersionId), "role_id") === company(l).executiveRoleId;
+  const ownerSource = resolveOwnerSourceMessage(l, source.id);
+  const replyToSource = !ownerSource.ephemeral && ownerSource.segmentId === source.segmentId &&
+    !ownerSource.clientId.startsWith(brainEscalatePrefix) && (ownerSource.chatLane ?? "front") === "front" &&
+    str(one(l, "SELECT role_id FROM role_versions WHERE id=?", ownerSource.executiveRoleVersionId), "role_id") === company(l).executiveRoleId;
   const { message: receipt, created } = receive(l, {
     clientId, content: input.content, chatLane: "front", segmentId: source.segmentId,
-    ...(replyToSource ? { replyToId: source.id } : {}),
+    ...(replyToSource ? { replyToId: ownerSource.id } : {}),
   }, "mission_receipt");
   const { pushedToOriginMain, bundleStatus, missingCount, needsOwnerAction } = input;
   emit(l, "mission", root.id, root.rev, "mission.completion_receipt", "已发出结项回执", root.id, {

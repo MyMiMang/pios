@@ -1,8 +1,8 @@
 import type {
-  CommitStepInput, DefectRecord, EffectReceiptRecord, OriginInput, OriginLinkRecord, OriginRecord,
+  CommitStepInput, DefectRecord, EffectReceiptRecord, EffectReceiptState, OriginInput, OriginLinkRecord, OriginRecord,
   ProgressCheckpointRecord, QaReceiptRecord, ReleaseAttemptRecord, WatchStateRecord,
 } from "../../contracts/src/continuity.ts";
-import { all, change, find, id, input, now, num, read, requireThat, str, write, type Ledger, type Row } from "./ledger.ts";
+import { all, change, execute, find, id, input, now, num, read, requireThat, str, write, type Ledger, type Row } from "./ledger.ts";
 
 function text(value: string, max = 4096, empty = false) {
   input(typeof value === "string" && value.length <= max && (empty || value.trim().length > 0)
@@ -40,6 +40,31 @@ function defect(r: Row): DefectRecord {
 function qa(r: Row): QaReceiptRecord {
   return { missionId: str(r,"mission_id"), rev: num(r,"rev"), buildHash: str(r,"build_hash"), round: num(r,"round"),
     departmentId: str(r,"department_id"), actorId: str(r,"actor_id"), state: str(r,"state"), evidenceJson: str(r,"evidence_json") };
+}
+
+function effectRow(r: Row): EffectReceiptRecord {
+  return {
+    actionKey: str(r, "action_key"), targetId: str(r, "target_id"), epoch: num(r, "epoch"),
+    state: str<EffectReceiptState>(r, "state"), requestHash: str(r, "request_hash"),
+    resultRef: r.result_ref === null ? null : str(r, "result_ref"), updatedAt: num(r, "updated_at"),
+  };
+}
+
+/** Copy all persisted origin_link rows from one target to another within the caller's write transaction. */
+export function inheritOriginLinks(
+  l: Ledger,
+  fromKind: string,
+  fromTarget: string,
+  toKind: string,
+  toTarget: string,
+): number {
+  const rows = all(l, "SELECT seq, origin_id FROM origin_link WHERE target_kind=? AND target_id=? ORDER BY seq",
+    text(fromKind), text(fromTarget));
+  for (const row of rows) {
+    execute(l, "INSERT INTO origin_link VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
+      text(toKind), text(toTarget), num(row, "seq"), str(row, "origin_id"));
+  }
+  return rows.length;
 }
 
 export function progressLedger(l: Ledger) {
@@ -114,14 +139,31 @@ export function progressLedger(l: Ledger) {
       const r = find(l, "SELECT * FROM origin WHERE id=?", text(key));
       return r && origin(r);
     }),
+    findOrigin: (channel: string, peerScope: string, inboundId: string) => read(l, () => {
+      const r = find(l, "SELECT * FROM origin WHERE channel=? AND peer_scope=? AND inbound_id=?",
+        text(channel), text(peerScope), text(inboundId));
+      return r && origin(r);
+    }),
     linkOrigin: (x: OriginLinkRecord) => write(l, () => {
       requireThat(find(l, "SELECT id FROM origin WHERE id=?", text(x.originId)), "Missing origin");
-      change(l, "INSERT INTO origin_link VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
+      execute(l, "INSERT INTO origin_link VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
         text(x.targetKind), text(x.targetId), integer(x.seq, 1), x.originId);
     }),
     listOriginsForTarget: (kind: string, target: string) => read(l, () => all(l, `SELECT o.*,b.seq FROM origin_link b
       JOIN origin o ON o.id=b.origin_id WHERE b.target_kind=? AND b.target_id=? ORDER BY b.seq`, text(kind), text(target))
-      .map(r => ({ ...origin(r), seq: num(r,"seq") }))),
+      .map(r => ({ ...origin(r), seq: num(r, "seq") }))),
+    listLinksForOrigin: (originId: string) => read(l, () => all(l, `SELECT target_kind, target_id, seq, origin_id
+      FROM origin_link WHERE origin_id=? ORDER BY seq, target_kind, target_id`, text(originId))
+      .map((r): OriginLinkRecord => ({
+        targetKind: str(r, "target_kind"), targetId: str(r, "target_id"), seq: num(r, "seq"), originId: str(r, "origin_id"),
+      }))),
+    listOriginLinksByKind: (kind: string, limit = 500) => read(l, () => all(l, `SELECT b.target_kind, b.target_id, b.seq, o.*
+      FROM origin_link b JOIN origin o ON o.id=b.origin_id WHERE b.target_kind=?
+      ORDER BY o.created_at DESC, b.seq LIMIT ?`, text(kind), integer(limit, 1))
+      .map(r => ({
+        targetKind: str(r, "target_kind"), targetId: str(r, "target_id"), seq: num(r, "seq"),
+        originId: str(r, "id"), origin: origin(r),
+      }))),
     commitStep: (x: CommitStepInput) => write(l, () => {
       const old = latest(x.targetId);
       cas(old, x.expectedRev, x.rev);
@@ -144,6 +186,19 @@ export function progressLedger(l: Ledger) {
       "SELECT * FROM progress WHERE target_id=? ORDER BY epoch,seq", text(target)).map(progress)),
     upsertEffectReceipt: (x: EffectReceiptRecord) => write(l, () => effect(x)),
     getEffectReceipt: (key: string) => read(l, () => receipt(key)),
+    listEffectReceipts: (filter: Readonly<{ targetId?: string; state?: EffectReceiptState; actionPrefix?: string }> = {}) => read(l, () => {
+      const clauses: string[] = [];
+      const params: Array<string | number> = [];
+      if (filter.targetId !== undefined) { clauses.push("target_id=?"); params.push(text(filter.targetId)); }
+      if (filter.state !== undefined) { clauses.push("state=?"); params.push(text(filter.state, 32)); }
+      if (filter.actionPrefix !== undefined) {
+        const prefix = text(filter.actionPrefix);
+        clauses.push("substr(action_key, 1, ?)=?");
+        params.push(prefix.length, prefix);
+      }
+      const sql = `SELECT * FROM effect_receipt${clauses.length ? " WHERE " + clauses.join(" AND ") : ""} ORDER BY updated_at, action_key`;
+      return all(l, sql, ...params).map(effectRow);
+    }),
     upsertReleaseAttempt: (x: ReleaseAttemptRecord, expectedRev: number) => write(l, () => {
       const old = release(x.id);
       cas(old, expectedRev, x.rev);

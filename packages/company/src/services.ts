@@ -31,10 +31,10 @@ import {
 } from "./control.ts";
 import { clearHeartbeat, escalateIncident, listActiveHeartbeats, listIncidents, notifyIncidents, openIncident,
   hasStaleIncidents, pendingIncidentIds, reconcileStaleIncidents, recordHeartbeat, resolveIncident } from "./incidents.ts";
-import { progressLedger } from "./progress-ledger.ts";
+import { inheritOriginLinks, progressLedger } from "./progress-ledger.ts";
 import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
-import { hasRunningInSegment, hasSegment, isVoiceClient, needsModelReply, receive, voiceClientPrefix, selectSegment, submitMessage, turnPage } from "./inbox.ts";
+import { hasRunningInSegment, hasSegment, isVoiceClient, needsModelReply, receive, resolveOwnerSourceMessage, voiceClientPrefix, selectSegment, submitMessage, turnPage } from "./inbox.ts";
 import { CompanyError, all, decode, emit, find, input, read, requireThat, str, write, type Ledger } from "./ledger.ts";
 import { consolidateCompanyMemories, rememberCompanyMemory } from "./memory.ts";
 import {
@@ -269,12 +269,24 @@ export function services(base: Ledger) {
       const queued = created ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
       return { message, queued };
     }),
+    acceptBrainEscalation: command((ledger, data: MessageInput) => {
+      const { message: escalated, created } = receive(ledger, data, "brain_escalation");
+      const queued = created ? queueRun(ledger, { kind: "chat", messageId: escalated.id }) : null;
+      if (escalated.replyToId) {
+        inheritOriginLinks(ledger, "chat_message", escalated.replyToId, "chat_message", escalated.id);
+      }
+      return { message: escalated, queued, created };
+    }),
     acceptBrainSupplement: command((ledger, data: MessageInput, redirectQueued?: RunId) => {
       const { message, created } = receive(ledger, data, "brain_supplement");
       const queued = created ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
       if (queued && redirectQueued) cancelQueuedBrainRun(ledger, redirectQueued, message.segmentId);
+      if (message.replyToId) {
+        inheritOriginLinks(ledger, "chat_message", message.replyToId, "chat_message", message.id);
+      }
       return { message, queued };
     }),
+    resolveOwnerSourceMessage: query(resolveOwnerSourceMessage),
     requestRevision: command(requestRevision), revisionSource: query(revisionSource),
     toolsPolicy: query(toolsPolicy), setToolsPolicy: command(setToolsPolicy), scenes: query(scenes),
     fullAccessState: query(fullAccessState), setFullAccess: command(setFullAccess),

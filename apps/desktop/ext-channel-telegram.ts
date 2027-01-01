@@ -103,9 +103,10 @@ export async function getTelegramUpdates(
     const messageId = msg.message_id !== undefined && msg.message_id !== null ? String(msg.message_id) : String(updateId);
     if (!chatId || !senderId) continue;
 
-    const text = typeof msg.text === "string"
-      ? msg.text.trim()
-      : (typeof msg.caption === "string" ? msg.caption.trim() : "");
+    const rawText = typeof msg.text === "string"
+      ? msg.text
+      : (typeof msg.caption === "string" ? msg.caption : "");
+    const text = rawText.trim() ? rawText : "";
     const voice = asObj(msg.voice);
     const audio = asObj(msg.audio);
     const voiceFileId = typeof voice.file_id === "string"
@@ -116,7 +117,7 @@ export async function getTelegramUpdates(
       : (typeof audio.mime_type === "string" ? audio.mime_type : undefined);
     const voiceFileName = typeof audio.file_name === "string" ? audio.file_name : undefined;
 
-    if (!text && !voiceFileId) continue;
+    if (!text.trim() && !voiceFileId) continue;
     out.push(Object.freeze({
       updateId,
       messageId,
@@ -174,9 +175,10 @@ export async function sendTelegramText(
   text: string,
   proxy: URL | null,
   signal: AbortSignal,
-): Promise<void> {
+  _idempotencyKey?: string,
+): Promise<Readonly<{ messageId: string | null }>> {
   const url = botApiUrl(baseRaw, token, "sendMessage");
-  await callTelegramJson(
+  const parsed = await callTelegramJson(
     url,
     proxy,
     Buffer.from(JSON.stringify({ chat_id: chatId, text }), "utf8"),
@@ -184,6 +186,9 @@ export async function sendTelegramText(
     signal,
     "POST",
   );
+  const rawId = asObj(parsed.result).message_id;
+  const messageId = typeof rawId === "number" || typeof rawId === "string" ? String(rawId) : null;
+  return Object.freeze({ messageId });
 }
 
 export async function sendTelegramAudio(

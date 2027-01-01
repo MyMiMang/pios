@@ -265,6 +265,17 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
     return { system, ...arrangePrompt({ request: message.content }, baseline, compileWith(0), cli) };
   }
   if (message) {
+    const ownerSource = store.resolveOwnerSourceMessage(message.id);
+    const isBrainEscalation = ownerSource.id !== message.id && message.chatLane === "brain" && message.clientId.startsWith("brain-escalate-");
+    const attachmentSource = isBrainEscalation
+      ? {
+        ...ownerSource,
+        attachments: ownerSource.attachments.length ? ownerSource.attachments : message.attachments,
+        ...(ownerSource.importedFiles?.length
+          ? { importedFiles: ownerSource.importedFiles }
+          : (message.importedFiles?.length ? { importedFiles: message.importedFiles } : {})),
+      }
+      : message;
     const parent = message.replyToId ? store.getMessage(message.replyToId) : null;
     const prior = parent ? store.getMessageResult(parent.id).outputs.at(-1) : undefined;
     const unansweredPrior = parent && !prior && !followup && !parent.ephemeral &&
@@ -272,7 +283,7 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
       !isAttachmentPlaceholder(parent.content)
       ? { messageId: parent.id, content: prefix(parent.content, Math.max(0, Math.min(5000, 40_000 - message.content.length))), createdAt: parent.createdAt }
       : null;
-    const materials = message.attachments.map(id => {
+    const materials = attachmentSource.attachments.map(id => {
       const item = store.listArtifacts().find(a => a.id === id);
       if (!item || !/^text\/|^application\/json/.test(item.mediaType)) {
         if (revision && revision.id === id) return { id, binary: true, truncated: true };
@@ -281,7 +292,7 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
       return excerpt(store, id);
     });
     let request = message.content;
-    if (!temporary && !followup && !brainSupplement) {
+    if (!temporary && !followup && !brainSupplement && !isBrainEscalation) {
       if (piSkills) request = piSkills.expandSlashSkill(request);
       if (request === message.content && options.piPrompts) request = options.piPrompts.expandPrompt(request);
     }
@@ -289,23 +300,25 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
     const conversationHistory = !temporary && cli
       ? options.piSessions?.historySummary(historyKey, isAntigravity ? 8 * 1024 : undefined) ?? "" : "";
     const priorTurns = !temporary && !followup && !cli ? options.piSessions?.historyTurns(historyKey) ?? [] : [];
-    const imageSource = parent && !prior && !message.importedFiles?.some(ref =>
-      classifyAttachmentMediaType(ref.mediaType, ref.name) !== "file") ? parent : message;
+    const imageSource = parent && !prior && !attachmentSource.importedFiles?.some(ref =>
+      classifyAttachmentMediaType(ref.mediaType, ref.name) !== "file") ? parent : attachmentSource;
     const { images, videoNotices } = extractImages(imageSource, kit, options);
-    const refs = isAntigravity ? references(message, kit, videoNotices, 96 * 1024, 64 * 1024) : references(message, kit, videoNotices);
-    const replyImportedVideos = imageSource !== message ? imageSource.importedFiles?.flatMap(({ id, name }) => {
+    const refs = isAntigravity ? references(attachmentSource, kit, videoNotices, 96 * 1024, 64 * 1024) : references(attachmentSource, kit, videoNotices);
+    const replyImportedVideos = imageSource !== attachmentSource ? imageSource.importedFiles?.flatMap(({ id, name }) => {
       const videoNotice = videoNotices.get(id);
       return videoNotice ? [{ id, name, videoNotice }] : [];
     }) : undefined;
-    const segmentRefs = !temporary && !message.importedFiles?.length
+    const segmentRefs = !temporary && !attachmentSource.importedFiles?.length
       ? collectSegmentAttachments(store, message, role.roleId)
       : {};
     const payload: Record<string, unknown> = {
-      request, materials, ...refs, ...segmentRefs, ...(revision ? { revision } : {}),
+      request,
+      ...(isBrainEscalation ? { ownerOriginalRequest: ownerSource.content } : {}),
+      materials, ...refs, ...segmentRefs, ...(revision ? { revision } : {}),
       ...(replyImportedVideos?.length ? { replyImportedVideos } : {}),
       ...(unansweredPrior?.content ? { unansweredPrior } : {}),
       ...(frontCanSupplement && options.activeBrainTask ? { activeBrainTask: options.activeBrainTask } : {}),
-      reply: replyAnchor(parent, prior?.text, followup, priorTurns),
+      reply: isBrainEscalation ? (prior?.text ? { frontAck: prior.text } : null) : replyAnchor(parent, prior?.text, followup, priorTurns),
       project: message.targetMissionId ? store.getMission(message.targetMissionId) : null,
       ...(directDept ? { team: teams(store, directDept, options.missionWorkspaces), activeTeamProjects: teamProjectStatus(store, directDept) } : {}),
       ...(!followup ? otherLaneContext(store, role, message) : {}), ...recalled,
@@ -322,14 +335,26 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
         .filter(w => tree.tasks.some(t => t.id === w.taskId && t.parentTaskId === task.id))
         .map(w => ({ taskId: w.taskId, branch: w.branch, baseCommit: w.baseCommit, merged: w.merged, rollbackRef: w.rollbackRef }))
     : [];
-  const instructions = store.getMessage(tree.root.sourceMessageId);
+  const sourceMessage = store.getMessage(tree.root.sourceMessageId);
+  const resolvedOwner = store.resolveOwnerSourceMessage(tree.root.sourceMessageId);
+  const escalatedSource = resolvedOwner.id !== sourceMessage.id;
+  const instructions = escalatedSource
+    ? {
+      ...resolvedOwner,
+      attachments: resolvedOwner.attachments.length ? resolvedOwner.attachments : sourceMessage.attachments,
+      ...(resolvedOwner.importedFiles?.length
+        ? { importedFiles: resolvedOwner.importedFiles }
+        : (sourceMessage.importedFiles?.length ? { importedFiles: sourceMessage.importedFiles } : {})),
+    }
+    : sourceMessage;
   const ownerDecisions = task && (role.kind === "head" || role.kind === "specialist")
     ? tree.ownerDecisions?.slice().sort((a, b) => (a.resolvedAt ?? 0) - (b.resolvedAt ?? 0)).map(({ id, taskId, summary, question, options, proposedPlan, selectedOptionId, ownerAnswer, nextStep }) => ({
       id, taskId, summary, question, proposedPlan, selectedOptionId, ownerAnswer, nextStep,
       options: options.map(({ id, label, description, recommended }) => ({ id, label, description, recommended })),
     })) : undefined;
   const ownerContext = {
-    ...(role.kind === "head" && task?.depth === 1 ? { ownerOriginalRequest: instructions.content } : {}),
+    ...((!task || (role.kind === "head" && task.depth === 1)) ? { ownerOriginalRequest: instructions.content } : {}),
+    ...(escalatedSource && !task ? { escalationContext: sourceMessage.content } : {}),
     ...(ownerDecisions?.length ? { ownerDecisions } : {}),
   };
   const headContext = role.kind === "head" ? {

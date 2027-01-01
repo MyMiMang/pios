@@ -161,18 +161,28 @@ export async function sendFeishuAppText(
   text: string,
   proxy: URL | null,
   signal: AbortSignal,
-): Promise<void> {
+  uuid?: string,
+): Promise<Readonly<{ messageId: string | null }>> {
   const base = normalizeFeishuBase(baseRaw);
   const receiveIdType = receiveId.startsWith("oc_") ? "chat_id" : "open_id";
   const url = new URL(`${base.href.replace(/\/+$/, "")}/open-apis/im/v1/messages?receive_id_type=${receiveIdType}`);
-  await feishuJson(
+  const payload: Record<string, unknown> = {
+    receive_id: receiveId,
+    msg_type: "text",
+    content: JSON.stringify({ text }),
+    ...(uuid?.trim() ? { uuid: uuid.trim().slice(0, 50) } : {}),
+  };
+  const parsed = await feishuJson(
     url,
     proxy,
     { "Content-Type": "application/json", Accept: "application/json", Authorization: `Bearer ${tenantToken}` },
-    Buffer.from(JSON.stringify({ receive_id: receiveId, msg_type: "text", content: JSON.stringify({ text }) }), "utf8"),
+    Buffer.from(JSON.stringify(payload), "utf8"),
     signal,
     "POST",
   );
+  const rawId = asJsonObj(parsed.data).message_id;
+  const messageId = typeof rawId === "string" || typeof rawId === "number" ? String(rawId) : null;
+  return Object.freeze({ messageId });
 }
 
 export async function sendFeishuAppAudio(

@@ -1,5 +1,5 @@
 import { chatRoutes } from "./chat-routes.ts";
-import { ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_FILE_BYTES, PROACTIVE_ACK_PREFIX, PROACTIVE_REMINDER_PREFIX, type MessageInput, type SegmentId } from "../../contracts/src/index.ts";
+import { ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_FILE_BYTES, PROACTIVE_ACK_PREFIX, PROACTIVE_REMINDER_PREFIX, type InboxMessage, type MessageId, type MessageInput, type SegmentId } from "../../contracts/src/index.ts";
 import { change, denyUnless, digest, emit, find, id, input, json, now, one, requireThat, str, type Ledger } from "./ledger.ts";
 import { company, department, message, messageRow, mission, role } from "./records.ts";
 import { key, list, shape, text } from "./validate.ts";
@@ -43,7 +43,24 @@ export function submitMessage(l: Ledger, data: MessageInput) {
 }
 
 export const missionReceiptPrefix = "mission-receipt-";
+export const brainEscalatePrefix = "brain-escalate-";
+const brainSupplementPrefix = "brain-supplement-";
 const receiptUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** Walk trusted internal escalation/supplement reply chains back to the verbatim owner source message. */
+export function resolveOwnerSourceMessage(l: Ledger, messageId: MessageId): InboxMessage {
+  let current = message(l, messageId);
+  const seen = new Set<string>([current.id]);
+  while (current.chatLane === "brain" && current.replyToId &&
+    (current.clientId.startsWith(brainEscalatePrefix) || current.clientId.startsWith(brainSupplementPrefix)) &&
+    !seen.has(current.replyToId)) {
+    seen.add(current.replyToId);
+    const parent = message(l, current.replyToId);
+    current = parent;
+    if ((parent.chatLane ?? "front") === "front") break;
+  }
+  return current;
+}
 
 // Keep restart and pending-chat scans aligned with the deterministic reply path (alias: m).
 export const needsModelReply = `m.client_id NOT LIKE '${PROACTIVE_REMINDER_PREFIX}%'
@@ -53,7 +70,7 @@ export const needsModelReply = `m.client_id NOT LIKE '${PROACTIVE_REMINDER_PREFI
 export const voiceClientPrefix = "voice-mode:";
 export const isVoiceClient = (id: string) => id.toLowerCase().startsWith(voiceClientPrefix);
 
-export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "async_followup" | "brain_supplement" | "mission_receipt" | "run_control" | "proactive_reminder" | "proactive_ack" | "voice_mode" | Readonly<{ standing: unknown }>) {
+export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "async_followup" | "brain_escalation" | "brain_supplement" | "mission_receipt" | "run_control" | "proactive_reminder" | "proactive_ack" | "voice_mode" | Readonly<{ standing: unknown }>) {
   shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "targetRoleId", "segmentId",
     "expectedEpoch", "expectedProfileRev", "chatLane", "attachments", "importedFiles"]);
   const clientId = text(data.clientId, 160);
@@ -67,10 +84,11 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "as
   if (runControl) input(data.segmentId && hasSegment(l, data.segmentId) &&
     !/^(async-followup-|brain-supplement-|brain-escalate-|standing-route-)/.test(clientId), "Invalid run-control message");
   const receipt = intent === "mission_receipt";
+  const escalation = intent === "brain_escalation";
   const proactive = intent === "proactive_reminder" || intent === "proactive_ack";
   const reserved = /^(?:proactive-reminder-|proactive-ack-)/i.test(clientId);
   denyUnless(proactive || !reserved, "这个对话编号仅供内部使用");
-  const internal = receipt || intent === "async_followup" || intent === "brain_supplement" || proactive;
+  const internal = receipt || escalation || intent === "async_followup" || intent === "brain_supplement" || proactive;
   if (proactive) {
     const prefix = intent === "proactive_ack" ? PROACTIVE_ACK_PREFIX : PROACTIVE_REMINDER_PREFIX;
     // A reminder can be created from settings before the topic has its first message.
@@ -81,11 +99,15 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "as
   } else if (receipt) {
     input(clientId.startsWith(missionReceiptPrefix) && receiptUuid.test(clientId.slice(missionReceiptPrefix.length)) &&
       data.segmentId && hasSegment(l, data.segmentId) && data.chatLane === "front" && !data.ephemeral && !data.targetRoleId && !data.targetMissionId);
+  } else if (escalation) {
+    input(data.segmentId && hasSegment(l, data.segmentId) && clientId.startsWith(brainEscalatePrefix) &&
+      /^[0-9a-f-]{36}$/.test(clientId.slice(brainEscalatePrefix.length)) && data.chatLane === "brain" &&
+      !data.ephemeral && !data.targetRoleId && !data.targetMissionId && Boolean(data.replyToId));
   } else if (internal) {
-    const [prefix, lane] = intent === "brain_supplement" ? ["brain-supplement-", "brain"] : ["async-followup-", "front"];
+    const [prefix, lane] = intent === "brain_supplement" ? [brainSupplementPrefix, "brain"] : ["async-followup-", "front"];
     input(data.segmentId && hasSegment(l, data.segmentId) && clientId.startsWith(prefix) &&
       /^[0-9a-f-]{36}$/.test(clientId.slice(prefix.length)) && data.chatLane === lane && !data.ephemeral && !data.targetRoleId && !data.targetMissionId);
-  } else input(!clientId.startsWith(missionReceiptPrefix) && !/^(async-followup-|brain-supplement-)/.test(clientId), "Reserved background message id");
+  } else input(!clientId.startsWith(missionReceiptPrefix) && !/^(async-followup-|brain-supplement-|brain-escalate-)/.test(clientId), "Reserved background message id");
   input(data.ephemeral === undefined || typeof data.ephemeral === "boolean");
   const ephemeral = data.ephemeral ?? false;
   const attachments = list(data.attachments ?? []);
@@ -137,9 +159,12 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "as
   if (data.replyToId) {
     const prior = message(l, data.replyToId);
     denyUnless(!prior.ephemeral && prior.segmentId === segment, "Invalid reply anchor");
-    if (data.chatLane || prior.chatLane || speaker.kind !== "executive")
-      denyUnless((data.chatLane ?? "front") === (prior.chatLane ?? "front") && role(l, speaker.id).id ===
-        str(one(l, "SELECT role_id FROM role_versions WHERE id=?", prior.executiveRoleVersionId), "role_id"), "Wrong reply target");
+    const sameRole = role(l, speaker.id).id ===
+      str(one(l, "SELECT role_id FROM role_versions WHERE id=?", prior.executiveRoleVersionId), "role_id");
+    if (escalation) {
+      denyUnless((prior.chatLane ?? "front") === "front" && sameRole, "Wrong reply target");
+    } else if (data.chatLane || prior.chatLane || speaker.kind !== "executive")
+      denyUnless((data.chatLane ?? "front") === (prior.chatLane ?? "front") && sameRole, "Wrong reply target");
     if (data.targetMissionId) {
       const from = prior.targetMissionId ?? find(l, "SELECT id FROM missions WHERE source_message_id=?", prior.id)?.id;
       denyUnless(!from || from === data.targetMissionId, "Reply and target refer to different projects");

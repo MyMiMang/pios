@@ -12,12 +12,13 @@ import { assertWriter, createSecretBox, verifyChain, type Writer } from "../../p
 import { endpoint, resourceRequest, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import { fetchFeishuWsEndpoint, getFeishuTenantToken, sendFeishuAppText } from "./ext-channel-feishu-ws.ts";
-import { createExtChannelBridge } from "./ext-channel-inbound.ts";
+import { createExtChannelBridge, type ExtChannelPendingVerification } from "./ext-channel-inbound.ts";
 import { TELEGRAM_DEFAULT_BASE } from "./ext-channel-telegram.ts";
 import {
   getWeixinUpdates, pollWeixinQrStatus, sendWeixinText, startWeixinQrLogin,
 } from "./ext-channel-weixin.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
+import { sanitizePublicAssistantText } from "./public-projection.ts";
 import type { VoiceService } from "./voice.ts";
 
 const MAX_CHANNELS = 32;
@@ -47,9 +48,12 @@ type StoredChannel = {
 
 export type ExtChannelsDeps = Readonly<{
   store?: CompanyStore;
-  orchestrator?: Pick<CompanyOrchestrator, "submitMessage" | "onChatSettled" | "respondApproval">;
+  orchestrator?: Pick<CompanyOrchestrator, "submitMessage" | "onChatSettled" | "respondApproval"> &
+    Partial<Pick<CompanyOrchestrator, "onAnyChatSettled">>;
   approvals?: Pick<ChatApprovals, "list" | "respond">;
   voice?: Pick<VoiceService, "getConfig" | "transcribe" | "speak">;
+  replyTimeoutMs?: number;
+  maxChunkChars?: number;
 }>;
 
 async function drainBounded(res: IncomingMessage, maxBytes: number): Promise<string> {
@@ -171,6 +175,8 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime, deps:
     ...(deps.orchestrator ? { orchestrator: deps.orchestrator } : {}),
     ...(deps.approvals ? { approvals: deps.approvals } : {}),
     ...(deps.voice ? { voice: deps.voice } : {}),
+    ...(deps.replyTimeoutMs !== undefined ? { replyTimeoutMs: deps.replyTimeoutMs } : {}),
+    ...(deps.maxChunkChars !== undefined ? { maxChunkChars: deps.maxChunkChars } : {}),
     loadChannels: () => loadAll().map(toBridgeRecord),
     getSecret: (channelId, signal) => secrets.get(channelId, signal),
   });
@@ -179,7 +185,10 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime, deps:
     if (started) bridge.reconcile();
   }
 
-  function toView(item: StoredChannel, secretKeys: ReadonlySet<string>): ExtChannelView {
+  function toView(item: StoredChannel, secretKeys: ReadonlySet<string>): ExtChannelView & Readonly<{
+    pendingVerificationCount: number;
+    pendingVerifications: readonly ExtChannelPendingVerification[];
+  }> {
     const rt = bridge.getStatus(item.id);
     const voiceReplyMode = item.voiceReplyMode && VALID_VOICE_MODES.has(item.voiceReplyMode)
       ? item.voiceReplyMode
@@ -203,6 +212,8 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime, deps:
       lastTestAt: item.lastTestAt,
       lastTestOk: item.lastTestOk,
       lastError: rt.lastError ?? item.lastError,
+      pendingVerificationCount: rt.pendingVerificationCount,
+      pendingVerifications: rt.pendingVerifications,
     });
   }
 
@@ -319,7 +330,8 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime, deps:
     return Object.freeze({ id, removed: true });
   }
 
-  async function deliver(channel: StoredChannel, text: string, parentSignal?: AbortSignal, isTest = false): Promise<ExtChannelSendResult> {
+  async function deliver(channel: StoredChannel, rawText: string, parentSignal?: AbortSignal, isTest = false): Promise<ExtChannelSendResult> {
+    const text = isTest ? rawText : sanitizePublicAssistantText(rawText);
     const stop = parentSignal
       ? AbortSignal.any([parentSignal, AbortSignal.timeout(25_000)])
       : AbortSignal.timeout(25_000);
@@ -527,6 +539,8 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime, deps:
     weixinQrStart,
     weixinQrPoll,
     start,
+    getStatus: bridge.getStatus,
+    recoverPendingPushbacks: bridge.recoverPendingPushbacks,
     notifyChatApproval,
     close,
   });

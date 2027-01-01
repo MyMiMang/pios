@@ -3,6 +3,11 @@ import type { ApprovalId, ChatApprovalCard, MessageId } from "../../packages/con
 import type { ExtChannelConnectionState } from "../../packages/contracts/src/phase3.ts";
 import { endpoint, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
+import {
+  claimInboundOrigin, createExtChannelPushbackCoordinator, extChannelOriginKey,
+  hasLinkedBrainMessage, linkInboundOrigin, listPendingVerifications,
+  type ExtChannelPendingVerification,
+} from "./ext-channel-delivery.ts";
 import { getFeishuTenantToken, sendFeishuAppAudio, sendFeishuAppText } from "./ext-channel-feishu-ws.ts";
 import {
   resolveOwnerPeerId, runFeishuLoop, runTelegramLoop, runWeixinLoop, safeErrCode,
@@ -15,9 +20,10 @@ import {
 } from "./ext-channel-voice-policy.ts";
 import { sendWeixinAudio, sendWeixinText } from "./ext-channel-weixin.ts";
 import type { ChatSettledEvent, CompanyOrchestrator } from "./orchestrator.ts";
+import { sanitizePublicAssistantText } from "./public-projection.ts";
 import type { VoiceService } from "./voice.ts";
 
-export type { BridgeChannelRecord };
+export type { BridgeChannelRecord, ExtChannelPendingVerification };
 
 export type ExtChannelRuntimeSnapshot = Readonly<{
   connectionState: ExtChannelConnectionState;
@@ -25,17 +31,22 @@ export type ExtChannelRuntimeSnapshot = Readonly<{
   lastInboundAt: number | null;
   lastError: string | null;
   droppedStrangers: number;
+  pendingVerificationCount: number;
+  pendingVerifications: readonly ExtChannelPendingVerification[];
 }>;
 
 export type ExtChannelBridgeDeps = Readonly<{
   writerRoot: string;
   runtime: Runtime;
   store?: CompanyStore;
-  orchestrator?: Pick<CompanyOrchestrator, "submitMessage" | "onChatSettled" | "respondApproval">;
+  orchestrator?: Pick<CompanyOrchestrator, "submitMessage" | "onChatSettled" | "respondApproval"> &
+    Partial<Pick<CompanyOrchestrator, "onAnyChatSettled">>;
   approvals?: Pick<ChatApprovals, "list" | "respond">;
   voice?: Pick<VoiceService, "getConfig" | "transcribe" | "speak">;
   loadChannels: () => readonly BridgeChannelRecord[];
   getSecret: (channelId: string, signal?: AbortSignal) => Promise<string | null>;
+  replyTimeoutMs?: number;
+  maxChunkChars?: number;
 }>;
 
 type ActiveRunner = {
@@ -71,6 +82,9 @@ export function createExtChannelBridge(deps: ExtChannelBridgeDeps) {
   const inflight = new Set<Promise<void>>();
   const activeRouteByMessage = new Map<MessageId, { channelId: string; peerId: string; contextToken: string }>();
   const pushedApprovalIds = new Set<string>();
+  const inFlightOrigins = new Set<string>();
+  const replyTimeoutMs = deps.replyTimeoutMs ?? REPLY_TIMEOUT_MS;
+  const maxChunkChars = deps.maxChunkChars ?? 3500;
 
   function statusFor(channelId: string): MutableChannelStatus {
     let cur = statuses.get(channelId);
@@ -95,6 +109,29 @@ export function createExtChannelBridge(deps: ExtChannelBridgeDeps) {
     return res.token;
   }
 
+  async function prepareTextSender(
+    ch: BridgeChannelRecord,
+    peerId: string,
+    contextToken: string,
+    signal: AbortSignal,
+  ): Promise<(part: string, idempotencyKey: string, sig: AbortSignal) => Promise<Readonly<{ messageId: string | null }>>> {
+    const secret = await deps.getSecret(ch.id, signal);
+    if (!secret) throw new RuntimeError("unauthorized", "unauthorized");
+    const proxy = proxyFor(ch);
+    if (ch.kind === "telegram") {
+      return (part, key, sig) => sendTelegramText(ch.endpoint, secret, peerId, part, proxy, sig, key);
+    }
+    if (ch.kind === "weixin") {
+      const ctx = contextToken || weixinContexts.get(`${ch.id}:${peerId}`) || "";
+      return (part, key, sig) => sendWeixinText(ch.endpoint, secret, peerId, part, ctx, proxy, sig, key);
+    }
+    if (ch.kind === "feishu" && ch.appId) {
+      const token = await feishuToken(ch, secret, signal);
+      return (part, key, sig) => sendFeishuAppText(ch.endpoint, token, peerId, part, proxy, sig, key);
+    }
+    throw new RuntimeError("bad_request", "bad_request");
+  }
+
   async function sendTextToPeer(
     ch: BridgeChannelRecord,
     peerId: string,
@@ -102,20 +139,12 @@ export function createExtChannelBridge(deps: ExtChannelBridgeDeps) {
     contextToken: string,
     signal: AbortSignal,
   ): Promise<void> {
-    const secret = await deps.getSecret(ch.id, signal);
-    if (!secret) throw new RuntimeError("unauthorized", "unauthorized");
-    const proxy = proxyFor(ch);
-    const chunks = splitChannelText(text, 3500);
+    const safeText = sanitizePublicAssistantText(text);
+    const chunks = splitChannelText(safeText, maxChunkChars);
+    if (!chunks.length) return;
+    const sendPart = await prepareTextSender(ch, peerId, contextToken, signal);
     for (const part of chunks) {
-      if (ch.kind === "telegram") {
-        await sendTelegramText(ch.endpoint, secret, peerId, part, proxy, signal);
-      } else if (ch.kind === "weixin") {
-        const ctx = contextToken || weixinContexts.get(`${ch.id}:${peerId}`) || "";
-        await sendWeixinText(ch.endpoint, secret, peerId, part, ctx, proxy, signal);
-      } else if (ch.kind === "feishu" && ch.appId) {
-        const token = await feishuToken(ch, secret, signal);
-        await sendFeishuAppText(ch.endpoint, token, peerId, part, proxy, signal);
-      }
+      await sendPart(part, "", signal);
     }
   }
 
@@ -219,7 +248,7 @@ export function createExtChannelBridge(deps: ExtChannelBridgeDeps) {
     try {
       const existing = deps.store?.getMessageResult(messageId).outputs.at(-1)?.text;
       if (existing !== undefined) {
-        return Object.freeze({ messageId, status: "ok", text: existing, error: null });
+        return Object.freeze({ messageId, status: "ok", text: sanitizePublicAssistantText(existing), error: null });
       }
     } catch { /* wait on settled */ }
     if (!deps.orchestrator) {
@@ -239,17 +268,30 @@ export function createExtChannelBridge(deps: ExtChannelBridgeDeps) {
       const onAbort = () => finish(Object.freeze({ messageId, status: "error", text: null, error: "cancelled" }));
       const timer = setTimeout(
         () => finish(Object.freeze({ messageId, status: "error", text: null, error: "timeout" })),
-        REPLY_TIMEOUT_MS,
+        replyTimeoutMs,
       );
       timer.unref();
       signal.addEventListener("abort", onAbort, { once: true });
       unsub = deps.orchestrator!.onChatSettled(messageId, finish);
       try {
         const raced = deps.store?.getMessageResult(messageId).outputs.at(-1)?.text;
-        if (raced !== undefined) finish(Object.freeze({ messageId, status: "ok", text: raced, error: null }));
+        if (raced !== undefined) {
+          finish(Object.freeze({ messageId, status: "ok", text: sanitizePublicAssistantText(raced), error: null }));
+        }
       } catch { /* ignore */ }
     });
   }
+
+  const pushbacks = createExtChannelPushbackCoordinator({
+    isClosed: () => closed,
+    ...(deps.store ? { store: deps.store } : {}),
+    loadChannels: deps.loadChannels,
+    getWeixinContext: (channelId, peerId) => weixinContexts.get(`${channelId}:${peerId}`) ?? "",
+    prepareTextSender,
+    maxChunkChars,
+    masterSignal: masterAbort.signal,
+    trackTask,
+  });
 
   async function dispatchAuthorizedInbound(
     ch: BridgeChannelRecord,
@@ -257,10 +299,11 @@ export function createExtChannelBridge(deps: ExtChannelBridgeDeps) {
     signal: AbortSignal,
   ): Promise<void> {
     statusFor(ch.id).lastInboundAt = Date.now();
-    const userText = input.text.trim();
-    if (!userText) return;
+    const trimmedText = input.text.trim();
+    if (!trimmedText) return;
+    const rawText = input.text;
 
-    const approvalCmd = parseOwnerApprovalReply(userText);
+    const approvalCmd = parseOwnerApprovalReply(trimmedText);
     if (approvalCmd) {
       let feedback: string;
       try { feedback = handleApprovalCommand(approvalCmd.shortId, approvalCmd.decision, approvalCmd.note); }
@@ -279,49 +322,74 @@ export function createExtChannelBridge(deps: ExtChannelBridgeDeps) {
       return;
     }
 
-    const submitted = deps.orchestrator.submitMessage({
-      clientId: `ext-${ch.id}-${input.messageId}`.slice(0, 120),
-      content: userText,
-    });
-    activeRouteByMessage.set(submitted.id, { channelId: ch.id, peerId: input.peerId, contextToken: input.contextToken });
-    let settled: ChatSettledEvent;
+    const dedupKey = `${extChannelOriginKey(ch)}\0${input.peerId}\0${input.messageId}`;
+    if (inFlightOrigins.has(dedupKey)) return;
+    inFlightOrigins.add(dedupKey);
     try {
-      settled = await waitForReply(submitted.id, signal);
-    } finally {
-      activeRouteByMessage.delete(submitted.id);
-    }
-    if (closed || signal.aborted) return;
+      const claimed = claimInboundOrigin(deps.store, ch, { ...input, text: rawText });
+      if (claimed.duplicate) return;
 
-    const replyText = settled.status === "ok"
-      ? (settled.text?.trim() || "（已处理完成）")
-      : `处理未能完成（${settled.error ?? "unavailable"}）。`;
+      const submitted = deps.orchestrator.submitMessage({
+        clientId: `ext-${ch.id}-${input.messageId}`.slice(0, 120),
+        content: rawText,
+      });
+      linkInboundOrigin(deps.store, claimed.origin.id, submitted.id);
+      activeRouteByMessage.set(submitted.id, { channelId: ch.id, peerId: input.peerId, contextToken: input.contextToken });
+      let settled: ChatSettledEvent;
+      try {
+        settled = await waitForReply(submitted.id, signal);
+      } finally {
+        activeRouteByMessage.delete(submitted.id);
+      }
+      if (closed || signal.aborted) return;
 
-    await sendTextToPeer(ch, input.peerId, replyText, input.contextToken, signal);
-
-    if (settled.status !== "ok" || !wantsVoiceReply(userText, ch.voiceReplyMode)) return;
-    if (!deps.voice) return;
-    try {
-      const vcfg = await deps.voice.getConfig(signal);
-      const exportable = vcfg.enabled && (vcfg.ttsMode === "local_onnx" || vcfg.ttsMode === "openai_compat");
-      if (!exportable) {
-        await sendTextToPeer(
-          ch,
-          input.peerId,
-          "（当前未启用可导出音频的本地神经语音或云端 TTS，已先用文字回复。）",
-          input.contextToken,
-          signal,
-        );
+      if (settled.status === "error" && settled.error === "timeout") {
+        // Never mark a timed-out turn as delivered; if escalated, deep pushback handles final delivery.
+        if (hasLinkedBrainMessage(deps.store, claimed.origin.id)) return;
         return;
       }
-      const speechText = sanitizeTextForSpeech(replyText);
-      if (!speechText) return;
-      const spoken = await deps.voice.speak(speechText, signal);
-      if (spoken.audioBase64) {
-        const audioBuf = Buffer.from(spoken.audioBase64, "base64");
-        await sendAudioToPeer(ch, input.peerId, audioBuf, spoken.mediaType ?? "audio/mpeg", input.contextToken, signal);
+
+      const rawReplyText = settled.status === "ok"
+        ? (settled.text ?? "")
+        : `处理未能完成（${settled.error ?? "unavailable"}）。`;
+      const delivery = await pushbacks.deliverTrackedReply(
+        claimed.origin,
+        submitted.id,
+        "fast",
+        ch,
+        input.peerId,
+        input.contextToken,
+        rawReplyText,
+        signal,
+      );
+
+      if (settled.status !== "ok" || delivery.status !== "confirmed" || !wantsVoiceReply(trimmedText, ch.voiceReplyMode)) return;
+      if (!deps.voice) return;
+      try {
+        const vcfg = await deps.voice.getConfig(signal);
+        const exportable = vcfg.enabled && (vcfg.ttsMode === "local_onnx" || vcfg.ttsMode === "openai_compat");
+        if (!exportable) {
+          await sendTextToPeer(
+            ch,
+            input.peerId,
+            "（当前未启用可导出音频的本地神经语音或云端 TTS，已先用文字回复。）",
+            input.contextToken,
+            signal,
+          );
+          return;
+        }
+        const speechText = sanitizeTextForSpeech(sanitizePublicAssistantText(rawReplyText));
+        if (!speechText) return;
+        const spoken = await deps.voice.speak(speechText, signal);
+        if (spoken.audioBase64) {
+          const audioBuf = Buffer.from(spoken.audioBase64, "base64");
+          await sendAudioToPeer(ch, input.peerId, audioBuf, spoken.mediaType ?? "audio/mpeg", input.contextToken, signal);
+        }
+      } catch {
+        // Text reply was already delivered; never fail the turn if optional TTS synthesis fails.
       }
-    } catch {
-      // Text reply was already delivered; never fail the turn if optional TTS synthesis fails.
+    } finally {
+      inFlightOrigins.delete(dedupKey);
     }
   }
 
@@ -386,6 +454,7 @@ export function createExtChannelBridge(deps: ExtChannelBridgeDeps) {
         .finally(() => { masterAbort.signal.removeEventListener("abort", onMaster); });
       runners.set(id, { key: runnerFingerprint(ch), abort, done: loopPromise });
     }
+    if (deps.store && desired.size > 0) trackTask(pushbacks.recoverPendingPushbacks());
   }
 
   function notifyChatApproval(card: ChatApprovalCard, messageId: MessageId | null): void {
@@ -431,14 +500,22 @@ export function createExtChannelBridge(deps: ExtChannelBridgeDeps) {
     } catch { /* ignore */ }
   });
 
+  const stopAnyChatSettled = deps.orchestrator?.onAnyChatSettled?.(pushbacks.handleAnyChatSettled);
+
   function getStatus(channelId: string): ExtChannelRuntimeSnapshot {
+    const pendingVerifications = listPendingVerifications(deps.store, channelId);
     const st = statuses.get(channelId);
     if (!st) {
       return Object.freeze({
         connectionState: "off", connectedAt: null, lastInboundAt: null, lastError: null, droppedStrangers: 0,
+        pendingVerificationCount: pendingVerifications.length, pendingVerifications,
       });
     }
-    return Object.freeze({ ...st });
+    return Object.freeze({
+      ...st,
+      pendingVerificationCount: pendingVerifications.length,
+      pendingVerifications,
+    });
   }
 
   function getWeixinContextToken(channelId: string, peerId: string): string {
@@ -448,6 +525,7 @@ export function createExtChannelBridge(deps: ExtChannelBridgeDeps) {
   async function close(): Promise<void> {
     closed = true;
     stopCommitWatch?.();
+    stopAnyChatSettled?.();
     masterAbort.abort();
     const pendingRunners = [...runners.values()];
     runners.clear();
@@ -455,10 +533,13 @@ export function createExtChannelBridge(deps: ExtChannelBridgeDeps) {
     await Promise.allSettled([...pendingRunners.map(r => r.done), ...inflight]);
     feishuTokens.clear();
     activeRouteByMessage.clear();
+    inFlightOrigins.clear();
+    pushbacks.clear();
   }
 
   return Object.freeze({
     reconcile,
+    recoverPendingPushbacks: pushbacks.recoverPendingPushbacks,
     getStatus,
     getWeixinContextToken,
     notifyChatApproval,

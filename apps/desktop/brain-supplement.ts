@@ -73,7 +73,10 @@ export function createBrainSupplements(store: CompanyStore, host: {
     if (!active) return null;
     const { run, message } = active;
     const goal = message.clientId.startsWith("brain-escalate-") ? message.content.split(/\n目标：/, 2)[1]?.split(/\n背景：/, 1)[0] : null;
-    return { runId: run.id, state: run.state, goalExcerpt: redactTraceText(goal ?? message.content).slice(0, 240),
+    const ownerText = !goal && message.clientId.startsWith("brain-escalate-") && message.replyToId
+      ? (() => { try { return store.resolveOwnerSourceMessage(message.id).content; } catch { return null; } })()
+      : null;
+    return { runId: run.id, state: run.state, goalExcerpt: redactTraceText(goal ?? ownerText ?? message.content).slice(0, 240),
       startedAt: starts.get(run.id) ?? null };
   }
   return { supplementBrain, summary, flush, started: (id: RunId) => starts.set(id, Date.now()),

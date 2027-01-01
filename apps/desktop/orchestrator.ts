@@ -37,12 +37,14 @@ import type { RepoQueueService } from "./repo-queue.ts";
 import { createOrchestratorSelfHeal, type SelfHealOptions } from "./self-heal.ts";
 import { createRunControl, validateMessageImports } from "./run-control.ts";
 import { createStream } from "./stream.ts";
+import { createChatSettledRegistry, type PublicChatSettledEvent } from "./public-projection.ts";
 import { createSupervisor, WATCHDOG } from "./supervisor.ts";
 import { definitions, installedTools, type HostTool } from "./tool-definitions.ts";
 import { traceToolInvoke } from "./tool-trace.ts";
 import { RUNTIME_OPS_NAMES } from "./runtime-ops-tools.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 export type ChatSettledEvent = Readonly<{ messageId: MessageId; status: "ok" | "error"; text: string | null; error: string | null }>;
+export type AnyChatSettledEvent = PublicChatSettledEvent;
 export type PiOrchestratorServices = Readonly<{
   prompts?: PiPromptsStore; sessions?: PiSessionStore; workspace?: PiWorkspaceConfig;
   chatTools?: ChatToolsService; approvals?: ChatApprovals; worktrees?: WorkerWorktreesService;
@@ -56,7 +58,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   installedTools(extra);
   const active = new Map<string, ActiveAttempt>(), controls = new Map<RunId, ActiveSessionControl>();
   const userAborted = new Set<RunId>();
-  const settledWaiters = new Map<MessageId, Set<(event: ChatSettledEvent) => void>>();
+  const settled = createChatSettledRegistry();
   const waiters = new Map<ApprovalId, (card: ApprovalCard) => void>();
   const invalidate = (card: ApprovalCard) => waiters.get(card.id)?.(card);
   const memorySearch = createRunMemorySearch(store, learning);
@@ -191,6 +193,12 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     const { message, queued, supplement } = store.acceptMessage(validated);
     if (queued) { queue.add(queued.id); wake(); }
     if (supplement) { scheduleRoot(supplement.missionId); progress(supplement.missionId); }
+    return message;
+  }
+  function submitBrainEscalation(data: MessageInput) {
+    if (closing) throw new RuntimeError("closing", "unavailable");
+    const { message, queued } = store.acceptBrainEscalation(validateMessageImports(data, kit?.imports));
+    if (queued) { queue.add(queued.id); wake(); }
     return message;
   }
   function wakeAfterAsyncWork(task: AsyncTaskView) {
@@ -429,25 +437,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       if (store.getRun(r.id).state === "draining") released(store.markRunDrained(r.id, [...live.pending]).id);
       supervisor.settle(r); if (chat && isVoiceClient(chat.clientId)) voiceMode?.settled(r, "user_stopped");
       events.publish(r, "settled", "", role.title, frameSegment, chatLane);
-      if (r.target.kind === "chat") {
-        const listeners = settledWaiters.get(r.target.messageId);
-        if (listeners?.size) {
-          const finalRun = store.getRun(r.id);
-          if (finalRun.state === "succeeded" || finalRun.state === "failed") {
-            settledWaiters.delete(r.target.messageId);
-            const text = finalRun.state === "succeeded"
-              ? (store.getMessageResult(r.target.messageId).outputs.at(-1)?.text ?? null)
-              : null;
-            const payload: ChatSettledEvent = Object.freeze({
-              messageId: r.target.messageId,
-              status: finalRun.state === "succeeded" ? "ok" : "error",
-              text,
-              error: finalRun.state === "failed" ? (finalRun.failureKey ?? "execution_failed") : null,
-            });
-            for (const fn of listeners) queueMicrotask(() => { try { fn(payload); } catch { /* isolated */ } });
-          }
-        }
-      }
+      settled.notify(store, r, chat);
       if (chatLane === "brain" && chat) brainSupplements.flush(r, chat);
     }
   }
@@ -469,17 +459,6 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     void controls.get(target.run.id)?.abort();
     target.controller.abort();
     return Object.freeze({ ok: true, runId: target.run.id, action: "aborted" });
-  }
-  function onChatSettled(messageId: MessageId, listener: (event: ChatSettledEvent) => void): () => void {
-    const set = settledWaiters.get(messageId) ?? new Set<(event: ChatSettledEvent) => void>();
-    set.add(listener);
-    settledWaiters.set(messageId, set);
-    return () => {
-      const current = settledWaiters.get(messageId);
-      if (!current) return;
-      current.delete(listener);
-      if (!current.size) settledWaiters.delete(messageId);
-    };
   }
   function dispatch(r: Run) {
     const live: ActiveAttempt = {
@@ -552,7 +531,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   async function close() {
     closing = true; voiceMode?.close(); selfHeal.dispose(); clearInterval(watchdog);
     stopWatchingRuntime(); stopWatchingCli(); stopWatchingDriver?.(); const attempts = [...active.values()];
-    queue.clear(); brainSupplements.clear(); userAborted.clear(); settledWaiters.clear();
+    queue.clear(); brainSupplements.clear(); userAborted.clear(); settled.clear();
     for (const control of controls.values()) void control.abort();
     for (const live of attempts) live.controller.abort();
     const drained = await Promise.allSettled([runtime.close(), kit?.driverManager?.close(),
@@ -576,13 +555,13 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   for (const id of recovered.missions) scheduleRoot(id); if (queue.size) wake();
   void whenIdle().then(() => deferMemory(() => closing, () => distillExperienceFromEvidence(store, invalidate))).catch(() => {});
   return Object.freeze({
-    runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission,
+    runHeartbeat: supervisor.toolHeartbeat, submitMessage, submitBrainEscalation, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission,
     headDecisionChanged: events.headDecisionChanged, afterCancellation,
     cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); afterCancellation(id); return root; },
     recentToolTraces: events.recentToolTraces, publishProgress: progress, scheduleMission: scheduleRoot, onMissionOpened, applyPaused,
     onMissionResumed, onHeadResumed, respondApproval, whenIdle, close, sweepWatchdog, registerSessionControl, activeRun, abortRun,
     steerRun: runControl.steerRun, followUpRun: runControl.followUpRun,
-    onChatSettled, supplementBrain: brainSupplements.supplementBrain, learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command, invalidate, signal),
+    onChatSettled: settled.onChatSettled, onAnyChatSettled: settled.onAnyChatSettled, supplementBrain: brainSupplements.supplementBrain, learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command, invalidate, signal),
     reflectEvolution: learning.reflect, evolutionEffects: learning.effects, scenes, setToolsPolicy, getFullAccess, setFullAccess,
     takeover: (target: BrowserTarget) => controlled(target).takeover(target), release: (target: BrowserTarget) => controlled(target).release(target),
     voiceAsrChanged: events.voiceAsrChanged, voiceTtsChanged: events.voiceTtsChanged, voiceKwsChanged: events.voiceKwsChanged,
