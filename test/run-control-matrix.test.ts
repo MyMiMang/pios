@@ -49,7 +49,7 @@ for (const lane of ["front", "brain", "role"] as const) {
     const { h, store, open, head, imports } = await scenario(t);
     const scope: Partial<MessageInput> = lane === "role" ? { targetRoleId: head } : { chatLane: lane };
     const target: ChatTarget = lane === "role" ? { kind: "role", roleId: head } : { kind: lane };
-    const old = await open(lane === "brain" ? "brain-escalate-fixture" : "original", scope);
+    const old = await open(lane === "brain" ? "brain-direct-fixture" : "original", scope);
     const { run, message } = old;
     const trace: { mode: string; text: string; images?: number }[] = [];
     h.registerSessionControl(run.id, {

@@ -448,7 +448,7 @@ for (const lane of ["front", "brain", "role"] as const) {
       const input: Partial<MessageInput> = lane === "role" ? { targetRoleId: head } : { chatLane: lane };
       const target: ChatTarget = lane === "role" ? { kind: "role", roleId: head } : { kind: lane };
       const file = kit.imports.put({ name: "old.txt", mediaType: "text/plain", encoding: "utf8", data: "file context" });
-      const message = host.submitMessage({ clientId: lane === "brain" ? "brain-escalate-original" : "old",
+      const message = host.submitMessage({ clientId: lane === "brain" ? "brain-direct-original" : "old",
         content: "请核对原始细节", importedFiles: [file], ...input });
       const original = store.getMessageResult(message.id).runs[0]!;
       await until(() => count() === 1);

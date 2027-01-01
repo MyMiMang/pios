@@ -62,7 +62,9 @@ test("coordination dispatch enforces executive chat, segment scope, and one-way 
       abortSignal: new AbortController().signal } as RunContext;
     const submissions: ReturnType<typeof store.submitMessage>[] = [];
     const tools = createCoordinationTools(store, work, {} as MissionWorkspacesService, {
-      submitMessage(input) { const msg = store.submitMessage(input); submissions.push(msg); return msg; }, scheduleMission() {},
+      submitMessage(input) { const msg = store.submitMessage(input); submissions.push(msg); return msg; },
+      submitBrainEscalation(input) { const msg = store.acceptBrainEscalation(input).message; submissions.push(msg); return msg; },
+      scheduleMission() {},
     });
     const invoke = async (name: string, args: Obj = {}) => (await tools.invoke(ctx, run, name, args)).value;
     assert.deepEqual(tools.definitions.find(d => d.name === "pi.async_task.cancel")?.inputSchema.required, ["id"]);

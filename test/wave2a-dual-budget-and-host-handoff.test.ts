@@ -208,7 +208,8 @@ test("mission.origin_read: lossless multi-page source & supplement read, UTF-16 
     supplements: h.store.missionSupplementsForRun(headRun.id).entries, contextWindowTokens: 16_000,
   });
   const headPrompt = obj(JSON.parse(headBrief.prompt));
-  const ownerPtr = obj(headPrompt.ownerOriginalRequest);
+  assert.equal("ownerOriginalRequest" in headPrompt, false);
+  const ownerPtr = obj(headPrompt.ownerOriginPointer);
   assert.deepEqual([ownerPtr.truncated, ownerPtr.totalChars, ownerPtr.contentHash, ownerPtr.readCursor], [true, longOrigin.length, sha256(longOrigin), longOrigin.length]);
   assert.deepEqual(ownerPtr.pointer, { tool: "mission.origin_read", target: "source", offsetChars: longOrigin.length, maxChars: 8_000 });
   const supPtr = obj(obj((headPrompt.missionSupplements as Record<string, unknown>[])[0]).request);

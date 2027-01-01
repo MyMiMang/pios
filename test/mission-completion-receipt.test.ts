@@ -126,7 +126,7 @@ for (const mode of ["fresh", "missing", "stale", "required", "non-git", "relay-f
     const { store } = h;
     const { root, source } = open(store, {
       ...brief(`验真 ${mode}`, []), hardConstraints: mode === "required" ? ["推 main + 打离线包"] : [],
-    }, { chatLane: mode === "stale" ? "brain" : "front", ...(mode === "stale" ? { clientId: "brain-escalate-fixture" } : {}) });
+    }, { chatLane: mode === "stale" ? "brain" : "front", ...(mode === "stale" ? { clientId: "brain-direct-fixture" } : {}) });
     mission = root;
     const active = store.turnPage();
     const outside = mode === "non-git" || mode === "relay-fails";

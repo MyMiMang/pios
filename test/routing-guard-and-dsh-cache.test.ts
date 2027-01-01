@@ -106,7 +106,9 @@ test("常设目录不能借新领域升级绕路，拒绝不占额度；诊断�
   const work = createAsyncWork(readOnlyWork(), () => {});
   const submissions: string[] = [];
   const coordinator = createCoordinationTools(store, work, workspaces, {
-    submitMessage(input) { submissions.push(input.content); return store.submitMessage(input); }, scheduleMission() {},
+    submitMessage(input) { submissions.push(input.content); return store.submitMessage(input); },
+    submitBrainEscalation(input) { submissions.push(input.content); return store.acceptBrainEscalation(input).message; },
+    scheduleMission() {},
   });
   const message = store.submitMessage({ clientId: "standing-front", content: "维护产品" });
   const run = store.startRun({ kind: "chat", messageId: message.id });

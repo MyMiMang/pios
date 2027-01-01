@@ -344,8 +344,9 @@ test("3. 外接渠道同三元组去重 + 原串零 trim 入库 + 快层升级�
   });
   extChannels.start();
 
-  // 等待快层回复 + 深层自动回推均送达，且至少完成第 2 次重复轮询
-  await until(() => tgSent.length >= 2 && pollCount >= 3, 8_000);
+  // 等待快层回复 + 深层自动回推均送达并落盘 confirmed 回执，且至少完成第 2 次重复轮询
+  await until(() => tgSent.length >= 2 && pollCount >= 3 &&
+    store.listEffectReceipts({ targetId: extChannelTargetId(ch.id), state: "confirmed" }).length >= 2, 8_000);
   await orchestrator.whenIdle();
 
   assert.equal(modelFrontCalls, 1, "同三元组重复入站必须幂等去重，严禁重复派发前台");
@@ -490,7 +491,8 @@ test("4. 深层等待超时绝不视为已投递 + 模拟重启后沿持久化 o
   // 启动全新 extChannels2 实例（零内存上下文），验证仅凭持久化 origin + origin_link 自动补偿回推并携带 contextToken！
   extChannels2 = createExtChannelsService(writer, runtime, { store, orchestrator, approvals });
   extChannels2.start();
-  await until(() => wxSent.length === 1, 6_000);
+  await until(() => wxSent.length === 1 &&
+    store.listEffectReceipts({ targetId: extChannelTargetId("ch_wx_restart"), state: "confirmed" }).length >= 1, 6_000);
 
   assert.equal(wxSent[0]!.to, "boss@im.wechat");
   assert.equal(wxSent[0]!.ctx, "ctx-99", "重启后从 origin.rawRef 无损恢复微信 contextToken");
