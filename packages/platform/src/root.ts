@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, join, posix, relative, resolve, win32 } from "node:path";
 import { homedir } from "node:os";
 import { checkOwner, hardenWindowsPrivateDirectory, verifyWindowsPath } from "./ownership.ts";
@@ -66,15 +66,38 @@ export function privateDirectory(path: string): Stats {
     const enclosing = entry(parent);
     if (!enclosing?.isDirectory()) throw new Error("Invalid container");
     checkOwner(parent, enclosing, false);
-    let created = false;
-    try { mkdirSync(path, { mode: 0o700 }); created = true; }
-    catch (err) { if (!(err instanceof Error && "code" in err && err.code === "EEXIST")) throw err; }
-    if (created && process.platform === "win32") hardenWindowsPrivateDirectory(path);
+    if (process.platform === "win32") {
+      const tmp = join(parent, `.pios-init-${randomBytes(16).toString("hex")}`);
+      mkdirSync(tmp, { mode: 0o700 });
+      let moved = false;
+      try {
+        hardenWindowsPrivateDirectory(tmp);
+        try { renameSync(tmp, path); moved = true; }
+        catch (err) {
+          if (!(err instanceof Error && "code" in err && ["EEXIST", "ENOTEMPTY", "EPERM", "EACCES"].includes(String(err.code)) && entry(path))) throw err;
+        }
+      } finally { if (!moved) rmdirSync(tmp); }
+    } else {
+      try { mkdirSync(path, { mode: 0o700 }); }
+      catch (err) { if (!(err instanceof Error && "code" in err && err.code === "EEXIST")) throw err; }
+    }
   }
   verifyChain(path);
   const st = entry(path);
   if (!st?.isDirectory()) throw new Error("Expected directory");
-  checkOwner(path, st, true);
+  try { checkOwner(path, st, true); }
+  catch (error) {
+    if (process.platform !== "win32" || !(error instanceof Error) || error.message !== "Unverified owner or ACL") throw error;
+    verifyChain(path);
+    verifyWindowsPath(path, "chain");
+    if (readdirSync(path).length) throw error;
+    hardenWindowsPrivateDirectory(path);
+    verifyChain(path);
+    const repaired = entry(path);
+    if (!repaired?.isDirectory() || repaired.dev !== st.dev || repaired.ino !== st.ino) throw error;
+    checkOwner(path, repaired, true);
+    return repaired;
+  }
   return st;
 }
 

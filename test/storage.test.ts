@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { execFileSync, spawnSync } from "node:child_process";
 import { checkOwner, createWindowsOwnerCache, resetWindowsOwnerCache } from "../packages/platform/src/ownership.ts";
 import { privateDirectory } from "../packages/platform/src/root.ts";
 import { test } from "node:test";
@@ -177,6 +178,9 @@ test("Windows ACL 脚本仅使用语言结构与 .NET，禁止管道或 cmdlet �
   const source = readFileSync(new URL("../packages/platform/src/ownership.ts", import.meta.url), "utf8");
   const query = /const aclQuery = String\.raw`([^`]+)`;/.exec(source)?.[1];
   assert(query && query.includes('if ($mode -eq "harden")'), "未提取完整 ACL 脚本");
+  assert.match(query, /if \(\$owner -ne \$sid\) \{ \$security\.SetOwner\(\[Security\.Principal\.SecurityIdentifier\]::new\(\$sid\)\)/);
+  assert.match(query, /\$owner -eq "S-1-5-32-544" -and !\$isAdmin[\s\S]*\$isDir -and !\$acl\.AreAccessRulesProtected[\s\S]*!\$isDir -or !\$rule\.IsInherited[\s\S]*!\$userFull/);
+  assert.match(query, /\$rule\.IdentityReference\.Value -notin @\(\$sid,"S-1-5-18","S-1-5-32-544"\)/);
   assert.doesNotMatch(query, /\|/);
   assert.doesNotMatch(query, /\b[a-z]+-[a-z][a-z0-9]*\b/i);
 });
@@ -205,7 +209,29 @@ test("Windows 验权缓存按路径、私有模式和全部身份元数据区分
   cache.reset(); check("0"); assert.equal(calls, 259);
 });
 
-test("Windows 新建私有目录移除继承，已有非私有目录只拒绝不改写", { skip: process.platform !== "win32" }, t => {
+test("侧车启动失败只在私管道返回单个脱敏错误，不输出路径或异常原文", t => {
+  const module = pathToFileURL(join(import.meta.dirname, "../apps/desktop/sidecar.ts")).href;
+  const code = `import {runSidecar} from ${JSON.stringify(module)}; await runSidecar({testBase:process.cwd(),env:process.env})`;
+  for (const bootError of ["denied", "busy"]) {
+    const f = fixture(t);
+    const lock = bootError === "busy" ? acquireWriter(f) : undefined;
+    try {
+      if (!lock) {
+        mkdirSync(f.root, { mode: 0o700 });
+        writeFileSync(join(f.root, "do-not-adopt"), "keep");
+      }
+      const result = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
+        cwd: f.testBase, env: { ...process.env, ...f.env }, encoding: "utf8", windowsHide: true, timeout: 30_000,
+        input: `${product.productId}:${product.protocolVersion}:${"ab".repeat(32)}\n`,
+      });
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, JSON.stringify({ bootError }) + "\n");
+      assert(!result.stderr.includes(f.root));
+    } finally { lock?.close(); }
+  }
+});
+
+test("Windows 私有目录移除继承，仅修复空目录，非空目录只拒绝不改写", { skip: process.platform !== "win32" }, t => {
   const { testBase, root } = fixture(t);
   const acl = (...args: string[]) => execFileSync(join(process.env.SystemRoot!, "System32", "icacls.exe"), args, { windowsHide: true });
   const parent = join(testBase, "local");
@@ -215,7 +241,13 @@ test("Windows 新建私有目录移除继承，已有非私有目录只拒绝不
   const st = privateDirectory(fresh);
   resetWindowsOwnerCache();
   checkOwner(fresh, st, true);
+  const empty = join(parent, "interrupted");
+  mkdirSync(empty);
+  const repaired = privateDirectory(empty);
+  resetWindowsOwnerCache();
+  checkOwner(empty, repaired, true);
   mkdirSync(root);
+  writeFileSync(join(root, "existing"), "keep");
   acl(root, "/grant", "*S-1-5-32-545:R");
   const before = acl(root);
   assert.throws(() => privateDirectory(root));

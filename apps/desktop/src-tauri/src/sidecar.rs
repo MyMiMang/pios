@@ -16,7 +16,7 @@ use std::{
 const FAILED: &str = "unavailable";
 const GRACEFUL: Duration = Duration::from_secs(8);
 
-fn normalize_runtime_dir(dir: &Path) -> PathBuf {
+pub(crate) fn normalize_runtime_dir(dir: &Path) -> PathBuf {
     #[cfg(windows)]
     if let Some(drive) = dir.to_str().and_then(|s| s.strip_prefix(r"\\?\"))
         .filter(|s| matches!(s.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':', b'\\', ..]))
@@ -30,6 +30,8 @@ pub struct Sidecar {
 
 struct OwnedChild {
     child: Child,
+    #[cfg(windows)]
+    _job: Option<crate::win32_job::Job>,
     drains: Vec<JoinHandle<()>>,
     stop: sidecar_log::Stop,
     bridge: Option<WitnessBridge>,
@@ -99,28 +101,17 @@ impl Sidecar {
         if home_override.is_none() {
             // Only the host's credential helper needs the user session bus, never the managed Python process.
             for key in ["DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
-                if let Some(value) = env::var_os(key) {
-                    cmd.env(key, value);
-                }
+                if let Some(value) = env::var_os(key) { cmd.env(key, value); }
             }
         }
         for key in ["HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME"] {
-            if let Some(home) = home_override {
-                cmd.env(key, home);
-            } else if let Some(v) = env::var_os(key) {
-                cmd.env(key, v);
-            }
+            if let Some(home) = home_override { cmd.env(key, home); }
+            else if let Some(v) = env::var_os(key) { cmd.env(key, v); }
         }
         if let Some(home) = home_override {
-            for key in [
-                "TMPDIR", "TMP", "TEMP", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
-            ] {
-                cmd.env(key, home);
-            }
+            for key in ["TMPDIR", "TMP", "TEMP", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"] { cmd.env(key, home); }
         }
-        if let Some(v) = env::var_os("SystemRoot") {
-            cmd.env("SystemRoot", v);
-        }
+        if let Some(v) = env::var_os("SystemRoot") { cmd.env("SystemRoot", v); }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -134,13 +125,17 @@ impl Sidecar {
                 if let Some(home) = home_override { cmd.env(key, home); }
                 else if let Some(value) = env::var_os(key) { cmd.env(key, value); }
             }
+            crate::win32_job::configure_helper(&mut cmd);
             cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
         let (hello, nonce) = p.hello()?;
         let handshake = Duration::from_secs(if cfg!(windows) { 35 } else { 15 });
         remaining(deadline, handshake)?;
+        let child = cmd.spawn().map_err(|_| FAILED)?;
         let mut owned = OwnedChild {
-            child: cmd.spawn().map_err(|_| FAILED)?, drains: Vec::new(),
+            #[cfg(windows)]
+            _job: crate::win32_job::Job::attach(&child),
+            child, drains: Vec::new(),
             stop: sidecar_log::Stop::default(), bridge: None, ready: false,
         };
         let stdout = owned.child.stdout.take().ok_or(FAILED)?;
@@ -154,7 +149,8 @@ impl Sidecar {
         })?);
         // Newly created empty stdin pipe, only one short write is ever made to it.
         owned.child.stdin.as_mut().ok_or(FAILED)?.write_all(hello.as_bytes()).map_err(|_| FAILED)?;
-        let frame = rx.recv_timeout(remaining(deadline, handshake)?).map_err(|_| FAILED)??;
+        let frame = rx.recv_timeout(remaining(deadline, handshake)?).map_err(|err|
+            if err == mpsc::RecvTimeoutError::Timeout { crate::ipc_policy::IPC_TIMEOUT } else { FAILED })??;
         let boot = frame.verify(&p, &nonce)?;
         Ok(Self { child: Mutex::new(Some(owned)), transport: std::sync::Arc::new(IpcTransport::new(boot)?) })
     }
@@ -178,9 +174,7 @@ impl Sidecar {
         Ok(&self.transport)
     }
 
-    pub fn verify(&self) -> Result<Identity, &'static str> {
-        self.verify_before(Instant::now() + Duration::from_secs(3))
-    }
+    pub fn verify(&self) -> Result<Identity, &'static str> { self.verify_before(Instant::now() + Duration::from_secs(3)) }
 
     fn verify_before(&self, deadline: Instant) -> Result<Identity, &'static str> {
         if !self.is_alive() { return Err(FAILED); }
@@ -206,7 +200,11 @@ fn read_parent(stdout: impl Read, tx: mpsc::SyncSender<Result<protocol::ParentFr
     let mut frame = Vec::new();
     let parsed = match (&mut stdout).take(4097).read_until(b'\n', &mut frame) {
         Ok(_) if frame.len() <= 4096 && frame.last() == Some(&b'\n') => {
-            serde_json::from_slice::<protocol::ParentFrame>(&frame).map_err(|_| "identity_mismatch")
+            serde_json::from_slice::<protocol::ParentFrame>(&frame).map_err(|_| match serde_json::from_slice::<serde_json::Value>(&frame) {
+                Ok(v) if v == serde_json::json!({"bootError":"busy"}) => "busy",
+                Ok(v) if v == serde_json::json!({"bootError":"denied"}) => "denied",
+                _ => "identity_mismatch",
+            })
         }
         Ok(0) | Err(_) => Err(FAILED),
         _ => Err("identity_mismatch"),

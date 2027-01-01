@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import type { Stats } from "node:fs";
+import { lstatSync, type Stats } from "node:fs";
 import { win32 } from "node:path";
 
 // Supply the Windows profile and CLR environment without inheriting executable or module search paths.
@@ -45,6 +45,7 @@ $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 $sid = $id.User.Value
 $isAdmin = [Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $attrs = [IO.File]::GetAttributes($path)
+if ($attrs -band [IO.FileAttributes]::ReparsePoint) { exit 4 }
 if ($attrs -band [IO.FileAttributes]::Directory) {
   $acl = [IO.Directory]::GetAccessControl($path)
 } else {
@@ -52,7 +53,19 @@ if ($attrs -band [IO.FileAttributes]::Directory) {
 }
 $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
 if ($private) {
-  if ($owner -ne $sid -and !($isAdmin -and $owner -eq "S-1-5-32-544")) { exit 2 }
+  if ($owner -ne $sid -and $owner -ne "S-1-5-32-544") { exit 2 }
+  if ($owner -eq "S-1-5-32-544" -and !$isAdmin) {
+    $isDir = ($attrs -band [IO.FileAttributes]::Directory) -ne 0
+    if ($isDir -and !$acl.AreAccessRulesProtected) { exit 2 }
+    $userFull = $false
+    foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+      if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) { continue }
+      if ($rule.IdentityReference.Value -notin @($sid,"S-1-5-18","S-1-5-32-544")) { exit 3 }
+      if ($rule.IdentityReference.Value -eq $sid -and (!$isDir -or !$rule.IsInherited) -and !($rule.PropagationFlags -band 2) -and
+          $rule.FileSystemRights -eq [Security.AccessControl.FileSystemRights]::FullControl) { $userFull = $true }
+    }
+    if (!$userFull) { exit 2 }
+  }
 } elseif ($owner -notin @($sid,"S-1-5-18","S-1-5-32-544")) { exit 2 }
 if ($mode -eq "harden") {
   if (!($attrs -band [IO.FileAttributes]::Directory) -or ($attrs -band [IO.FileAttributes]::ReparsePoint)) { exit 4 }
@@ -61,6 +74,7 @@ if ($mode -eq "harden") {
     if ($builtin -notin $trusted) { $trusted += $builtin }
   }
   $security = [Security.AccessControl.DirectorySecurity]::new()
+  if ($owner -ne $sid) { $security.SetOwner([Security.Principal.SecurityIdentifier]::new($sid)) }
   $security.SetAccessRuleProtection($true, $false)
   $inherit = [Security.AccessControl.InheritanceFlags]([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit)
   $full = [Security.AccessControl.FileSystemRights]::FullControl
@@ -72,7 +86,7 @@ if ($mode -eq "harden") {
   }
   [IO.Directory]::SetAccessControl($path, $security)
   $acl = [IO.Directory]::GetAccessControl($path)
-  if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $owner) { exit 3 }
+  if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid) { exit 3 }
   $granted = @()
   foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
     if ($rule.IsInherited -or $rule.AccessControlType -ne $allow -or $rule.IdentityReference.Value -notin $trusted -or
@@ -139,13 +153,20 @@ function runAcl(path: string, mode: "chain" | "1" | "0" | "harden") {
   const root = process.env.SystemRoot;
   if (!root || !/^[a-z]:\\[^.]+$/i.test(root)) throw new Error("Missing system root");
   const executable = win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const result = execFileSync(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None",
-    "-EncodedCommand", Buffer.from(aclQuery, "utf16le").toString("base64")], {
-    encoding: "utf8", windowsHide: true, timeout: 10_000, maxBuffer: 1024,
-    env: windowsSystemEnv(root, {
-      PIOS_ACL_PATH_B64: Buffer.from(path, "utf8").toString("base64"), PIOS_ACL_MODE: mode,
-    }),
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  if (result !== "valid") throw new Error("Unverified owner or ACL");
+  const helper = process.platform === "win32" ? process.env.PIOS_WIN_ACL_HELPER : undefined;
+  const env = windowsSystemEnv(root, { PIOS_ACL_PATH_B64: Buffer.from(path, "utf8").toString("base64"), PIOS_ACL_MODE: mode });
+  try {
+    if (helper) {
+      if (!win32.isAbsolute(helper) || !/^[a-z]:[\\/].+\.exe$/i.test(helper)) throw Error();
+      const st = lstatSync(helper);
+      if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1) throw Error();
+    }
+    const result = execFileSync(helper || executable, helper ? ["--win-acl"] : ["-NoLogo", "-NoProfile", "-NonInteractive",
+      "-InputFormat", "None", "-EncodedCommand", Buffer.from(aclQuery, "utf16le").toString("base64")], {
+      encoding: "utf8", windowsHide: true, timeout: helper ? 5_000 : 10_000, maxBuffer: 1024, env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    if (result === "valid") return;
+  } catch { /* Never forward child stderr, encoded arguments or paths. */ }
+  throw new Error("Unverified owner or ACL");
 }

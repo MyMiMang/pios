@@ -20,6 +20,8 @@ mod release_trial;
 mod session;
 mod sidecar;
 mod sidecar_log;
+#[cfg(windows)]
+mod win32_job;
 mod voice_local;
 mod sherpa_ffi;
 mod sherpa_voice;

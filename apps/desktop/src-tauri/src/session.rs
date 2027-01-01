@@ -1,5 +1,4 @@
-use crate::ipc_policy::IPC_RESTARTING;
-use crate::{protocol::Identity, sidecar::Sidecar, sidecar_log::Diagnostics, voice_local::{Mirror, StartTicket}};
+use crate::{ipc_policy::IPC_RESTARTING, protocol::Identity, sidecar::Sidecar, sidecar_log::Diagnostics, voice_local::{Mirror, StartTicket}};
 use serde_json::Value;
 use std::{
     path::Path,
@@ -93,10 +92,7 @@ impl Session {
         }
     }
 
-    pub fn invalidate_voice_window(&self) {
-        if let Ok(mut voice) = self.voice.lock() { voice.invalidate(); }
-    }
-
+    pub fn invalidate_voice_window(&self) { if let Ok(mut voice) = self.voice.lock() { voice.invalidate(); } }
     pub fn with_voice<T>(&self, op: impl FnOnce(&mut Mirror) -> Result<T>) -> Result<T> {
         let lifecycle = self.lifecycle.lock().map_err(|_| UNAVAILABLE)?;
         let Lifecycle::Running(owner) = &*lifecycle else { return Err(UNAVAILABLE); };
@@ -292,16 +288,16 @@ impl Supervisor {
     }
 }
 
-fn launch_initial<T>(
-    mut launch: impl FnMut(Instant) -> Result<T>, mut now: impl FnMut() -> Instant,
-    mut wait: impl FnMut(Duration) -> bool,
-) -> Result<T> {
+fn launch_initial<T>(mut launch: impl FnMut(Instant) -> Result<T>, mut now: impl FnMut() -> Instant,
+                     mut wait: impl FnMut(Duration) -> bool) -> Result<T> {
     let end = now() + START_LIMIT;
+    let mut last = UNAVAILABLE;
     let mut backoff = START_BACKOFF.into_iter();
     loop {
         let at = now();
         if at >= end { break; }
         match launch((at + START_ATTEMPT).min(end)) {
+            Err(code @ ("busy" | "ipc_timeout")) => last = code,
             Err(UNAVAILABLE) => (),
             result => return result,
         }
@@ -309,7 +305,7 @@ fn launch_initial<T>(
         let left = end.saturating_duration_since(now());
         if left.is_zero() || !wait(delay.min(left)) { break; }
     }
-    Err(UNAVAILABLE)
+    Err(last)
 }
 
 fn supervise_with(
@@ -480,6 +476,15 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap(), Some(false));
     }
 
+    #[test]
+    fn startup_preserves_reason() {
+        for code in ["denied", "identity_mismatch", "busy", "ipc_timeout"] {
+            let mut n = 0;
+            let result = launch_initial::<()>(|_| { n += 1; Err(if n == 1 { code } else { UNAVAILABLE }) }, Instant::now, |_| true);
+            assert_eq!(result, Err(code));
+            assert_eq!(n, if matches!(code, "busy" | "ipc_timeout") { 7 } else { 1 });
+        }
+    }
     #[test]
     fn startup_backs_off_through_the_last_attempt_and_then_stops() {
         for succeeds in [true, false] {

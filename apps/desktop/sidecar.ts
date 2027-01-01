@@ -4,6 +4,12 @@ import { isHex32, isValidUpdateTxId, PRODUCT_MANIFEST as product, type ParentFra
 import { type Fixture } from "../../packages/platform/src/index.ts";
 import { proof } from "../../packages/platform/src/proof.ts";
 
+function bootFailure(error: unknown) {
+  if (!(error instanceof Error)) return;
+  if (/Writer unavailable|Lock instance mismatch/.test(error.message)) return "busy";
+  if (/Unverified owner or ACL|Unsafe owner or permissions|Refusing to adopt existing data|Protected path|Link denied|Noncanonical path|Unsafe path component|Invalid path|Product path denied/.test(error.message)) return "denied";
+}
+
 /** The parent keeps stdin open for the whole session. Nothing is printed on an interactive launch. */
 export async function runSidecar(fixture?: Fixture) {
   if (process.stdin.isTTY || process.stdout.isTTY) throw new Error("Private pipe required");
@@ -11,7 +17,7 @@ export async function runSidecar(fixture?: Fixture) {
   const deadline = setTimeout(() => process.stdin.destroy(), 5_000);
   let session: Pick<Awaited<ReturnType<typeof startHost>>, "bootstrap" | "close"> | undefined;
   let received = "";
-  let stopping = false;
+  let stopping = false, sent = false;
   const broken = () => process.stdin.destroy();
   const stop = () => { stopping = true; process.stdin.destroy(); };
   process.stdout.once("error", broken);
@@ -34,9 +40,16 @@ export async function runSidecar(fixture?: Fixture) {
         bootstrap: session.bootstrap, parentProof: proof(session.bootstrap, "parent", "pipe", nonce),
       };
       process.stdout.write(JSON.stringify(frame) + "\n");
+      sent = true;
     }
     if (!session) throw new Error("Missing parent frame");
   } catch (error) {
+    const bootError = !sent && bootFailure(error);
+    if (bootError) {
+      process.stdout.write(JSON.stringify({ bootError }) + "\n");
+      process.exitCode = 1;
+      return;
+    }
     if (!(stopping && session && (error as NodeJS.ErrnoException | null)?.code === "ERR_STREAM_PREMATURE_CLOSE")) {
       throw error;
     }
