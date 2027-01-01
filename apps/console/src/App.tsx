@@ -10,6 +10,7 @@ import { ChannelDirectory } from "./components/ChannelDirectory.ts";
 import { ChatMediaProvider } from "./components/ChatMediaContext.tsx";
 import { RoleAvatarProvider } from "./components/RoleAvatarContext.tsx";
 import type { ModelsTopSegment } from "./components/SettingsModelsPanel.tsx";
+import { SystemLifecycleBanner } from "./components/SystemLifecycleBanner.tsx";
 import { useConsoleApp } from "./state/useConsoleApp.ts";
 import { useOrcaWorkbenchLayout } from "./state/useOrcaWorkbenchLayout.ts";
 import { useWorkbenchContextMenu } from "./state/useWorkbenchContextMenu.ts";
@@ -173,6 +174,7 @@ export function App() {
     const gateState = app.gate.state === "ready" ? "checking" : app.gate.state;
     return (
       <>
+        <SystemLifecycleBanner lifecycle={app.effectiveSystemLifecycle} dismissedKey={app.dismissedRollbackKey} onDismiss={app.dismissRollbackBanner} />
         <Suspense fallback={<section className="gate-shell" data-state={gateState === "remote_pair" ? "checking" : gateState} aria-busy="true" />}>
           <StartupGate state={gateState} remoteInfo={app.gate.state === "remote_pair" ? app.gate.remoteInfo : undefined} reason={app.gate.state === "remote_pair" ? app.gate.reason : undefined} onRetry={() => void app.verifyHost()} />
         </Suspense>
@@ -264,7 +266,7 @@ export function App() {
         {app.settingsOpen ? (
           <Suspense fallback={VIEW_FALLBACK}>
             <SettingsWorkbench
-              isDemo={isDemo} activeTab={app.settingsTab} initialModelsSubTab={modelsSubTabPref}
+              isDemo={isDemo} activeTab={app.settingsTab} initialModelsSubTab={modelsSubTabPref} systemLifecycle={app.systemLifecycle}
               remoteSession={remoteSession} remoteTransport={app.gate.transport.remote ?? null} onShowToast={app.showToast}
               settings={data.settings} runtimeView={data.runtimeView} cliStatus={app.modelWorkbench.cliStatus}
               modelActions={app.modelWorkbench} toolPolicy={data.toolPolicy} toolCapabilities={data.toolCapabilities}
@@ -308,7 +310,7 @@ export function App() {
                 } : undefined}
               />
             </Suspense>
-
+            <SystemLifecycleBanner lifecycle={app.effectiveSystemLifecycle} dismissedKey={app.dismissedRollbackKey} onDismiss={app.dismissRollbackBanner} />
             <div className="orca-workbench">
               {ws.sidebarOpen && (
                 <Suspense fallback={null}>

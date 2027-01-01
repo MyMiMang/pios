@@ -3,7 +3,7 @@ import type {
   BusinessCommand, BusinessReply, ChannelTestResult, CliChannelKind, CliStatus, CompanyCommand,
   CompanySetup, ConsoleSnapshot, DepartmentId, DiscoveryResult, EventPage, Identity, InboxMessage,
   MessageId, MessageInput, MessageResult, MissionId, ModelPick, ModelRef, PageSummary, RoleId,
-  RunId, RuntimeQuotaRefreshResult, RuntimeView, SettingsChange, StreamPage, ToolSwitches,
+  RunId, RuntimeQuotaRefreshResult, RuntimeView, SettingsChange, StreamPage, SystemLifecycleState, ToolSwitches,
 } from "@pios/contracts";
 import { connect } from "../handshake.ts";
 import { createFastMessageSubmitter } from "./client-optimistic.ts";
@@ -368,6 +368,7 @@ export function createHostTransport(
         ...(waitMs !== undefined ? { waitMs } : {}),
       });
     },
+    getSystemLifecycleStatus: (): Promise<SystemLifecycleState> => callBusiness({ kind: "system.lifecycle.status" }),
     async messageResult(messageId: MessageId): Promise<MessageResult> {
       const res = await callBusiness({ kind: "message.result", messageId });
       aux.state.messageResults[messageId] = res;
@@ -503,8 +504,9 @@ export async function bootstrapConsoleHost(
   try {
     const identity: Identity = await connect(((cmd: "verify_sidecar") => invoke(cmd)) as Parameters<typeof connect>[0]);
     return { state: "ready", identity, transport: createHostTransport(invoke, { topology: "desktop" }) };
-  } catch {
-    return { state: "blocked" };
+  } catch (err) {
+    const parsed = parseRawInvokeError(err);
+    return { state: "blocked", errorCode: parsed.code, ...(parsed.retryAfterMs !== undefined ? { retryAfterMs: parsed.retryAfterMs } : {}) };
   }
 }
 

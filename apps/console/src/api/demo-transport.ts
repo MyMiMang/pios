@@ -1,7 +1,4 @@
-import type {
-  ApiDiscoveryInput, ArtifactId, ArtifactSummary, CliChannelKind, CompanyCommand, CompanyEventEnvelope, CompanySetup,
-  MissionId, ModelPick, ModelRef, RoleId, RoleView, SegmentId, SettingsChange, VersionId,
-} from "@pios/contracts";
+import { defaultSystemLifecycleState, type ApiDiscoveryInput, type ArtifactId, type ArtifactSummary, type CliChannelKind, type CompanyCommand, type CompanyEventEnvelope, type CompanySetup, type MissionId, type ModelPick, type ModelRef, type RoleId, type RoleView, type SegmentId, type SettingsChange, type SystemLifecycleState, type VersionId } from "@pios/contracts";
 import { channelName, findChannelModel, formatFullModelDisplay } from "./catalog.ts";
 import {
   applyCancelMission, applyPauseMission, applyRestoreMission, applyResumeMission, applySubmitMessage,
@@ -555,6 +552,7 @@ export function createDemoTransport(
       state = { ...state, allPaused: false, snapshot: { ...state.snapshot, missions: nextMissions }, scenes: nextScenes };
       return state;
     },
+    async getSystemLifecycleStatus(): Promise<SystemLifecycleState> { return defaultSystemLifecycleState(true); },
     async loadScenario(scenario) {
       cliSim.clearAll();
       toolsAdminSim.resetBodies();

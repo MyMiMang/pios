@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   CliChannelKind, CompanyEventEnvelope, EventPage, Identity, RunId, StageCardFrame,
-  StreamFrame, ToolTraceFrame, WorkFrame,
+  StreamFrame, SystemLifecycleState, ToolTraceFrame, WorkFrame,
 } from "@pios/contracts";
-import { isConsoleApiError } from "../api/ipc-errors.ts";
+import { isConsoleApiError, type ConsoleErrorCode } from "../api/ipc-errors.ts";
+import { deriveEffectiveSystemLifecycle, EXPECTED_RESTART_GRACE_MS, isLifecycleExpectingRestart, resolveRecoveredToast, shouldSuppressStartupGateBlocked } from "../api/system-lifecycle-format.ts";
 import type { ConsoleTransport, StreamDraft } from "../api/types.ts";
 import type { ActiveHostActionsByRun } from "../api/voice-control.ts";
-import { createLiveSyncMachine, type LiveSyncMachine } from "./live-sync-machine.ts";
+import { createLiveSyncMachine, type LiveSyncMachine, type LiveSyncPhase } from "./live-sync-machine.ts";
 import {
   emitVoiceModeStreamFrame, emitVoiceModeStreamLost, registerVoiceModeTransport,
 } from "./useVoiceModeFrames.ts";
@@ -58,6 +59,7 @@ export interface StreamRecoveryExecutionParams {
   readonly onReconcile: (events?: readonly CompanyEventEnvelope[]) => Promise<number>;
   readonly onIncrementalRecover?: (meta: IncrementalRecoveryMeta) => Promise<number | void>;
   readonly onFullResync?: (reason: LiveResyncReason, meta: FullResyncMeta) => Promise<number>;
+  readonly onSystemLifecycleRefresh?: () => Promise<void>;
   readonly isCancelled?: () => boolean;
 }
 
@@ -82,6 +84,9 @@ export async function executeStreamRecovery(params: StreamRecoveryExecutionParam
       ? await params.onFullResync(params.reason, meta)
       : (params.initialized ? await params.onReconcile() : 0);
     if (typeof nextCursor === "number" && nextCursor > 0) params.setEventCursor(nextCursor);
+    if (params.bootChanged && params.onSystemLifecycleRefresh && !params.isCancelled?.()) {
+      try { await params.onSystemLifecycleRefresh(); } catch { /* Follow-up poll will recover. */ }
+    }
     return { mode: "full", skipCurrentFrames: true };
   }
 
@@ -148,8 +153,13 @@ interface HostLiveSyncParams {
   readonly onToolTrace?: (frame: ToolTraceFrame) => void;
   readonly onWorkProgress?: (frame: WorkFrame) => void;
   readonly onStageCard?: (frame: StageCardFrame) => void;
+  readonly onSystemLifecycle?: (lifecycle: SystemLifecycleState) => void;
+  readonly onSystemLifecycleRefresh?: () => Promise<void>;
   readonly onHostActionsChange?: (activeByRun: ActiveHostActionsByRun) => void;
 }
+
+export const extractLatestSystemLifecycle = (frames: readonly StreamFrame[]): SystemLifecycleState | null =>
+  frames.reduce<SystemLifecycleState | null>((acc, f) => (f.kind === "system.lifecycle" ? f.lifecycle : acc), null);
 
 export function applyHostActionFrame(activeByRun: Map<RunId, Set<string>>, frame: StreamFrame): boolean {
   if (frame.kind === "host.action") {
@@ -341,6 +351,7 @@ export function useHostLiveSync(params: HostLiveSyncParams): readonly StreamDraf
           streamCursor = page.nextCursor;
 
           if (recoveryReason) {
+            const latestLifecycle = extractLatestSystemLifecycle(page.frames);
             const outcome = await executeStreamRecovery({
               reason: recoveryReason, bootChanged, outageDurationMs: recovery.outageDurationMs,
               initialized: initializedRef.current, drafts, flushDrafts: flush, clearHostActions,
@@ -350,8 +361,13 @@ export function useHostLiveSync(params: HostLiveSyncParams): readonly StreamDraf
               onReconcile: events => cbRef.current.onReconcile(events),
               ...(cbRef.current.onIncrementalRecover ? { onIncrementalRecover: m => cbRef.current.onIncrementalRecover!(m) } : {}),
               ...(cbRef.current.onFullResync ? { onFullResync: (r, m) => cbRef.current.onFullResync!(r, m) } : {}),
+              ...(cbRef.current.onSystemLifecycleRefresh ? { onSystemLifecycleRefresh: () => cbRef.current.onSystemLifecycleRefresh!() } : {}),
               isCancelled: () => cancelled,
             });
+            if (latestLifecycle) cbRef.current.onSystemLifecycle?.(latestLifecycle);
+            if (!bootChanged && recovery.previousPhase === "restarting" && cbRef.current.onSystemLifecycleRefresh && !cancelled) {
+              try { await cbRef.current.onSystemLifecycleRefresh(); } catch { /* Follow-up poll will recover. */ }
+            }
             if (outcome.skipCurrentFrames) continue;
           }
 
@@ -379,6 +395,7 @@ export function useHostLiveSync(params: HostLiveSyncParams): readonly StreamDraf
               continue;
             }
             if (frame.kind === "stage.card") { stageCardRef.current?.(frame); continue; }
+            if (frame.kind === "system.lifecycle") { cbRef.current.onSystemLifecycle?.(frame.lifecycle); continue; }
             if (frame.kind === "voice.mode") { emitVoiceModeStreamFrame(page.bootId, frame); continue; }
             const draftKind = applyDraftStreamFrame(drafts, frame);
             if (draftKind) {
@@ -431,4 +448,45 @@ export function useHostLiveSync(params: HostLiveSyncParams): readonly StreamDraf
   }, [transport, identity, activeMachine]);
 
   return streams;
+}
+
+export function useSystemLifecycleGuard(opts: {
+  readonly transport: ConsoleTransport | null; readonly machine: LiveSyncMachine;
+  readonly showToast: (msg: string) => void; readonly startupRecovering: boolean;
+}) {
+  const { transport, machine, showToast, startupRecovering } = opts;
+  const [rawLifecycle, setRawLifecycle] = useState<SystemLifecycleState | null>(null);
+  const [liveSyncPhase, setLiveSyncPhase] = useState<LiveSyncPhase>(() => machine.getSnapshot().phase);
+  const [graceActive, setGraceActive] = useState(false);
+  const [dismissedRollbackKey, setDismissedRollbackKey] = useState<string | null>(null);
+  const st = useRef<{ raw: SystemLifecycleState | null; until: number | null; gTimer: number | null; rTimer: number | null; attempt: number; toastKey: string | null }>({ raw: null, until: null, gTimer: null, rTimer: null, attempt: 0, toastKey: null });
+  const clearT = (k: "gTimer" | "rTimer") => { if (st.current[k] !== null && typeof window !== "undefined") { window.clearTimeout(st.current[k]!); st.current[k] = null; } };
+  const clearGrace = useCallback(() => { clearT("gTimer"); st.current.until = null; setGraceActive(false); }, []);
+  const openGrace = useCallback((refresh = true) => {
+    if (!refresh && st.current.until !== null) return;
+    st.current.until = Date.now() + EXPECTED_RESTART_GRACE_MS; setGraceActive(true);
+    if (typeof window !== "undefined") { clearT("gTimer"); st.current.gTimer = window.setTimeout(() => { st.current.gTimer = null; setGraceActive(false); }, EXPECTED_RESTART_GRACE_MS); }
+  }, []);
+  const applyLifecycle = useCallback((next: SystemLifecycleState) => {
+    st.current.raw = next; setRawLifecycle(next);
+    if (isLifecycleExpectingRestart(next)) openGrace(true);
+    else if (next.phase === "recovered" || next.phase === "rolled_back" || next.phase === "idle") clearGrace();
+    const toast = resolveRecoveredToast(next, st.current.toastKey);
+    if (toast) { st.current.toastKey = toast.key; showToast(toast.message); }
+  }, [openGrace, clearGrace, showToast]);
+  const refreshLifecycle = useCallback(async (overrideTransport?: ConsoleTransport | null) => {
+    const t = overrideTransport ?? transport;
+    if (t?.getSystemLifecycleStatus) try { applyLifecycle(await t.getSystemLifecycleStatus()); } catch { /* retry later */ }
+  }, [transport, applyLifecycle]);
+  const resetStartupRetry = useCallback((dropGrace = false) => { clearT("rTimer"); st.current.attempt = 0; if (dropGrace) clearGrace(); }, [clearGrace]);
+  const handleStartupFailure = useCallback((errCode: ConsoleErrorCode | null | undefined, retryAfterMs: number | undefined, hasLoadedWorkbench: boolean, onRetry: () => void): boolean => {
+    if (!shouldSuppressStartupGateBlocked({ errorCode: errCode, hasLoadedWorkbench, lifecycle: st.current.raw, liveSyncPhase: machine.getSnapshot().phase, graceWindowUntilMs: st.current.until })) { resetStartupRetry(true); return false; }
+    openGrace(false); st.current.attempt += 1;
+    const delayMs = retryAfterMs ?? Math.min(3000, 900 * Math.min(st.current.attempt, 4));
+    if (typeof window !== "undefined") { clearT("rTimer"); st.current.rTimer = window.setTimeout(() => { st.current.rTimer = null; onRetry(); }, delayMs); }
+    return true;
+  }, [machine, openGrace, resetStartupRetry]);
+  useEffect(() => machine.subscribe(s => { setLiveSyncPhase(s.phase); if (s.phase === "restarting") openGrace(true); else if (s.phase === "connected" && !isLifecycleExpectingRestart(st.current.raw)) clearGrace(); }), [machine, openGrace, clearGrace]);
+  useEffect(() => () => { clearT("gTimer"); clearT("rTimer"); }, []);
+  return { rawLifecycle, dismissedRollbackKey, dismissRollback: setDismissedRollbackKey, applyLifecycle, refreshLifecycle, handleStartupFailure, resetStartupRetry, effectiveLifecycle: deriveEffectiveSystemLifecycle({ lifecycle: rawLifecycle, liveSyncPhase, inGraceWindow: graceActive, startupRecovering }) };
 }

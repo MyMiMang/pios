@@ -3,7 +3,7 @@ import {
   PRODUCT_MANIFEST as product, type CliStatus, type Company, type DepartmentId,
   type DepartmentMemoryView, type DepartmentView, type HostDriverStatus, type McpExtensionView,
   type MemoryId, type MemoryPartition, type MemoryView, type ModelPick, type PiSkillCatalog,
-  type PrivateScope, type RoleId, type RoleView, type RuntimeView, type SkillSummary, type ToolCapabilities,
+  type PrivateScope, type RoleId, type RoleView, type RuntimeView, type SkillSummary, type SystemLifecycleState, type ToolCapabilities,
   type ToolPolicy, type ToolSwitches,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "../api/learning-format.ts";
@@ -103,6 +103,7 @@ interface SettingsWorkbenchProps {
   readonly onOpenMemoryHub?: (() => void) | undefined;
   readonly remoteSession?: RemoteWebSession | null | undefined;
   readonly remoteTransport?: RemotePeerTransport | null | undefined;
+  readonly systemLifecycle?: SystemLifecycleState | null | undefined;
   readonly onShowToast?: ((msg: string) => void) | undefined;
 }
 
@@ -190,6 +191,7 @@ export function SettingsWorkbench({
   onOpenMemoryHub,
   remoteSession = null,
   remoteTransport = null,
+  systemLifecycle = null,
   onShowToast,
 }: SettingsWorkbenchProps) {
   const [navQuery, setNavQuery] = useState("");
@@ -528,7 +530,7 @@ export function SettingsWorkbench({
             />
           )}
 
-          {effectiveTab === "about" && <SettingsAboutPanel />}
+          {effectiveTab === "about" && <SettingsAboutPanel systemLifecycle={systemLifecycle} />}
         </div>
       </div>
     </section>
