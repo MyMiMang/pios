@@ -66,13 +66,44 @@ pub fn read_error(err: std::io::Error) -> &'static str {
     } else { OFFLINE }
 }
 
+const MISMATCH: &str = "identity_mismatch";
+
+// The handshake never accepts unsigned business errors.
 pub fn check_busy(res: Response) -> Result<Response> {
-    if res.status().as_u16() != 503 { return Ok(res); }
+    match res.status().as_u16() {
+        200 => Ok(res),
+        503 => Err(status_error(503, res)),
+        _ => Err(MISMATCH),
+    }
+}
+
+pub fn check_business_status(res: Response) -> Result<Response> {
+    match res.status().as_u16() {
+        200 => Ok(res), // Caller still verifies headers and the signed payload.
+        status @ (400 | 408 | 413 | 503) => Err(status_error(status, res)),
+        // Includes 401/403/409: auth, origin and replay failures must invalidate
+        // the voice connection rather than trust an unsigned business error.
+        _ => Err(MISMATCH),
+    }
+}
+
+fn status_error(status: u16, reader: impl Read) -> &'static str {
+    #[derive(serde::Deserialize)]
+    struct ErrorBody { code: String }
+
     let mut body = Vec::new();
-    res.take(4097).read_to_end(&mut body).map_err(read_error)?;
-    if body.len() <= 4096 && serde_json::from_slice::<serde_json::Value>(&body).is_ok_and(|v| v["code"] == IPC_BUSY) {
-        Err(IPC_BUSY)
-    } else { Err("identity_mismatch") }
+    if reader.take(4097).read_to_end(&mut body).is_err() || body.len() > 4096 {
+        return MISMATCH;
+    }
+    // Struct deserialization alone also accepts positional JSON arrays.
+    if body.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') { return MISMATCH; }
+    let Ok(error) = serde_json::from_slice::<ErrorBody>(&body) else { return MISMATCH; };
+    match (status, error.code.as_str()) {
+        (400 | 413, "bad_request") | (413, "too_large") => "bad_request",
+        (408, IPC_TIMEOUT) => IPC_TIMEOUT,
+        (503, IPC_BUSY) => IPC_BUSY,
+        _ => MISMATCH,
+    }
 }
 
 #[cfg(test)]
@@ -117,6 +148,54 @@ mod tests {
     fn make(listener: &TcpListener, id: &str) -> IpcTransport {
         let boot = Bootstrap::for_listener(listener.local_addr().unwrap().port(), id);
         IpcTransport::new(boot).unwrap()
+    }
+
+    #[test]
+    fn unsigned_errors_are_bounded_and_status_specific() {
+        for (status, code, expected) in [
+            (400, "bad_request", "bad_request"), (413, "bad_request", "bad_request"),
+            (413, "too_large", "bad_request"), (408, IPC_TIMEOUT, IPC_TIMEOUT), (503, IPC_BUSY, IPC_BUSY),
+        ] {
+            let json = format!(r#"{{"ok":false,"code":"{code}"}}"#);
+            let boundary = format!("{json:<4096}");
+            assert_eq!(status_error(status, boundary.as_bytes()), expected);
+            for invalid in [format!("{boundary} "), format!("{json}x"), "{}".into(), format!(r#"["{code}"]"#),
+                format!(r#"{{"code":"unknown","code":"{code}"}}"#),
+                format!(r#"{{"code":"{}"}}"#, if status == 503 { IPC_TIMEOUT } else { IPC_BUSY }),
+            ] {
+                assert_eq!(status_error(status, invalid.as_bytes()), MISMATCH);
+            }
+        }
+    }
+
+    #[test]
+    fn dispatch_and_handshake_keep_separate_status_policies() {
+        for (status, code, expected) in [
+            (400, "bad_request", "bad_request"), (408, IPC_TIMEOUT, IPC_TIMEOUT),
+            (413, "too_large", "bad_request"), (503, IPC_BUSY, IPC_BUSY),
+            (401, "unauthorized", MISMATCH), (403, "origin_denied", MISMATCH),
+            (409, "replay", MISMATCH), (500, IPC_BUSY, MISMATCH), (200, IPC_BUSY, MISMATCH),
+        ] {
+            for handshake in [false, true] {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let pool = make(&listener, "27");
+                thread::scope(|scope| {
+                    scope.spawn(|| {
+                        let mut stream = accept(&listener);
+                        request(&mut stream);
+                        reply(&mut stream, status, &format!(r#"{{"code":"{code}"}}"#));
+                    });
+                    if handshake {
+                        let result = pool.verify(Duration::from_secs(3));
+                        assert_eq!(result.err(), Some(if status == 503 { IPC_BUSY } else { MISMATCH }));
+                    } else {
+                        let cmd = serde_json::json!({"kind":"runtime.view"});
+                        let err = pool.dispatch_until(&cmd, || true, None).err().unwrap();
+                        assert_eq!((err.code, err.unsent), (expected, false));
+                    }
+                });
+            }
+        }
     }
 
     #[test]
