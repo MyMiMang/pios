@@ -38,6 +38,7 @@ export type BridgeState = CompactionState & {
   processedResults: number;
   seenMessages: number;
   pseudoToolRetried: boolean;
+  unlistedToolRetried: boolean;
   fatalError: unknown;
   terminated: boolean;
   readOnlySteps: number;
@@ -52,7 +53,7 @@ export function createBridgeState(): BridgeState {
     compactionEnabled: false, compacting: false, compacted: false, compactionFailed: false,
     pendingOverflow: undefined, overflowRetryCount: 0, vendorTurns: new WeakMap(),
     dialog: null, toolImages: new Map(), foldedUntilIndex: 0, turn: 0, lastTurn: null, processedResults: 0, seenMessages: 0,
-    pseudoToolRetried: false, fatalError: undefined, terminated: false,
+    pseudoToolRetried: false, unlistedToolRetried: false, fatalError: undefined, terminated: false,
     readOnlySteps: 0, lastReadOnlySignature: null, repeatedReadOnly: 0, reminderPending: false, reminderCount: 0,
   };
 }
@@ -344,7 +345,7 @@ export function deferAcceptedDialog(state: BridgeState, io: AdapterIO): void {
       !io.deferDialogCommit || io.terminal() || io.contextFingerprint === undefined) return;
   const publish = prefix.publish, contextFingerprint = io.contextFingerprint;
   // Image turns end the old prefix epoch: never cache live screenshots as a conversation prefix.
-  if (!lastWireDialog || state.layoutChanged || state.imageSeen || lastTurn.truncated) {
+  if (state.unlistedToolRetried || !lastWireDialog || state.layoutChanged || state.imageSeen || lastTurn.truncated) {
     io.deferDialogCommit(() => publish(null));
     return;
   }
@@ -443,9 +444,9 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
         }
 
         const canRetryPseudo = turnIo.tools.length > 0 && !state.pseudoToolRetried && state.turn + 1 < MAX_MODEL_CALLS;
-        let apiTurn: ApiTurn;
+        const unlisted = (turn: ApiTurn) => turn.calls.some(call => !turnIo.tools.some(tool => tool.name === call.name));
+        let apiTurn: ApiTurn, buffered = "";
         if (canRetryPseudo) {
-          let buffered = "";
           let flushed = false;
           let matchedPseudo = false;
           const bufferedIo: AdapterIO = {
@@ -470,14 +471,24 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
             appendAssistantTurn(kind, state.dialog, apiTurn);
             appendUserMessage(kind, state.dialog, PSEUDO_TOOL_RETRY_PROMPT);
             apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, projected(), state.turn);
-          } else if (!flushed && buffered) {
-            turnIo.delta(buffered);
           }
         } else {
           apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, projected(), state.turn);
         }
+        if (unlisted(apiTurn)) {
+          if (ctx.oneShot || ctx.target?.kind !== "chat" || !turnIo.tools.length || state.unlistedToolRetried || state.turn + 1 >= MAX_MODEL_CALLS)
+            throw new RuntimeError("tool_denied", "denied");
+          buffered = "";
+          state.unlistedToolRetried = true;
+          state.turn++;
+          // Reject the entire batch before the SDK sees any calls. Pair every wire id, including listed siblings.
+          const text = JSON.stringify({ ok: false, error: "tool_not_available",
+            message: "本批包含未开放的工具，所有调用均未执行。请只使用当前目录内的工具、直接作答或用已开放的转交工具升级给大脑。" });
+          continueDialog(turnIo, state.dialog, apiTurn, apiTurn.calls.map(() => ({ text })), state.toolImages);
+          apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, projected(), state.turn);
+        }
         if (apiTurn.calls.length > 0) {
-          if (ctx.oneShot || !apiTurn.calls.every(call => turnIo.tools.some(tool => tool.name === call.name))) {
+          if (ctx.oneShot || unlisted(apiTurn)) {
             throw new RuntimeError("tool_denied", "denied");
           }
           for (const call of apiTurn.calls) {
@@ -485,6 +496,7 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
           }
         }
 
+        if (buffered) turnIo.delta(buffered);
         if (apiTurn.truncated) {
           const continued = await continueTruncatedText(ctx, mergedSignal, turnIo, projected(), apiTurn, state.turn);
           apiTurn = continued.result;

@@ -27,7 +27,7 @@ import { asText, cleanBrowserText, formatCaughtToolError, safeErrorText, sanitiz
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import type { RepoQueueService } from "./repo-queue.ts";
 import {
-  EXECUTIVE_TOOL_DEFINITIONS, EXECUTIVE_TOOL_NAMES, invokeExecutiveTool, type ExecutiveControlCallbacks,
+  EXECUTIVE_TOOL_DEFINITIONS, EXECUTIVE_TOOL_NAMES, FRONT_MISSION_CONTROL, invokeExecutiveTool, type ExecutiveControlCallbacks,
 } from "./executive-tools.ts";
 import { HEAD_TOOL_DEFINITIONS, HEAD_TOOL_NAMES, invokeHeadTool } from "./head-tools.ts";
 import { executeGuardedHost, type GuardedHostCall, type GuardedHostContext, type GuardedHostOverlay } from "./host-action-executor.ts";
@@ -190,7 +190,7 @@ export function createChatTools(
       if (d.name === hostAppDefinition.name) return host && (process.platform === "darwin" || process.platform === "win32");
       if (d.name.startsWith("pi.host.")) return host;
       return true;
-    }));
+    }).map(d => front && d.name === FRONT_MISSION_CONTROL.name ? FRONT_MISSION_CONTROL : d));
   }
   const specialistHostTools: readonly HostTool[] = Object.freeze([
     { ...PI_TERMINAL_TOOL_DEFINITION,

@@ -25,6 +25,24 @@ const schema = (properties: Obj, required: readonly string[] = []): Obj => ({
   type: "object", properties, required: [...required], additionalProperties: false,
 });
 
+const controlActions = ["resume", "pause", "restore", "cancel", "cancel_task", "retry_task", "resolve_incident", "confirm_effects", "respond_approval"];
+const controlFields = {
+  taskId: { type: "string", description: "任务 ID（cancel_task / retry_task 必填）" },
+  confirmWholeMission: { type: "boolean", description: "仅整盘取消项目使用，必须显式传 true" },
+  targetApprovalId: { type: "string", description: "审批卡 ID（来自 pi.mission.inspect 返回的 pendingApprovals[].id；respond_approval 必填）" },
+  decision: { type: "string", enum: ["approve", "reject", "answer"] },
+  note: { type: "string" },
+};
+export const FRONT_MISSION_CONTROL: ToolDefinition = {
+  name: "pi.mission.control",
+  description: "项目操作：pause 暂停、restore 恢复误取消项目、cancel_task 取消单个任务、cancel 取消整个项目（需 confirmWholeMission: true，禁止传 taskId）、retry_task 重试失败任务、respond_approval 应答审批卡。",
+  inputSchema: schema({
+    action: { type: "string", enum: controlActions.filter(action => !FRONT_LANE_BLOCKED_MISSION_CONTROL_ACTIONS.has(action)) },
+    projectId: { type: "string", description: "项目 ID（pause/restore/cancel/respond_approval 必填）" },
+    ...controlFields,
+  }, ["action"]),
+};
+
 export const EXECUTIVE_TOOL_DEFINITIONS: readonly ToolDefinition[] = Object.freeze([
   {
     name: "pi.missions.list",
@@ -46,16 +64,13 @@ export const EXECUTIVE_TOOL_DEFINITIONS: readonly ToolDefinition[] = Object.free
     inputSchema: schema({
       action: {
         type: "string",
-        enum: ["resume", "pause", "restore", "cancel", "cancel_task", "retry_task", "resolve_incident", "confirm_effects", "respond_approval"],
+        enum: controlActions,
       },
       projectId: { type: "string", description: "项目 ID（来自 pi.missions.list 返回的 id；resume/pause/restore/cancel/confirm_effects/respond_approval 必填）" },
-      taskId: { type: "string", description: "任务 ID（cancel_task / retry_task 必填）" },
-      confirmWholeMission: { type: "boolean", description: "仅整盘取消项目使用，必须显式传 true" },
+      ...controlFields,
       incidentId: { type: "string", description: "异常工单 ID（resolve_incident 必填）" },
       targetRunId: { type: "string", description: "运行记录 ID（来自 pi.mission.inspect 返回的 runsWithUnknownEffects[].id；confirm_effects 必填）" },
-      targetApprovalId: { type: "string", description: "审批卡 ID（来自 pi.mission.inspect 返回的 pendingApprovals[].id；respond_approval 必填）" },
-      decision: { type: "string", enum: ["approve", "reject", "answer"] },
-      note: { type: "string" },
+
     }, ["action"]),
   },
 ]);

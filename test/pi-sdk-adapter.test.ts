@@ -163,6 +163,43 @@ test("Pi SDK 适配器版本固定 1.10.0；直连会话支持流式吐字、纯
     async invoke() { assert.fail("Forbidden tool must never invoke"); },
     onDelta() {},
   }), /tool_denied/);
+  assert.equal(turnIndex, 2);
+});
+
+test("直聊误调目录外工具：整批不执行、逐 ID 回执，纠偏可直接回答或另起合法调用", async t => {
+  const h = environment(t, { runtime: { directPerform: createPiDirectPerform() } });
+  t.after(() => h.runtime.close());
+  const requests: Record<string, unknown>[] = [];
+  let useTool = false;
+  const mock = await server(t, (body, res) => {
+    requests.push(body);
+    if (requests.length === 1) {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      event(res, { choices: [{ delta: { content: "错误批次的暂存文字", tool_calls: [
+        { index: 0, id: "listed", function: { name: "department__view", arguments: "{}" } },
+        { index: 1, id: "outside", function: { name: "pi__bash", arguments: "{}" } },
+      ] }, finish_reason: "tool_calls" }] });
+      res.end("data: [DONE]\n\n");
+    } else if (requests.length === 2 && useTool) callTool(res, "department.view", {}, "fresh");
+    else chatReply(res, "状态已核对");
+  });
+  await configure(h.runtime, api(mock.url, "openai-compatible"));
+  for (useTool of [false, true]) {
+    requests.length = 0;
+    const { session, input } = turn(h, selection(), ["department.view"]);
+    const called: string[] = [], chunks: string[] = [];
+    const result = await session.execute({ ...input, onDelta(chunk) { chunks.push(chunk); },
+      async invoke(_ctx, name) { called.push(name); assert.equal(requests.length, 2); return { value: {} }; } });
+    assert.equal(result.text, "状态已核对");
+    assert.equal(chunks.join(""), result.text);
+    assert.deepEqual(called, useTool ? ["department.view"] : []);
+    assert.equal(requests.length, useTool ? 3 : 2);
+    const tail = array(requests[1]!.messages).slice(-3).map(obj);
+    assert.equal(tail[0]!.role, "assistant");
+    assert.deepEqual(array(tail[0]!.tool_calls).map(c => obj(c).id), ["listed", "outside"]);
+    assert.deepEqual(tail.slice(1).map(m => [m.role, m.tool_call_id]), [["tool", "listed"], ["tool", "outside"]]);
+    for (const m of tail.slice(1)) assert.equal(JSON.parse(String(m.content)).error, "tool_not_available");
+  }
 });
 
 test("Pi SDK 和运行时工具防线：可纠正的错误继续，取消、失效、熔断、鉴权和传输错误仍中止", async t => {

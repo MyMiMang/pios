@@ -6,13 +6,14 @@ import { CompanyError } from "@pios/company";
 import { createPiWorkspaceConfig } from "@pios/pi-adapter";
 import { toolFiles } from "@pios/platform";
 import { createToolKit } from "@pios/tools";
+import { briefSystemPolicy } from "../apps/desktop/brief-policies.ts";
 import { createChatApprovals } from "../apps/desktop/chat-approvals.ts";
 import { createChatTools } from "../apps/desktop/chat-tools.ts";
 import { evaluateFrontAutoEscalation, isFrontLane } from "../apps/desktop/front-lane-gate.ts";
 import { createLearning } from "../apps/desktop/learning.ts";
 import { createCompanyOrchestrator } from "../apps/desktop/orchestrator.ts";
 import { file, harness, project, rejects } from "./company-support.ts";
-import { api, chatReply, configure, environment, model, selection, server, turn } from "./runtime-support.ts";
+import { api, array, chatReply, configure, environment, model, obj, selection, server, turn } from "./runtime-support.ts";
 import { setup } from "./scenario.ts";
 
 test("前台默认和显式泳道都物理隐藏五种工具；即使全权限也在审批前拒绝旧工具和危险项目动作", async t => {
@@ -30,7 +31,20 @@ test("前台默认和显式泳道都物理隐藏五种工具；即使全权限�
   try {
     store.setFullAccess(store.fullAccessState().rev, true);
     for (const lane of [undefined, "front", "brain"] as const) {
-      const names = tools.chatDefinitionsFor(store.toolsPolicy(), { ...options, ...(lane ? { chatLane: lane } : {}) }).map(d => d.name);
+      const defs = tools.chatDefinitionsFor(store.toolsPolicy(), { ...options, ...(lane ? { chatLane: lane } : {}) });
+      const names = defs.map(d => d.name);
+      const policy = briefSystemPolicy({ role: { kind: "executive", title: "派司" }, target: "chat", lane, tools: true,
+        fullAccess: true, temporary: false, followup: false, completionReceipt: false, brainSupplement: false,
+        frontCanSupplement: false, hubDir: null, mailboxes: [] }, () => [], names);
+      for (const phrase of ["sqlite3 -readonly", "复用 Git/SSH"]) assert.equal(policy.includes(phrase), lane === "brain");
+      if (lane !== "brain") assert.match(policy, /前台没有终端命令和文件写改工具.*绝不调用目录外工具.*pi\.brain\.escalate.*pi\.standing\.route/);
+      const control = defs.find(d => d.name === "pi.mission.control")!;
+      const actions = array(obj(obj(control.inputSchema.properties).action).enum);
+      for (const action of ["resume", "resolve_incident", "confirm_effects"]) {
+        assert.equal(actions.includes(action), lane === "brain");
+        assert.equal(JSON.stringify(control).includes(action), lane === "brain");
+      }
+      assert(actions.includes("pause") && actions.includes("respond_approval"));
       for (const name of blocked) assert.equal(names.includes(name), lane === "brain", name);
       for (const name of ["pi.read", "pi.grep", "pi.mission.inspect", "pi.mission.control"]) assert(names.includes(name), name);
     }
