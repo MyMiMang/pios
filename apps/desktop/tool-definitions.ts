@@ -32,6 +32,13 @@ function add(name: RoleCommand["kind"] | "task.retry" | "task.reassign" | "task.
 add("department.view", "列出部门、负责人和在岗员工的简要资料。");
 add("mission.view", "查看本项目目标和部门任务进度。");
 add("task.view", "查看本部本次交办的员工工作和待审结果。");
+add("mission.origin_read", "按字符分页只读读取当前项目的老板原话（source）或项目补充（supplement）；按 UTF-16 安全边界切片并记录已读游标。",
+  {
+    target: choice("source", "supplement"),
+    supplementCursor: integer,
+    offsetChars: nonNegativeInteger,
+    maxChars: { type: "integer", minimum: 256, maximum: 24_000 },
+  }, []);
 add("skill.read", "按名称只读加载已安装技能的完整说明正文；传入 path 时读取该技能目录下的相对附属文件。",
   { name: string, path: string }, ["name"]);
 add("mission.open", "核实前提、保留已确认的硬约束；常设组用 department.reuse 与绑定的 workspaceDir，不另建临时组。按真实主路径写 acceptance；收到组长 blocker_ambiguous_spec 先复核再定界。部门 criteriaIds 并集须覆盖全部验收项；独立项目可省略未绑定的目录。调用后结束本轮。",

@@ -23,7 +23,8 @@ import { ownerCancelTask, ownerResolveIncident, ownerRetryTask, ownerSwitchModel
 import { routeStanding } from "./route-standing.ts";
 import type { RunControlResult, ApprovalRequest, DepartmentId, InTurnMessageReceipt, LearningPolicy, MessageId, MessageInput, MissionId, RunId, RunInput, SegmentId, TaskId } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, hasStaleApprovals, reconcileStaleApprovals, respondApproval } from "./approvals.ts";
-import { exportArtifact, metadata, readArtifactSegment, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
+import { canReadArtifact, exportArtifact, metadata, readArtifactSegment, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
+import { missionOriginReadCursors, readMissionOriginSegment } from "./origin-read.ts";
 import {
   assertRecoveryReplaySafe, beginRecoveryEffect, cancelMission, confirmEffects, finishRecoveryEffect, interruptForShutdown,
   markRecoveryTracking, markRunDrained, pauseMission, restoreMission, resumeMission,
@@ -343,7 +344,8 @@ export function services(base: Ledger) {
     createApproval: command((ledger, request: ApprovalRequest) => createApproval(ledger, request)),
     respondApproval: command(respondApproval), consumeApproval: command(consumeApproval),
     submitArtifact: bind(submitArtifact, "file"), reviseDeliverable: bind(reviseDeliverable, "file"),
-    verifyArtifact: command(verifyArtifact), readArtifactSegment: query(readArtifactSegment),
+    verifyArtifact: command(verifyArtifact), canReadArtifact: query(canReadArtifact), readArtifactSegment: query(readArtifactSegment),
+    readMissionOriginSegment: command(readMissionOriginSegment), missionOriginReadCursors: query(missionOriginReadCursors),
     exportArtifact: query(exportArtifact), getArtifact: query(metadata),
     listArtifacts: query(listArtifacts),
     settleModelRun: command(settleModelRun), getMessageResult: query(getMessageResult),

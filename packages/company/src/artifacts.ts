@@ -106,22 +106,36 @@ function alignedEnd(bytes: Uint8Array, start: number, offset: number) {
   return start;
 }
 
+function isAuthorizedArtifactReader(l: Ledger, actor: ReturnType<typeof currentRun>, info: ArtifactSummary): boolean {
+  if (actor.root?.id !== info.missionId || actor.run.target.kind === "chat") return false;
+  const source = info.taskId ? task(l, info.taskId) : null;
+  const author = run(l, info.runId);
+  return author.roleId === actor.owner.id ||
+    (actor.owner.kind === "executive" && actor.run.target.kind === "mission") ||
+    (actor.owner.kind === "head" && !!actor.task && !!source &&
+      (source.parentTaskId === actor.task.id || source.id === actor.task.id)) ||
+    (actor.owner.kind === "specialist" && actor.task?.depth === 2 && source?.depth === 2 &&
+      actor.task.parentTaskId === source.parentTaskId && actor.owner.departmentId === source.departmentId);
+}
+
+export function canReadArtifact(l: Ledger, actorRunId: RunId, artifactId: ArtifactId): boolean {
+  try {
+    const info = metadata(l, artifactId);
+    const actor = currentRun(l, actorRunId);
+    return isAuthorizedArtifactReader(l, actor, info);
+  } catch (error) {
+    if (error instanceof CompanyError && ["not_found", "conflict", "denied", "bad_request"].includes(error.code)) return false;
+    throw error;
+  }
+}
+
 export function readArtifactSegment(l: Ledger, actorRunId: RunId, artifactId: ArtifactId,
   offsetBytes = 0, maxBytes = 16_384): ArtifactSegment {
   input(Number.isSafeInteger(offsetBytes) && offsetBytes >= 0, "Invalid artifact offset");
   input(Number.isSafeInteger(maxBytes) && maxBytes >= 256 && maxBytes <= 65_536, "Invalid artifact page size");
   const info = metadata(l, artifactId);
   const actor = currentRun(l, actorRunId);
-  denyUnless(actor.root?.id === info.missionId && actor.run.target.kind !== "chat", "Artifact outside scope");
-  const source = info.taskId ? task(l, info.taskId) : null;
-  const author = run(l, info.runId);
-  const authorized = author.roleId === actor.owner.id ||
-    (actor.owner.kind === "executive" && actor.run.target.kind === "mission") ||
-    (actor.owner.kind === "head" && !!actor.task && !!source &&
-      (source.parentTaskId === actor.task.id || source.id === actor.task.id)) ||
-    (actor.owner.kind === "specialist" && actor.task?.depth === 2 && source?.depth === 2 &&
-      actor.task.parentTaskId === source.parentTaskId && actor.owner.departmentId === source.departmentId);
-  denyUnless(authorized, "Artifact outside scope");
+  denyUnless(isAuthorizedArtifactReader(l, actor, info), "Artifact outside scope");
   const bytes = exportArtifact(l, info.id);
   if (!isTextArtifact(info.mediaType)) {
     return { id: info.id, version: info.version, title: info.title, mediaType: info.mediaType,

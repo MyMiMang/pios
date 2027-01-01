@@ -90,6 +90,7 @@ export type RoleCommand = Readonly<
   | { kind: "task.handoff"; summary: string; done: readonly string[]; tested: readonly string[]; remaining: readonly string[]; nextStep: string }
   | { kind: "task.report"; result: ArtifactId }
   | { kind: "department.view" | "mission.view" | "task.view" }
+  | { kind: "mission.origin_read"; target?: "source" | "supplement"; supplementCursor?: number; offsetChars?: number; maxChars?: number }
   | { kind: "skill.read"; name: string; path?: string }
   | { kind: "artifact.submit"; artifact: ArtifactInput }
   | { kind: "artifact.revise"; parentId: ArtifactId; artifact: ArtifactInput }

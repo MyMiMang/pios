@@ -23,7 +23,7 @@ const longRateLimitMs = 60_000;
 const failureRank = (reason: string) => reason === "quota_exhausted" ? 3 : reason === "account_ineligible" ? 2 : reason === "rate_limited" ? 1 : 0;
 const restartAudited = new Set(["task.git_diff", "task.git_merge", "task.git_rollback"]);
 const continuationReads = new Set([
-  "department.view", "artifact.read", "task.inspect", "pi.read", "pi.find", "pi.grep", "pi.ls",
+  "department.view", "artifact.read", "mission.origin_read", "task.inspect", "pi.read", "pi.find", "pi.grep", "pi.ls",
   "workspace.list", "workspace.read", "workspace.diff", "text.count", "pi.team.status", "pi.runtime.status", "pi.diagnostics.recent",
 ]);
 const deliveryTools = new Set(["artifact.submit", "artifact.revise", "task.report", "mission.complete", "task.handoff", "task.request_decision"]);
@@ -245,7 +245,8 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>,
     const exception = outstanding.some(i => i.supervisorRoleId === head.effectiveOwnerRoleId &&
       i.taskId !== null && byId.get(i.taskId)?.parentTaskId === head.id);
     // A failed head still needs an explicit requeue. Supplements only wake idle supervisors.
-    const headHandoffPending = lastHeadRun?.state === "succeeded" && lastHeadRun.checkpoint?.kind === "handoff";
+    const headHandoffPending = lastHeadRun?.state === "succeeded" &&
+      (lastHeadRun.checkpoint?.kind === "handoff" || lastHeadRun.checkpoint?.kind === "host_handoff");
     const wakeHead = runnable(head) && (decided || headRetryPending || headHandoffPending || exception || (!executiveBusy && hasSupplement(head.id)));
     if (wakeHead) queue(head);
     if (occupied(head.id) || head.state === "running") continue;

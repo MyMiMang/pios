@@ -1,5 +1,6 @@
 import { isCliKind, type ChannelKind, type CliChannelKind, type Usage } from "./runtime.ts";
 
+export const HOST_HANDOFF_RATIO = 0.90;
 export type ContextWatermark = "safe" | "warning" | "critical";
 export type ContextUsageSource = "usage" | "estimated" | "unknown";
 export type ContextBudgetSpec = Readonly<{

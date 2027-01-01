@@ -100,6 +100,7 @@ function privateArgKeys(tool: string | undefined, args: TraceArgs): readonly str
     case "pi.terminal": return ["action", "terminalId", "name", "command", "cwd"];
     case "pi.read": case "pi.write": case "pi.edit": return ["path", "offset", "limit"];
     case "pi.attachment.read": return ["id", "offsetChars", "maxChars"];
+    case "mission.origin_read": return ["target", "supplementCursor", "offsetChars", "maxChars"];
     case "pi.memory_forget": return ["id"];
     case "pi.memory_recall": case "pi.memory_reflect": case "pi.memory_remember": return [];
     case "pi.mail.read": return ["accountId", "uid"];
@@ -152,6 +153,12 @@ function privatePreview(tool: string | undefined, args: TraceArgs | undefined, v
         typeof obj?.text === "string" ? obj.text.length : undefined);
       return typeof chars === "number" && Number.isSafeInteger(chars) && chars >= 0
         ? `已读取内容（共 ${chars} 字符，正文未写入轨迹）` : "已读取内容（正文未写入轨迹）";
+    }
+    case "mission.origin_read": {
+      const returned = typeof obj?.content === "string" ? obj.content.length : undefined;
+      const total = typeof obj?.totalChars === "number" && Number.isSafeInteger(obj.totalChars) ? obj.totalChars : undefined;
+      return returned !== undefined && total !== undefined
+        ? `已分段读取项目原件（本次 ${returned}/${total} 字符，正文未写入轨迹）` : "已分段读取项目原件（正文未写入轨迹）";
     }
     case "pi.write": return "已写入文件";
     case "pi.edit": return "已更新文件";

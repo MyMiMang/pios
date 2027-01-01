@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { CompanyError, type CompanyStore, type Disposition } from "../../packages/company/src/index.ts";
 import type { ContextBudgetSnapshot, ContextDiagnosticSummary, ContextHandoffNote, MissionTree, Run, TaskId } from "../../packages/contracts/src/index.ts";
 import { redactToolText, RuntimeError } from "../../packages/runtime/src/index.ts";
@@ -6,7 +7,79 @@ import type { WorkerWorktreesService, WorktreeWip } from "./worker-worktree.ts";
 
 const title = "阶段交接单", mediaType = "application/json";
 const controls = /[\p{Cc}\p{Cf}\p{Cs}]/u;
+const controlsGlobal = /[\p{Cc}\p{Cf}\p{Cs}]/gu;
 const nextFromWip = "先在当前工作树核对已有提交、未提交改动和草稿，再从第一个未完成的验收项继续；不重放副作用。";
+
+export type HostHandoffState = Readonly<{
+  text: string;
+  budget: ContextBudgetSnapshot;
+  toolConclusions: readonly string[];
+  successfulBusinessToolCount: number;
+}>;
+
+export type HandoffFrameHashInput = Readonly<{
+  taskFingerprint: string;
+  worktreeHead?: string | null;
+  dirtyFiles?: readonly string[];
+  draftCount: number;
+  originReadCursors?: Readonly<{ source: number; supplements: Readonly<Record<string, number>> }>;
+}>;
+
+export const isHandoffCheckpointKind = (kind?: string | null): boolean =>
+  kind === "handoff" || kind === "host_handoff";
+
+export function computeHandoffFrameHash(input: HandoffFrameHashInput): string {
+  const dirtyFiles = [...(input.dirtyFiles ?? [])].sort();
+  const cursors = input.originReadCursors;
+  const originHash = createHash("sha256").update(JSON.stringify({
+    source: cursors?.source ?? 0,
+    supplements: cursors ? Object.keys(cursors.supplements).sort().map(k => [k, cursors.supplements[k]]) : [],
+  })).digest("hex");
+  return createHash("sha256").update(JSON.stringify({
+    taskFingerprint: input.taskFingerprint,
+    worktreeHead: input.worktreeHead ?? "none",
+    dirtyFiles,
+    draftCount: input.draftCount,
+    originHash,
+  })).digest("hex");
+}
+
+export function computeTaskBriefFingerprint(store: CompanyStore, run: Run, tree?: MissionTree): string {
+  if (run.target.kind !== "task" || !run.missionId) return "none";
+  const taskId = run.target.taskId;
+  const resolvedTree = tree ?? store.getMissionTree(run.missionId);
+  const task = resolvedTree.tasks.find(t => t.id === taskId);
+  const prerequisites = resolvedTree.dependencies
+    .filter(d => d.dependent === taskId)
+    .map(d => {
+      const pre = resolvedTree.tasks.find(t => t.id === d.prerequisite);
+      return [d.prerequisite, pre?.state ?? null, pre?.resultArtifactId ?? null];
+    })
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const decisions = (resolvedTree.ownerDecisions ?? [])
+    .filter(d => d.outcome === "proceed")
+    .map(d => [d.id, d.selectedOptionId ?? null, d.resolvedAt ?? null])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  return createHash("sha256").update(JSON.stringify({
+    missionId: run.missionId,
+    epoch: run.missionEpoch,
+    taskId,
+    taskRev: run.targetRev,
+    goal: resolvedTree.root.goal,
+    hardConstraints: resolvedTree.root.hardConstraints,
+    title: task?.spec.title ?? "",
+    instructions: task?.spec.instructions ?? "",
+    criteriaIds: task?.criteriaIds ?? [],
+    reviewNote: task?.reviewNote ?? null,
+    supplementCursor: resolvedTree.supplements?.latestCursor ?? 0,
+    prerequisites,
+    decisions,
+  })).digest("hex");
+}
+
+function cleanHostNoteItem(value: string, max: number): string {
+  return redactToolText(value).replace(controlsGlobal, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
 
 function noteText(value: unknown, max: number): string {
   if (typeof value !== "string" || value.length > max || controls.test(value) || !value.trim())
@@ -44,6 +117,74 @@ export function executeTaskHandoff(store: CompanyStore, run: Run, args: Readonly
   } };
 }
 
+export function executeHostHandoff(
+  store: CompanyStore,
+  run: Run,
+  state: HostHandoffState,
+  worktrees?: WorkerWorktreesService,
+): Extract<Disposition, { type: "handoff" }> {
+  if (run.target.kind !== "task" || !run.missionId || run.missionEpoch === null ||
+      !["head", "specialist"].includes(store.getRoleVersion(run.roleVersionId).kind)) {
+    throw new CompanyError("denied", "仅运行中的组长和专员任务可宿主交棒");
+  }
+  const taskId = run.target.taskId;
+  const entry = worktrees?.forRun(run.id);
+  const synced = entry ? worktrees?.syncTaskBranch(taskId, `pios(handoff): ${taskId}`) : undefined;
+  if (entry && !synced) throw new CompanyError("conflict", "无法保存当前尝试的工作树");
+  const tree = store.getMissionTree(run.missionId);
+  const wip = inspectContinuationWip(worktrees, taskId);
+  const draftCount = tree.artifacts.filter(a =>
+    a.taskId === taskId && !(a.kind === "draft" && a.title === title && a.mediaType === mediaType)).length;
+  const originReadCursors = store.missionOriginReadCursors(run.missionId, run.missionEpoch, "task", taskId, run.targetRev);
+  const frameHash = computeHandoffFrameHash({
+    taskFingerprint: computeTaskBriefFingerprint(store, run, tree),
+    worktreeHead: synced?.commit ?? null,
+    dirtyFiles: wip?.dirtyFiles ?? [],
+    draftCount,
+    originReadCursors,
+  });
+  const percent = Math.round((state.budget.ratio ?? 0) * 100);
+  const conclusions = state.toolConclusions.slice(0, 16).map(line => cleanHostNoteItem(line, 220)).filter(Boolean);
+  const done = conclusions.slice(0, 10);
+  const note = parseContextHandoffNote({
+    summary: cleanHostNoteItem(`宿主安全点自动交棒（上下文使用率 ${percent}%，已完成 ${state.successfulBusinessToolCount} 项工具操作，已保存阶段现场）。`, 500),
+    done: done.length ? done : ["已完成阶段工具调用并保存当前现场"],
+    tested: [],
+    remaining: ["核对已保存工作树与阶段交接单，从剩余未完成项继续并完成交付"],
+    nextStep: nextFromWip,
+    ...(conclusions.length ? { toolConclusions: conclusions } : {}),
+  });
+  const artifact = store.submitArtifact(run.id, {
+    title,
+    kind: "draft",
+    mediaType,
+    content: JSON.stringify({
+      ...note,
+      ...(entry && synced ? { branch: entry.branch, commit: synced.commit, changedFiles: synced.changedFiles } : {}),
+      budget: state.budget,
+    } satisfies ContextHandoffNote),
+  });
+  store.verifyArtifact(artifact.id, { level: "checked" });
+  return {
+    type: "handoff",
+    artifactId: artifact.id,
+    trigger: "host_rotate",
+    phase: "rotating",
+    checkpoint: {
+      kind: "host_handoff",
+      trigger: "host_rotate",
+      phase: "rotating",
+      frameHash,
+      artifactId: artifact.id,
+      summary: note.summary,
+      nextStep: note.nextStep,
+      branch: entry?.branch ?? "none",
+      commit: synced?.commit ?? "none",
+      ...budgetFields(state.budget),
+    },
+  };
+}
+
 function budgetFields(budget?: Pick<ContextBudgetSnapshot, "usedTokens" | "budgetTokens" | "ratio" | "watermark" | "source">) {
   return { usedTokens: String(budget?.usedTokens ?? "unknown"), budgetTokens: String(budget?.budgetTokens ?? "unknown"),
     ratio: String(budget?.ratio ?? "unknown"), watermark: budget?.watermark ?? "safe", source: budget?.source ?? "unknown" };
@@ -71,7 +212,7 @@ function matchingTaskAttempt(candidate: Run, run: Run) {
 function lastDurableHandoff(tree: MissionTree, run: Run, id?: string) {
   // Recover a prior successful handoff if the new attempt overflowed before it could produce a newer note.
   const author = tree.runs.findLast(r => r.attempt < run.attempt && matchingTaskAttempt(r, run) && r.state === "succeeded" &&
-    r.checkpoint?.kind === "handoff" && r.checkpoint.artifactId && (!id || r.checkpoint.artifactId === id));
+    isHandoffCheckpointKind(r.checkpoint?.kind) && r.checkpoint?.artifactId && (!id || r.checkpoint.artifactId === id));
   return author ? handoffDraft(tree, author, author.checkpoint?.artifactId) : undefined;
 }
 
@@ -163,8 +304,8 @@ export function resolveContinuationContext(store: CompanyStore, run: Run,
         selectedOption: d.options.find(o => o.id === d.selectedOptionId), ownerAnswer: d.ownerAnswer, nextStep: d.nextStep,
         toolConclusions: draft.toolConclusions, instruction: "以老板最新拍板结论为准，不得盲目重放已被推翻的旧步骤；不授予工具权限。" } };
   }
-  const event = prior.state === "succeeded" && checkpoint && checkpoint.kind !== "handoff" ? recordedHandoff(store, prior, tree, taskId) : undefined;
-  const handoff = prior.state === "succeeded" && (checkpoint?.kind === "handoff" || !!event);
+  const event = prior.state === "succeeded" && checkpoint && !isHandoffCheckpointKind(checkpoint.kind) ? recordedHandoff(store, prior, tree, taskId) : undefined;
+  const handoff = prior.state === "succeeded" && (isHandoffCheckpointKind(checkpoint?.kind) || !!event);
   if (!overflow && !handoff) return null;
   const artifactId = checkpoint?.artifactId ?? (typeof event?.payload.artifactId === "string" ? event.payload.artifactId : undefined);
   const artifact = overflow

@@ -5,6 +5,7 @@ import { migrate, utcNow } from "./migrations.ts";
 import { services } from "./services.ts";
 
 export { MAX_HANDOFFS_PER_REV, type Disposition } from "./outputs.ts";
+export type { MissionOriginReadCursors, MissionOriginReadInput, MissionOriginSegment } from "./origin-read.ts";
 export { nextProactiveOccurrence, PROACTIVE_CLAIM_MS } from "./proactive.ts";
 export { CompanyError } from "./ledger.ts";
 export { utcNow } from "./migrations.ts";

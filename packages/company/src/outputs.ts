@@ -31,7 +31,13 @@ export type Disposition = Readonly<
   | { type: "complete" | "complete_direct"; result: ArtifactId }
   | { type: "yield" }
   | { type: "await_decision"; decisionId: string; artifactId: ArtifactId; checkpoint: Readonly<Record<string, string>> }
-  | { type: "handoff"; artifactId?: ArtifactId; checkpoint: Readonly<Record<string, string>> }
+  | {
+      type: "handoff";
+      artifactId?: ArtifactId;
+      checkpoint: Readonly<Record<string, string>>;
+      trigger?: "model" | "host_rotate";
+      phase?: "checkpoint" | "rotating" | "resumed" | "compacted";
+    }
   | { type: "finish"; result?: ArtifactId }
 >;
 
@@ -121,7 +127,7 @@ export function settleModelRun(l: Ledger, runId: RunId,
     selected.thinking === r.modelSnapshot.thinking && selected.fast === r.modelSnapshot.fast &&
     fast.requested === selected.fast && sent.provider === selected.provider && (!fast.dispatched || fast.requested),
   "Mismatched runtime receipt");
-  const { supplementThrough } = output;
+  const supplementThrough = decision.type === "handoff" ? null : output.supplementThrough;
   if (supplementThrough != null) {
     input(Number.isSafeInteger(supplementThrough) && supplementThrough > 0);
     requireThat(root && (r.target.kind === "mission" || task?.depth === 1) &&
@@ -181,7 +187,10 @@ export function settleModelRun(l: Ledger, runId: RunId,
     case "handoff": {
       requireThat(root && task && r.target.kind === "task" && (owner.kind === "head" || owner.kind === "specialist"),
         "Not an active task attempt");
-      const { artifactId } = decision;
+      const { artifactId, trigger, phase } = decision;
+      input(trigger === undefined || trigger === "model" || trigger === "host_rotate", "Invalid handoff trigger");
+      input(phase === undefined || phase === "checkpoint" || phase === "rotating" || phase === "resumed" || phase === "compacted",
+        "Invalid handoff phase");
       const handoffs = num(one(l, `SELECT COUNT(*) AS n FROM events WHERE kind='task.handoff' AND mission_id=?
         AND entity_type='task' AND entity_id=? AND entity_rev=? AND json_extract(payload_json,'$.epoch')=?`,
       root.id, task.id, task.rev, root.epoch), "n");
@@ -189,11 +198,30 @@ export function settleModelRun(l: Ledger, runId: RunId,
       if (artifactId !== undefined) requireThat(find(l, `SELECT 1 FROM artifacts
         WHERE id=? AND run_id=? AND task_id=? AND mission_id=? AND kind='draft'`, artifactId, r.id, task.id, root.id),
       "Handoff draft is not from this attempt");
-      change(l, "UPDATE runs SET checkpoint_json=? WHERE id=? AND state='running'", json(record(decision.checkpoint)), r.id);
+      const checkpoint = record(decision.checkpoint);
+      if (checkpoint.kind === "host_handoff" && checkpoint.frameHash) {
+        const previousHostHandoff = find(l, `SELECT checkpoint_json FROM runs
+          WHERE mission_id=? AND target_kind='task' AND target_id=? AND target_rev=? AND mission_epoch=?
+            AND state='succeeded' AND id!=? AND json_extract(checkpoint_json,'$.kind')='host_handoff'
+          ORDER BY attempt DESC LIMIT 1`,
+        root.id, task.id, task.rev, root.epoch, r.id);
+        if (previousHostHandoff) {
+          const prevCp = decode<Readonly<Record<string, string>>>(previousHostHandoff, "checkpoint_json");
+          if (prevCp.frameHash === checkpoint.frameHash) {
+            throw new CompanyError("circuit_open", "Zero-progress host handoff loop detected");
+          }
+        }
+      }
+      change(l, "UPDATE runs SET checkpoint_json=? WHERE id=? AND state='running'", json(checkpoint), r.id);
       change(l, "UPDATE tasks SET state='queued' WHERE id=? AND rev=? AND state='running'", task.id, task.rev);
       succeed(l, r);
-      emit(l, "task", task.id, task.rev, "task.handoff", "本次执行已保存交接，等待续跑", root.id,
-        { epoch: root.epoch, runId: r.id, artifactId: artifactId ?? null });
+      emit(l, "task", task.id, task.rev, "task.handoff", "本次执行已保存交接，等待续跑", root.id, {
+        epoch: root.epoch,
+        runId: r.id,
+        artifactId: artifactId ?? null,
+        ...(trigger !== undefined ? { trigger } : {}),
+        ...(phase !== undefined ? { phase } : {}),
+      });
       break;
     }
     case "finish":
