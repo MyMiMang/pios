@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { createServer, type ViteDevServer } from "vite";
 import type {
   ArtifactId, ChatRoutesView, CliStatus, DesktopStatus, ModelPick, RoleId,
@@ -16,30 +17,17 @@ import {
   stepHistoryBack, stepHistoryForward, summarizeCliQuotaForSidebar, type WorkbenchTab,
 } from "../apps/console/src/api/workbench-tabs.ts";
 import { mergeChatRoutePatch } from "../apps/console/src/state/useCoordinationState.ts";
+import { resolveResponsivePanelTransition } from "../apps/console/src/state/useOrcaWorkbenchLayout.ts";
 
 interface OrcaHarnessApi {
   readonly renderTopBar: (tabs: readonly WorkbenchTab[], activeId: WorkbenchTab["id"]) => string;
   readonly renderSidebar: (cliStatus: CliStatus | null) => string;
   readonly renderInspector: (
-    tab: "scene" | "files" | "desktop" | "config",
-    desktopStatus: DesktopStatus | null,
-    opts?: {
-      readonly workbenchTab?: WorkbenchTab;
-      readonly chatRoutesReady?: boolean;
-      readonly awaitingTakeoverRoleId?: RoleId;
-      readonly archiveFirstDept?: boolean;
-    },
+    tab: "scene" | "files" | "desktop" | "config", desktopStatus: DesktopStatus | null,
+    opts?: { readonly workbenchTab?: WorkbenchTab; readonly chatRoutesReady?: boolean; readonly awaitingTakeoverRoleId?: RoleId; readonly archiveFirstDept?: boolean },
   ) => string;
-  readonly renderSplitDiff: (
-    artifactId: ArtifactId | null,
-    opts?: { readonly importOnly?: boolean; readonly feedbackDisabled?: boolean },
-  ) => string;
-  readonly renderDualPicker: (
-    channels: readonly ChannelOption[],
-    current: ModelPick,
-    showSettingsLink: boolean,
-    disabled?: boolean,
-  ) => string;
+  readonly renderSplitDiff: (artifactId: ArtifactId | null, opts?: { readonly importOnly?: boolean; readonly feedbackDisabled?: boolean }) => string;
+  readonly renderDualPicker: (channels: readonly ChannelOption[], current: ModelPick, showSettingsLink: boolean, disabled?: boolean) => string;
   readonly sanitizeModelPick: (channels: readonly ChannelOption[], pick: ModelPick) => ModelPick;
   readonly renderChatRoutesCard: (routes: ChatRoutesView | null, busy?: boolean) => string;
   readonly renderSettingsWorkbench: (activeTab: "general" | "models" | "tools" | "skills" | "memory" | "about") => string;
@@ -182,35 +170,16 @@ export const renderInspector = (activeTab, desktopStatus, opts = {}) => {
 
 export const renderSplitDiff = (selectedArtifactId, opts = {}) => {
   const proj = opts.importOnly
-    ? {
-      ...demoProj,
-      artifacts: [],
-      importedFiles: [{
-        id: "imp-1", name: "需求说明.md", mediaType: "text/markdown", sizeBytes: 512,
-        importedAt: Date.now(), role: "reference",
-      }],
-    }
+    ? { ...demoProj, artifacts: [], importedFiles: [{ id: "imp-1", name: "需求说明.md", mediaType: "text/markdown", sizeBytes: 512, importedAt: Date.now(), role: "reference" }] }
     : demoProj;
   return renderToStaticMarkup(createElement(StageDocumentTab, {
-    isDemo: true,
-    data: proj,
-    mode: opts.importOnly ? "import" : "artifact",
-    artifactId: selectedArtifactId,
-    importId: opts.importOnly ? "imp-1" : null,
-    onClose: () => {},
+    isDemo: true, data: proj, mode: opts.importOnly ? "import" : "artifact",
+    artifactId: selectedArtifactId, importId: opts.importOnly ? "imp-1" : null, onClose: () => {},
     actions: {
-      showDiff: false,
-      busyKey: null,
-      feedbackDisabled: Boolean(opts.feedbackDisabled),
-      onSelectArtifact: () => {},
-      onToggleDiff: () => {},
-      onOpenRevise: () => {},
-      onExport: () => {},
-      onReadArtifact: async () => null,
-      onDiffArtifact: async () => null,
-      onReadImport: async () => null,
-      onRemoveImport: noopAsync,
-      onSendFeedback: async () => true,
+      showDiff: false, busyKey: null, feedbackDisabled: Boolean(opts.feedbackDisabled),
+      onSelectArtifact: () => {}, onToggleDiff: () => {}, onOpenRevise: () => {}, onExport: () => {},
+      onReadArtifact: async () => null, onDiffArtifact: async () => null, onReadImport: async () => null,
+      onRemoveImport: noopAsync, onSendFeedback: async () => true,
     },
   }));
 };
@@ -225,12 +194,8 @@ export const firstDemoHeadRoleId = demoProj.snapshot.departments[0]?.head.id ?? 
 
 export const renderChatRoutesCard = (routes, busy = false) =>
   renderToStaticMarkup(createElement(SettingsChatRoutesCard, {
-    channels: CHANNEL_CATALOG,
-    mainModel: demoProj.snapshot.executive.profile.modelRoute,
-    routes,
-    busy,
-    onSelectMainModel: () => {},
-    onSave: async () => true,
+    channels: CHANNEL_CATALOG, mainModel: demoProj.snapshot.executive.profile.modelRoute, routes, busy,
+    onSelectMainModel: () => {}, onSave: async () => true,
   }));
 
 export const renderSettingsWorkbench = (activeTab) =>
@@ -267,7 +232,35 @@ after(async () => { await server?.close(); });
 test("Theme boot defaults to Deep Carbon Dark unless light is explicitly saved", () => {
   const indexHtml = readFileSync(join(consoleRoot, "index.html"), "utf8");
   assert.match(indexHtml, /data-theme="dark"/);
-  assert.match(indexHtml, /saved === "dark" \|\| saved === "light" \|\| saved === "system" \? saved : "dark"/);
+  assert.match(indexHtml, /<script\s+src="\/theme-init\.js"><\/script>/);
+  const scriptTags = [...indexHtml.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+  assert.ok(scriptTags.length >= 2, "index.html should load external theme-init.js and app entry");
+  for (const [, attrs, body] of scriptTags) {
+    assert.match(attrs ?? "", /\bsrc=/i, "index.html must never contain inline <script> without src (CSP default-src 'self')");
+    assert.equal((body ?? "").trim(), "", "external <script> tags must not contain inline code");
+  }
+
+  const themeInitPath = join(consoleRoot, "public/theme-init.js");
+  assert.equal(existsSync(themeInitPath), true, "apps/console/public/theme-init.js must exist");
+  const themeInitSrc = readFileSync(themeInitPath, "utf8");
+  const runThemeInit = (opts: { saved?: string | null; throws?: boolean; prefersDark?: boolean }) => {
+    const dataset: Record<string, string> = { theme: "dark" };
+    const meta = { content: "dark" };
+    runInNewContext(themeInitSrc, {
+      localStorage: { getItem: (key: string) => { assert.equal(key, "pios-theme"); if (opts.throws) throw new Error("storage blocked"); return opts.saved ?? null; } },
+      window: { matchMedia: (query: string) => ({ matches: query === "(prefers-color-scheme: dark)" && Boolean(opts.prefersDark) }) },
+      document: { documentElement: { dataset }, querySelector: (sel: string) => (sel === 'meta[name="color-scheme"]' ? meta : null) },
+    });
+    return { dataset, metaContent: meta.content };
+  };
+
+  assert.deepEqual(runThemeInit({ saved: null }), { dataset: { theme: "dark", themePref: "dark" }, metaContent: "dark" });
+  assert.deepEqual(runThemeInit({ saved: "light" }), { dataset: { theme: "light", themePref: "light" }, metaContent: "light" });
+  assert.deepEqual(runThemeInit({ saved: "system", prefersDark: false }), { dataset: { theme: "light", themePref: "system" }, metaContent: "dark light" });
+  assert.deepEqual(runThemeInit({ saved: "system", prefersDark: true }), { dataset: { theme: "dark", themePref: "system" }, metaContent: "dark light" });
+  assert.deepEqual(runThemeInit({ saved: "sepia" }), { dataset: { theme: "dark", themePref: "dark" }, metaContent: "dark" });
+  assert.deepEqual(runThemeInit({ throws: true }), { dataset: { theme: "dark" }, metaContent: "dark" });
+
   const helpersSrc = readFileSync(join(consoleRoot, "src/state/console-helpers.ts"), "utf8");
   assert.match(helpersSrc, /\? raw : "dark"/);
   const tokensCss = readFileSync(join(consoleRoot, "src/styles/tokens.css"), "utf8");
@@ -275,6 +268,28 @@ test("Theme boot defaults to Deep Carbon Dark unless light is explicitly saved",
   assert.match(tokensCss, /--bg-canvas:\s*#111113/);
   assert.match(tokensCss, /--send-bg:\s*#F2F2F5/);
   assert.match(tokensCss, /--bg-canvas:\s*#FBFBF9/);
+});
+
+test("resolveResponsivePanelTransition restores auto-collapsed panels across wide -> narrow -> wide resize", () => {
+  const none = { sidebar: false, inspector: false };
+  // 1. Default wide open -> narrow collapses -> wide restores both (and same-side resize keeps state)
+  const wideDefault = { sidebarOpen: true, inspectorPrefOpen: true, inspectorWideOverride: false, autoCollapsed: none };
+  assert.deepEqual(resolveResponsivePanelTransition(false, false, wideDefault), wideDefault);
+  const narrowed = resolveResponsivePanelTransition(false, true, wideDefault);
+  assert.deepEqual(narrowed, { sidebarOpen: false, inspectorPrefOpen: false, inspectorWideOverride: false, autoCollapsed: { sidebar: true, inspector: true } });
+  assert.deepEqual(resolveResponsivePanelTransition(true, true, narrowed), narrowed);
+  assert.deepEqual(resolveResponsivePanelTransition(true, false, narrowed), { sidebarOpen: true, inspectorPrefOpen: true, inspectorWideOverride: false, autoCollapsed: none });
+
+  // 2. Manual wide sidebar collapse is preserved after narrow -> wide round-trip while inspector restores
+  const manualClosed = { sidebarOpen: false, inspectorPrefOpen: true, inspectorWideOverride: false, autoCollapsed: none };
+  const narrowedManual = resolveResponsivePanelTransition(false, true, manualClosed);
+  assert.deepEqual(narrowedManual.autoCollapsed, { sidebar: false, inspector: true });
+  assert.deepEqual(resolveResponsivePanelTransition(true, false, narrowedManual), { sidebarOpen: false, inspectorPrefOpen: true, inspectorWideOverride: false, autoCollapsed: none });
+
+  // 3. Temporarily opening then closing mobile drawers in narrow mode preserves pre-narrow restore intent
+  const drawerOpenedInNarrow = { ...narrowed, sidebarOpen: true };
+  const drawerClosedInNarrow = { ...drawerOpenedInNarrow, sidebarOpen: false, inspectorPrefOpen: false, inspectorWideOverride: false };
+  assert.deepEqual(resolveResponsivePanelTransition(true, false, drawerClosedInNarrow), { sidebarOpen: true, inspectorPrefOpen: true, inspectorWideOverride: false, autoCollapsed: none });
 });
 
 test("Multi-tab state & history support default single main tab, open/focus, close, and back/forward", () => {
@@ -340,38 +355,22 @@ test("summarizeCliQuotaForSidebar extracts real CLI buckets honestly and never f
   assert.equal(summarizeCliQuotaForSidebar(null).connected, false);
   const realCli: CliStatus = {
     antigravity: {
-      installed: true, version: "1.2", availableVersion: "1.2", operation: null, channel: null, accountId: null,
-      progress: null, error: null,
+      installed: true, version: "1.2", availableVersion: "1.2", operation: null, channel: null, accountId: null, progress: null, error: null,
       accounts: {
         "antigravity:main": {
           state: "logged_in", loggedIn: true, credentialsPresent: true, identity: "boss@example.com",
           modelCount: 3, models: [], lastCheckedAt: Date.now(), error: null,
-          quota: {
-            tier: "Pro",
-            fetchedAt: Date.now(),
-            groups: [{
-              name: "Gemini Models",
-              buckets: [{ id: "b1", label: "5h", window: "5h", remainingPercent: 72.4, resetAt: null }],
-            }],
-          },
+          quota: { tier: "Pro", fetchedAt: Date.now(), groups: [{ name: "Gemini Models", buckets: [{ id: "b1", label: "5h", window: "5h", remainingPercent: 72.4, resetAt: null }] }] },
         },
       },
     },
     codex: {
-      installed: true, version: "0.9", availableVersion: "0.9", operation: null, channel: null, accountId: null,
-      progress: null, error: null,
+      installed: true, version: "0.9", availableVersion: "0.9", operation: null, channel: null, accountId: null, progress: null, error: null,
       accounts: {
         "codex:main": {
           state: "logged_in", loggedIn: true, credentialsPresent: true, identity: "work",
           modelCount: 2, models: [], lastCheckedAt: Date.now(), error: null,
-          quota: {
-            tier: "Plus",
-            fetchedAt: Date.now(),
-            groups: [{
-              name: "Codex",
-              buckets: [{ id: "c1", label: "5h", window: "5h", remainingPercent: 88, resetAt: null }],
-            }],
-          },
+          quota: { tier: "Plus", fetchedAt: Date.now(), groups: [{ name: "Codex", buckets: [{ id: "c1", label: "5h", window: "5h", remainingPercent: 88, resetAt: null }] }] },
         },
       },
     },
