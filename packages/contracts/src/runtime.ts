@@ -1,4 +1,5 @@
 import type { HeadDecisionCommand, HeadDecisionReplies, HeadDecisionRecord } from "./head-decisions.ts";
+import type { SystemLifecycleCommand, SystemLifecycleFrame, SystemLifecycleReplies } from "./system-lifecycle.ts";
 import type { RemoteAndPeerCommand, RemoteAndPeerReplies } from "./remote.ts";
 import type { VoiceModeFrame } from "./voice-control-mode.ts";
 import type { CoordinationCommand, CoordinationReplies, WorkFrame } from "./coordination.ts";
@@ -177,7 +178,7 @@ export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Re
 >;
 export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand
   | ToolsAdminCommand | DesktopCommand | DesktopFilesCommand | DesktopPrefsCommand | DesktopRuntimeCommand | PiFeaturesCommand | Phase3Command
-  | AssistantVaultCommand | CoordinationCommand | StageCardCommand | RemoteAndPeerCommand | HeadDecisionCommand;
+  | AssistantVaultCommand | CoordinationCommand | StageCardCommand | RemoteAndPeerCommand | HeadDecisionCommand | SystemLifecycleCommand;
 export const BUSINESS_PATH = PRODUCT_MANIFEST.commandPath;
 export type FastState = Readonly<{
   requested: boolean; dispatched: boolean; observed: "fast" | "standard" | "unconfirmed";
@@ -214,7 +215,7 @@ export type HostActionFrame = Readonly<{
   seq: number; kind: "host.action"; runId: RunId; attempt: number; missionId: MissionId | null;
   messageId: MessageId | null; callId: string; phase: "started" | "ended"; text: "";
 }>;
-export type StreamFrame = VoiceModeFrame | HostActionFrame | RunFrame | ToolTraceFrame | WorkFrame | StageCardFrame | Readonly<{
+export type StreamFrame = VoiceModeFrame | HostActionFrame | RunFrame | ToolTraceFrame | WorkFrame | StageCardFrame | SystemLifecycleFrame | Readonly<{
   seq: number; kind: "head.decision.changed"; id: string; missionId: MissionId; state: HeadDecisionRecord["state"];
   runId: null; attempt: 0; messageId: null; text: "";
 }> | Readonly<{
@@ -280,5 +281,5 @@ export type BusinessReplies = {
   "stream.after": StreamPage;
 } & Record<SettingsChange["kind"], LiveRuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
   & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & DesktopFilesReplies
-  & DesktopPrefsReplies & DesktopRuntimeReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies & CoordinationReplies & StageCardReplies & RemoteAndPeerReplies & HeadDecisionReplies;
+  & DesktopPrefsReplies & DesktopRuntimeReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies & CoordinationReplies & StageCardReplies & RemoteAndPeerReplies & HeadDecisionReplies & SystemLifecycleReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

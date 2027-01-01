@@ -34,7 +34,7 @@ const files = [
     "artifacts.ts", "origin-read.ts", "views.ts", "services.ts", "outputs.ts", "head-control.ts"].map(x => "packages/company/src/" + x),
   ...["index.ts", "ipc.ts", "continuity.ts", "head-decisions.ts", "remote.ts", "product.ts", "product.json", "organization.ts", "work.ts", "learning.ts", "commands.ts", "views.ts",
     "runtime.ts", "context-budget.ts", "desktop.ts", "permissions.ts", "incidents.ts", "pi-features.ts", "phase3.ts", "voice-control-mode.ts", "voice-hotkey.ts", "proactive.ts", "vault.ts", "coordination.ts",
-    "attachments.ts", "tools.ts", "tools-admin.ts", "host-execution.ts", "stage-cards.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
+    "attachments.ts", "tools.ts", "tools-admin.ts", "host-execution.ts", "stage-cards.ts", "system-lifecycle.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
   ...["desktop-viewer.html", "desktop-viewer.js", "desktop-rfb.js"].map(x => "packages/platform/assets/" + x),
   ...["index.ts", "client.ts", "proof.ts", "ipc.ts", "root.ts", "ownership.ts", "writer.ts", "housekeeping.ts", "artifact-storage.ts",
     "local-voice-assets.ts", "local-tts-releases.json", "local-asr-install.ts", "local-asr-releases.json", "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts",

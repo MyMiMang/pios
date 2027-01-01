@@ -2,7 +2,7 @@ import { HEAD_DECISION_FIELDS, createRemotePeerHandlers, REMOTE_PEER_FIELDS, isR
 import { parseChineseTimeExpression } from "./proactive-nlp.ts";
 import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
-import { isMcpInvocation, isToolsAdminCommandName, type BusinessCommand, type BusinessReplies,
+import { defaultSystemLifecycleState, isMcpInvocation, isToolsAdminCommandName, type BusinessCommand, type BusinessReplies,
   type HostDriverStatus, type IpcResult, type MessageResult, type ModelRef, type RoleProfile, type SegmentId, type TaskId } from "../../packages/contracts/src/index.ts";
 import { DesktopError, extractImportVideoFrames, imagePreviewDataUrl, ImportError, textPreview, type DesktopLifecycle } from "../../packages/platform/src/index.ts";
 import { requireTools } from "./gateway.ts";
@@ -68,11 +68,12 @@ export type PiCommandServices = Readonly<{
   repoQueue?: RepoQueueService;
   stageCards: StageCardsService;
   stageSandbox: ReturnType<typeof createStageSandbox>;
+  lifecycleStatus?: () => import("../../packages/contracts/src/index.ts").SystemLifecycleState;
 }>;
 
 const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId? confirmEndpointChange?";
 const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
-  "tools.capabilities": "", "artifact.read": "id", "artifact.diff": "id compareToId?",
+  "tools.capabilities": "", "artifact.read": "id", "artifact.diff": "id compareToId?", "system.lifecycle.status": "",
   "permissions.full.get": "", "permissions.full.set": "enabled expectedRev",
   "desktop.runtime.status": "", "desktop.runtime.install": "proxyId?", "desktop.runtime.cancel": "", "desktop.runtime.open": "",
   "desktop.status": "check?", "desktop.prepare": "proxyId? mirror?", "desktop.cancel": "",
@@ -505,6 +506,8 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
         const snapshot = projectConsoleSnapshot(store.getConsoleSnapshot()), missionQueue = pi?.repoQueue?.snapshot();
         return missionQueue && Object.keys(missionQueue).length ? { ...snapshot, missionQueue } : snapshot;
       }
+      case "system.lifecycle.status":
+        return pi.lifecycleStatus?.() ?? defaultSystemLifecycleState(process.platform === "darwin");
       case "department.view": return store.getDepartmentViews();
       case "segment.turn": {
         const next = store.turnPage();

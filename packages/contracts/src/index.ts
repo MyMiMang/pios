@@ -26,3 +26,4 @@ export * from "./stage-cards.ts";
 export * from "./voice-control-mode.ts";
 export * from "./voice-hotkey.ts";
 export * from "./continuity.ts";
+export * from "./system-lifecycle.ts";
