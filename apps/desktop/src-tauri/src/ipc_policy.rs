@@ -57,6 +57,7 @@ pub(crate) fn command_timeout(kind: &str) -> Duration {
     }
     let limit = match kind {
         "import.put" | "import.upload.commit" | "import.batch_normalize" | "import.video_frames" => 120,
+        "message.submit" | "run.steer" | "run.follow_up" => 30,
         "peer.ask" => 130,
         "peer.connect" | "remote.tailscale.status" | "remote.tailscale.install"
         | "remote.tailscale.cancel" | "remote.tailscale.login" => 35,
@@ -101,23 +102,27 @@ pub const IPC_RESTARTING: &str = "ipc_restarting";
 pub const IPC_TIMEOUT: &str = "ipc_timeout";
 
 #[derive(Clone, Copy)]
-pub enum Lane { Verify, Control, Heavy, Poll }
+pub enum Lane { Verify, Control, Heavy, Poll, Transfer, MediaRead }
 
 pub fn lane(kind: &str) -> Lane {
     match kind {
         "events.after" | "stream.after" | "ext.channels.weixin.qr_poll" => Lane::Poll,
+        "import.put" | "import.upload.begin" | "import.upload.chunk" | "import.upload.commit"
+        | "import.batch_normalize" | "import.video_frames" => Lane::Transfer,
+        "import.read_chunk" | "import.list" => Lane::MediaRead,
+        k if k.starts_with("import.") => Lane::Heavy,
         k if k.ends_with(".cancel") || k.ends_with(".stop") => Lane::Control,
         "state.view" | "voice.transcribe" | "voice.mode.transcribe" | "channel.models.discover"
         | "channel.test" | "runtime.quota.refresh" | "account.select" | "peer.ask"
         | "mcp.test" | "mcp.stdio.test" => Lane::Heavy,
-        k if ["import.", "skills.import.", "memory.hindsight.", "desktop."]
+        k if ["skills.import.", "memory.hindsight.", "desktop."]
             .iter().any(|p| k.starts_with(p)) => Lane::Heavy,
         _ => Lane::Control,
     }
 }
 
 #[derive(Default)]
-pub struct Admission([Gate; 4]);
+pub struct Admission([Gate; Lane::MediaRead as usize + 1]);
 #[derive(Default)]
 struct Counts { active: usize, waiting: usize }
 #[derive(Default)]
@@ -129,6 +134,7 @@ impl Admission {
         let (limit, ms) = match lane {
             Lane::Verify => (1, 50), Lane::Control => (8, 150),
             Lane::Heavy => (4, 200), Lane::Poll => (8, 50),
+            Lane::Transfer => (4, 1500), Lane::MediaRead => (6, 800),
         };
         let gate = &self.0[lane as usize];
         let mut counts = gate.counts.lock().map_err(|_| IPC_BUSY)?;
@@ -158,11 +164,46 @@ impl Drop for Permit<'_> {
 #[test]
 fn reserved_verification_survives_saturation() {
     let pool = Admission::default();
-    for (kind, n) in [("state.view", 4), ("events.after", 8), ("desktop.cancel", 8)] {
-        let active: Vec<_> = (0..n).map(|_| pool.enter(lane(kind)).unwrap()).collect();
+    let mut active = Vec::new();
+    for (kind, n) in [
+        ("state.view", 4), ("events.after", 8), ("desktop.cancel", 8),
+        ("import.upload.chunk", 4), ("import.read_chunk", 6),
+    ] {
+        active.extend((0..n).map(|_| pool.enter(lane(kind)).unwrap()));
         assert!(matches!(pool.enter(lane(kind)), Err(IPC_BUSY)));
-        let _verify = pool.enter(Lane::Verify).unwrap();
-        drop(active);
+    }
+    let _verify = pool.enter(Lane::Verify).unwrap();
+    drop(active);
+    for kind in ["state.view", "events.after", "desktop.cancel", "import.put", "import.list"] {
         assert!(pool.enter(lane(kind)).is_ok());
+    }
+}
+
+#[test]
+fn uploads_survive_heavy_and_media_read_saturation() {
+    let pool = Admission::default();
+    let _heavy: Vec<_> = (0..4).map(|_| pool.enter(lane("state.view")).unwrap()).collect();
+    let _reads: Vec<_> = (0..6).map(|_| pool.enter(lane("import.read_chunk")).unwrap()).collect();
+    for kind in ["import.read_chunk", "import.list"] {
+        assert!(matches!(lane(kind), Lane::MediaRead));
+        assert!(!requires_verification(kind));
+    }
+    for kind in [
+        "import.put", "import.upload.begin", "import.upload.chunk", "import.upload.commit",
+        "import.batch_normalize", "import.video_frames",
+    ] {
+        assert!(matches!(lane(kind), Lane::Transfer));
+        assert!(requires_verification(kind));
+    }
+    let _put = pool.enter(lane("import.put")).unwrap();
+    let _chunk = pool.enter(lane("import.upload.chunk")).unwrap();
+    assert!(matches!(lane("import.unknown"), Lane::Heavy));
+}
+
+#[test]
+fn chat_writes_keep_control_lane_with_extended_timeout() {
+    for kind in ["message.submit", "run.steer", "run.follow_up"] {
+        assert!(matches!(lane(kind), Lane::Control));
+        assert_eq!(command_timeout(kind), Duration::from_secs(30));
     }
 }
