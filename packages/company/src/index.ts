@@ -7,7 +7,7 @@ import { recoverInterrupted } from "./control.ts";
 import { migrate, utcNow, verifyCurrentSchema } from "./migrations.ts";
 import { services } from "./services.ts";
 
-export { recordQaVerification, verifyQaGate, type QaVerificationInput, type QaGateOptions } from "./qa-gate.ts";
+export { hasQaRequirement, recordQaVerificationForRun, recordQaVerification, verifyQaGate, type QaVerificationInput, type QaGateOptions } from "./qa-gate.ts";
 export { classifyToolEffectTier, formatTierCUnknownEffectHint, type ToolEffectTier } from "./effect-tier.ts";
 export { MAX_HANDOFFS_PER_REV, type Disposition } from "./outputs.ts";
 export type { MissionOriginReadCursors, MissionOriginReadInput, MissionOriginSegment } from "./origin-read.ts";

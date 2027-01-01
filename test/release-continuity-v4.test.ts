@@ -92,7 +92,8 @@ export function seedRelease(t: TestContext) {
   return { fixture, store, root, task, run, file, content, actionKey, receipt, waiting, waitTask, waitRun, card, pause };
 }
 
-function bundle(dir: string, fingerprint: string, schemaVersion = 16) {
+import { CURRENT_SCHEMA_VERSION } from "@pios/company";
+function bundle(dir: string, fingerprint: string, schemaVersion = CURRENT_SCHEMA_VERSION) {
   const contents = join(dir, "Contents"), runtime = join(contents, "Resources", "runtime");
   mkdirSync(join(contents, "MacOS"), { recursive: true });
   mkdirSync(join(runtime, "apps", "desktop"), { recursive: true });
@@ -126,6 +127,7 @@ async function sealedFixture(t: TestContext) {
   const seal = await manager.beginRelease(plan), { txId } = seal;
   assert.equal(seal.expectedCheckpointCount, 2);
   assert.deepEqual(phases, ["draining", "restarting"]);
+  assert.equal(seal.schemaVersion, CURRENT_SCHEMA_VERSION);
   assert.equal(seal.bundleDigestFormat, "pios-bundle-sha256-v1");
   assert.deepEqual(readPrivateJson(join(dir, `sealed-${txId}.json`)), seal);
   for (const name of ["journal.json", "trial-lease.json", `decision-${txId}.json`]) assert(!existsSync(join(dir, name)));
@@ -169,6 +171,9 @@ async function trial(t: TestContext) {
   writePrivateJsonAtomic(join(dir, "trial-lease.json"), lease);
   renameSync(plan.targetApp, join(fixture.testBase, "slot")); renameSync(plan.stagePath, plan.targetApp);
   const lock = join(root, PRODUCT_MANIFEST.lockFile), original = readFileSync(lock);
+  writePrivateJsonAtomic(join(dir, "trial-lease.json"), { ...lease, expectedSchemaVersion: CURRENT_SCHEMA_VERSION + 1 });
+  await assert.rejects(startReleaseProbeSidecar(txId, fixture, undefined, plan.targetApp), /invalid_trial_lease/);
+  writePrivateJsonAtomic(join(dir, "trial-lease.json"), { ...lease, expectedSchemaVersion: CURRENT_SCHEMA_VERSION });
   const service = await startReleaseProbeSidecar(txId, fixture, undefined, plan.targetApp);
   t.after(() => service.close());
   const call = <T>(name: string) => socket<T>(root, { kind: "internal.release." + name, txId, challenge });
@@ -252,7 +257,7 @@ test("V4.1 回交恢复，保留原审批、暂停状态、隔离坏构建", asy
 });
 test("V4.1 不同 schema 不排空；启动器失败撤销封存", async t => {
   const { manager, plan, phases, store, run } = setup(t, true);
-  bundle(plan.stagePath, "b".repeat(64), 17);
+  bundle(plan.stagePath, "b".repeat(64), CURRENT_SCHEMA_VERSION + 1);
   await assert.rejects(manager.beginRelease(plan), /schema_migration_unsupported/); assert.deepEqual(phases, []);
   bundle(plan.stagePath, "b".repeat(64));
   await assert.rejects(manager.beginRelease(plan), /launch failed/);

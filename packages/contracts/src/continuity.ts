@@ -30,6 +30,10 @@ export type DefectRecord = Readonly<{
   fp: string; state: DefectState; count: number; firstAt: number; lastAt: number;
   nextAt: number; evidenceRef: string; missionId: string | null; rev: number;
 }>;
+export type QaBuildSource = "bundle" | "staged_runtime" | "git_head";
+export type QaTargetIdentity = Readonly<{ buildHash: string; codeHead: string; bundleDigest?: string; buildSource: QaBuildSource; bundleRelPath?: string }>;
+export type QaCompletionRequirement = Readonly<{ expectedBuildHash: string; expectedCodeHead?: string; expectedBundleDigest?: string;
+  expectedBuildSource?: QaBuildSource; expectedQaRoleIds?: readonly string[] }>;
 export type QaReceiptState = "pending" | "testing" | "rejected" | "passed";
 export type QaReceiptRecord = Readonly<{
   missionId: string; rev: number; buildHash: string; round: number; departmentId: string;

@@ -23,7 +23,7 @@ export type StandingMessage = Pick<MessageInput, "clientId" | "content" | "segme
 export type TeamDispatchInput = Pick<MissionInput, "title" | "goal" | "hardConstraints" | "acceptance"> & Readonly<{
   subtasks: readonly Readonly<{
     key: string; roleId: RoleId; title: string; instructions: string; criteriaIds: readonly string[];
-    dependsOn?: readonly string[]; toolCaps?: readonly string[];
+    dependsOn?: readonly string[]; qaVerification?: true; toolCaps?: readonly string[];
   }>[];
 }>;
 

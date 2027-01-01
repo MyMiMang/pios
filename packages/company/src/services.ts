@@ -45,7 +45,7 @@ import {
 import { getMessageResult, recordInTurnMessageEvent, missionSupplementsForRun, recordMissionSupplement, settleModelRun } from "./outputs.ts";
 import { fullAccessState, setFullAccess } from "./permissions.ts";
 import { company, department, message, mission, role, task, run, runRow, version } from "./records.ts";
-import { recordQaVerification, verifyQaGate } from "./qa-gate.ts";
+import { hasQaRequirement, recordQaVerificationForRun, recordQaVerification, verifyQaGate } from "./qa-gate.ts";
 import { completeMission, preflightHeadDirectCompletion, preflightMissionCompletion, reviewTask } from "./reviews.ts";
 import { requestRevision, revisionSource } from "./revisions.ts";
 import { askTool, beginTool, browserView, endTool, recordBrowser, scenes, setToolsPolicy, toolsPolicy } from "./tools.ts";
@@ -101,6 +101,7 @@ export function services(base: Ledger) {
   const query = <A extends unknown[], R>(op: (l: Ledger, ...args: A) => R) => bind(op, "query");
   return {
     ...progressLedger(l),
+    hasQaRequirement: query(hasQaRequirement), recordQaVerificationForRun: command(recordQaVerificationForRun),
     recordQaVerification: command(recordQaVerification), verifyQaGate: query(verifyQaGate),
     ...releaseContinuity(l),
     chatRoutes: query(chatRoutes), setChatRoutes: command(setChatRoutes),

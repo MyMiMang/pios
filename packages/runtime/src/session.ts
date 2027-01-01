@@ -33,7 +33,7 @@ export function issue(instanceId: string, binding: RunBinding, resources: Resour
   const tools = [...new Set(binding.tools)];
   ensure(!tools.length || (!binding.oneShot && caps.supportsTools), "tools_unavailable", "denied");
   ensure(tools.every(n => /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/.test(n) && !n.includes("__") &&
-    wireName(n).length <= 64 && allowedTools(role, run.target, tools).includes(n)), "tool_denied", "denied");
+    wireName(n).length <= 64 && allowedTools(role, run.target, tools, binding).includes(n)), "tool_denied", "denied");
   const snapshot: ModelRouteSnapshot = {
     selected: run.modelSnapshot, sent: account.sent, transport: channel.kind, providerReportedModel: null,
     fast: { requested: run.modelSnapshot.fast, dispatched: false, observed: "unconfirmed" },
@@ -47,6 +47,7 @@ export function issue(instanceId: string, binding: RunBinding, resources: Resour
     runId: run.id, attempt: run.attempt, target: run.target, targetRev: run.targetRev, execSessionId: run.execSessionId,
     roleId: run.roleId, roleVersionId: run.roleVersionId, role, depth: depthOf(role), modelRoute: snapshot,
     accountGeneration: account.generation, workspaceRoot: attempt.cwd, toolWhitelist: tools,
+    qaVerification: !!binding.qaVerification, qaShellSandboxAvailable: !!binding.qaShellSandboxAvailable, readOnlyRoots: binding.readOnlyRoots ?? [],
     oneShot: binding.oneShot, ephemeral: binding.ephemeral,
     threadKey: binding.oneShot || binding.ephemeral ? null : binding.threadKey ?? null,
   }));

@@ -28,7 +28,7 @@ test("同部门验收按轮 CAS，不可跳步、重复、换人或覆盖终态"
   assert.equal(gate().ok, false);
   assert.equal(s.verifyQaGate(base.missionId, { expectedBuildHash: buildHash, isQaTask: true }).ok, true);
   assert.throws(() => record("pending", { rev: 2 }), { code: "conflict" });
-  for (const buildHash of ["abc", "ghijklmn", "a".repeat(129)]) assert.throws(() => record("pending", { buildHash }));
+  for (const buildHash of ["00000000", "abc", "ghijklmn", "a".repeat(129)]) assert.throws(() => record("pending", { buildHash }));
   assert.throws(() => record("pending", { round: 2 }));
   assert.throws(() => record("testing"));
   record("pending");
@@ -66,7 +66,7 @@ test("设备、双主题、步骤、预期实际、脱敏引用和反例逐一�
   assert.equal(gate().ok, true);
 });
 
-test("同因连续两轮才发重设计事件，换因、换构建清零", t => {
+test("同因连续两轮才发重设计事件，跨构建延续、换因清零", t => {
   const { s, begin, record, base } = scenario(t);
   begin();
   assert.throws(() => record("rejected"));
@@ -79,8 +79,11 @@ test("同因连续两轮才发重设计事件，换因、换构建清零", t => 
   begin(3);
   assert.equal(record("rejected", { round: 3, failureCauseKey: "light" }).sameCauseStreak, 1);
   begin(1, "deadbeef");
-  assert.equal(record("rejected", { buildHash: "deadbeef", failureCauseKey: "light" }).redesignRequired, false);
-  assert.equal(s.getMissionEvents(base.missionId, { kinds: ["mission.qa_redesign_required"] }).length, 1);
+  assert.equal(record("rejected", { buildHash: "deadbeef", failureCauseKey: "light" }).redesignRequired, true);
+  assert.equal(s.getMissionEvents(base.missionId, { kinds: ["mission.qa_redesign_required"] }).length, 2);
+  begin(1, "abcdef12");
+  assert.throws(() => record("passed", { buildHash: "abcdef12" }));
+  record("passed", { buildHash: "abcdef12", evidence: { ...evidence, retestVerified: true } });
 });
 
 test("原作者、改派后实际负责人和历史执行者不能借验收岗位或自报自签", t => {
@@ -97,7 +100,7 @@ test("原作者、改派后实际负责人和历史执行者不能借验收岗�
   s.reassignTask(p.head.id, w.child.id, next.id);
   for (const actorId of [p.parent.ownerRoleId, w.child.ownerRoleId, qa.id, next.id]) {
     assert.throws(() => record("pending", { round: 2, actorId, evidence: { isQaTask: true } }),
-      { code: "denied", message: "Author cannot self-verify delivery" });
+      { code: "denied", message: /Author cannot self-verify delivery|Active QA specialist/ });
   }
 });
 

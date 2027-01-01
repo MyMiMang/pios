@@ -125,7 +125,7 @@ export function createReleaseManager(opts: Options) {
       const runs = await bridge.drainActiveRuns();
       const { expectedCheckpointCount, sealedManifestHash } = store.sealForRelease(txId, {
         oldBuild: old.buildId, newBuild: candidate.buildId, deadline: Date.now() + 120_000, runs });
-      sealed = { version: 1, txId, createdAt, expectedInstanceId: store.instanceId, previousBootId: store.bootId,
+      sealed = { version: 1, schemaVersion: CURRENT_SCHEMA_VERSION, txId, createdAt, expectedInstanceId: store.instanceId, previousBootId: store.bootId,
         bundleDigestFormat: BUNDLE_DIGEST_FORMAT, oldBundleDigest, newBundleDigest, expectedCheckpointCount, sealedManifestHash,
         targetApp: plan.targetApp, stageApp: plan.stagePath, rollbackSlot: plan.stagePath, swapBundle: !!plan.stagePath,
         oldBuild: old.buildId, newBuild: candidate.buildId, oldFingerprint: old.fingerprint, newFingerprint: candidate.fingerprint,
@@ -160,7 +160,7 @@ export function createReleaseManager(opts: Options) {
     let counts = { resumedMissions: 0, preservedApprovals: 0, replayedInputs: 0 };
     for (const txId of ids) {
       const seal = read<ReleaseSealedRecord>(updateSealedFileName(txId)), attempt = store.getReleaseAttempt(txId);
-      requireRelease(bundle && seal?.version === 1 && seal.txId === txId && seal.expectedInstanceId === store.instanceId &&
+      requireRelease(bundle && seal?.version === 1 && (seal.schemaVersion === undefined || seal.schemaVersion === CURRENT_SCHEMA_VERSION) && seal.txId === txId && seal.expectedInstanceId === store.instanceId &&
         attempt?.manifestHash === seal.sealedManifestHash, "seal_mismatch");
       const current = releaseManifest(bundle), decision = read<ReleaseDecisionRecord>(updateDecisionFileName(txId));
       const back = read<ReleaseHandbackRecord>(updateHandbackFileName(txId));

@@ -23,7 +23,7 @@ export type Task = Readonly<{
   id: TaskId; missionId: MissionId; departmentId: DepartmentId;
   ownerRoleId: RoleId; effectiveOwnerRoleId: RoleId; assignedByRunId: RunId;
   reassignment?: Readonly<{ roleId: RoleId; assignedByRunId: RunId; note: string | null; updatedAt: UtcMillis }>;
-  spec: Readonly<{ title: string; instructions: string; hardConstraints: readonly string[]; toolCaps?: readonly string[] }>;
+  spec: Readonly<{ title: string; instructions: string; hardConstraints: readonly string[]; qaVerification?: true; toolCaps?: readonly string[] }>;
   criteriaIds: readonly string[]; rev: number; resultArtifactId: ArtifactId | null; reviewNote: string | null;
   state: "queued" | "running" | "review" | "returned" | "passed" | "failed" | "cancelled";
 } & ({ depth: 1; parentTaskId: null } | { depth: 2; parentTaskId: TaskId })>;

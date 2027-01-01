@@ -1,15 +1,18 @@
-import type { Mission, MissionId, QaReceiptRecord, QaReceiptState } from "../../contracts/src/index.ts";
-import { change, CompanyError, denyUnless, emit, find, input, json, num, requireThat, str, type Ledger } from "./ledger.ts";
-import { effectiveOwnerSql, mission, taskAssignmentJoin } from "./records.ts";
+import { currentRun } from "./access.ts";
+import type { RoleId, RunId, QaBuildSource, QaCompletionRequirement, QaTargetIdentity, Mission, MissionId, QaReceiptRecord, QaReceiptState } from "../../contracts/src/index.ts";
+import { all, change, CompanyError, denyUnless, emit, find, input, json, num, requireThat, str, type Ledger } from "./ledger.ts";
+import { effectiveOwnerSql, mission, role, taskAssignmentJoin } from "./records.ts";
 
 type Evidence = Readonly<Record<string, unknown>>;
 export type QaVerificationInput = Readonly<{
   missionId: MissionId; rev: number; buildHash: string; round: number; departmentId: string;
+  codeHead?: string; bundleDigest?: string; buildSource?: QaBuildSource; qaTaskId?: string; qaRunId?: RunId;
+  readonlySandboxVerified?: boolean; supersedeStale?: boolean; expectedQaRoleIds?: readonly string[];
   actorId: string; state: QaReceiptState; evidence: Evidence; failureCauseKey?: string;
 }>;
-export type QaGateOptions = Readonly<{ expectedBuildHash: string; isQaTask?: boolean }>;
+export type QaGateOptions = QaCompletionRequirement & Readonly<{ isQaTask?: boolean }>;
 
-const hash = (x: unknown) => typeof x === "string" && /^[a-f0-9._-]{8,128}$/i.test(x);
+const hash = (x: unknown) => typeof x === "string" && /^[a-f0-9._-]{8,128}$/i.test(x) && !/^0+(?:[._-]0+)*$/.test(x) && /[1-9a-f]/i.test(x);
 const text = (x: unknown): x is string => typeof x === "string" && !!x.trim();
 const object = (x: unknown): x is Evidence => !!x && typeof x === "object" && !Array.isArray(x);
 const strings = (x: unknown): x is string[] => Array.isArray(x) && x.length > 0 && x.every(text);
@@ -45,17 +48,27 @@ function encode(x: QaVerificationInput) {
   return raw;
 }
 
-function independent(l: Ledger, id: MissionId, departmentId: string, actorId: string) {
-  denyUnless(find(l, `SELECT 1 FROM roles r JOIN departments d ON d.id=r.department_id
-    WHERE r.id=? AND d.id=? AND r.status='active' AND d.lifecycle='active'`, actorId, departmentId),
-  "Active QA role and department required");
-  // There is no trusted QA discriminator on tasks. Even cancelled work and previous attempts count.
+function independent(l: Ledger, id: MissionId, departmentId: string, actorId: string, sandbox?: boolean, expected?: readonly string[]) {
+  denyUnless((!expected || expected.includes(actorId)) && find(l, `SELECT 1 FROM roles r JOIN departments d ON d.id=r.department_id
+    WHERE r.id=? AND d.id=? AND r.kind='specialist' AND r.status='active' AND d.lifecycle='active'`, actorId, departmentId),
+  "Active QA specialist and department required");
+  const caps = role(l, actorId as RoleId).profile.toolCaps;
+  denyUnless(!caps.some(n => ["pi.write", "pi.edit", "pi.patch", "workspace.write"].includes(n)), "Read-only QA role required");
+  denyUnless(sandbox === true || !caps.some(n => n === "pi.bash" || n === "pi.terminal"), "Shell-capable QA role requires verified read-only sandbox");
+  const dev = "COALESCE(json_extract(t.spec_json,'$.qaVerification'),0)!=1";
   denyUnless(!find(l, `SELECT 1 FROM tasks t ${taskAssignmentJoin}
-    WHERE t.mission_id=? AND (t.owner_role_id=? OR ${effectiveOwnerSql}=?)
-    UNION ALL SELECT 1 FROM runs WHERE mission_id=? AND role_id=?
-    UNION ALL SELECT 1 FROM artifacts a JOIN runs r ON r.id=a.run_id
-      WHERE a.mission_id=? AND a.kind='deliverable' AND r.role_id=? LIMIT 1`,
-  id, actorId, actorId, id, actorId, id, actorId), "Author cannot self-verify delivery");
+    WHERE t.mission_id=? AND ${dev} AND (t.owner_role_id=? OR ${effectiveOwnerSql}=? OR EXISTS
+      (SELECT 1 FROM events e WHERE e.entity_id=t.id AND e.kind='task.reassigned' AND e.payload_json->>'roleId'=?))
+    UNION ALL SELECT 1 FROM runs r LEFT JOIN tasks t ON r.target_kind='task' AND r.target_id=t.id
+      WHERE r.mission_id=? AND r.role_id=? AND ${dev}
+    UNION ALL SELECT 1 FROM artifacts ar JOIN runs r ON r.id=ar.run_id LEFT JOIN tasks t ON r.target_kind='task' AND r.target_id=t.id
+      WHERE ar.mission_id=? AND ar.kind='deliverable' AND r.role_id=? AND ${dev} LIMIT 1`,
+  id, actorId, actorId, actorId, id, actorId, id, actorId), "Author cannot self-verify delivery");
+}
+
+export function hasQaRequirement(l: Ledger, id: MissionId) {
+  return !!find(l, `SELECT 1 FROM qa_receipt WHERE mission_id=? UNION ALL SELECT 1 FROM tasks WHERE mission_id=?
+    AND json_extract(spec_json,'$.qaVerification')=1 LIMIT 1`, id, id);
 }
 
 function latest(l: Ledger, root: Mission, build: string): QaReceiptRecord | undefined {
@@ -68,20 +81,21 @@ function latest(l: Ledger, root: Mission, build: string): QaReceiptRecord | unde
 
 // A legacy insert can supply arbitrary JSON, including version:1. Only the transactional path emits this marker.
 function recorded(l: Ledger, root: Mission, receipt: QaReceiptRecord) {
-  return find(l, `SELECT 1 FROM events WHERE mission_id=? AND entity_rev=? AND kind='mission.qa_verification'
+  const row = find(l, `SELECT payload_json FROM events WHERE mission_id=? AND entity_rev=? AND kind='mission.qa_verification'
     AND payload_json->>'buildHash'=? AND payload_json->>'round'=? AND payload_json->>'state'=?
     AND payload_json->>'actorId'=? AND payload_json->>'departmentId'=? LIMIT 1`, root.id, root.rev,
   receipt.buildHash, receipt.round, receipt.state, receipt.actorId, receipt.departmentId);
+  return row && parse(str(row, "payload_json"));
 }
 
 function streak(l: Ledger, root: Mission, receipt: QaReceiptRecord) {
   if (receipt.state !== "rejected") return 0;
   const key = parse(receipt.evidenceJson).failureCauseKey;
   let count = 1;
-  for (let round = receipt.round - 1; round > 0; round--) {
-    const row = find(l, `SELECT evidence_json FROM qa_receipt WHERE mission_id=? AND rev=? AND build_hash=?
-      AND round=? AND state='rejected'`, root.id, root.rev, receipt.buildHash, round);
-    if (!row || parse(str(row, "evidence_json")).failureCauseKey !== key) break;
+  for (const row of all(l, `SELECT payload_json FROM events WHERE mission_id=? AND entity_rev=? AND kind='mission.qa_verification'
+      AND payload_json->>'state' IN ('passed','rejected') ORDER BY rowid DESC`, root.id, root.rev)) {
+    const e = parse(str(row, "payload_json"));
+    if (e.state !== "rejected" || e.failureCauseKey !== key) break;
     count++;
   }
   return count;
@@ -92,19 +106,28 @@ export function recordQaVerification(l: Ledger, x: QaVerificationInput) {
     ["pending", "testing", "passed", "rejected"].includes(x.state), "Invalid QA verification");
   const root = mission(l, x.missionId);
   requireThat(root.rev === x.rev && root.controlState === "active", "Mission changed or inactive");
-  independent(l, root.id, x.departmentId, x.actorId);
+  independent(l, root.id, x.departmentId, x.actorId, x.readonlySandboxVerified, x.expectedQaRoleIds);
   const previous = latest(l, root, x.buildHash);
   const { missionId, rev, buildHash, round, departmentId, actorId, state } = x;
   const evidenceJson = encode(x);
   const receipt: QaReceiptRecord = { missionId, rev, buildHash, round, departmentId, actorId, state, evidenceJson };
+  const prior = previous && recorded(l, root, previous);
+  const same = prior && prior.codeHead === x.codeHead && prior.bundleDigest === x.bundleDigest && prior.buildSource === x.buildSource &&
+    prior.qaTaskId === x.qaTaskId && prior.qaRunId === x.qaRunId && previous?.actorId === actorId && previous.departmentId === departmentId;
+  if (state === "passed" && find(l, "SELECT 1 FROM qa_receipt WHERE mission_id=? AND rev=? AND state='rejected'", missionId, rev))
+    input(parse(evidenceJson).retestVerified === true, "Retest required");
   if (state === "pending") {
-    requireThat(round === (previous?.round ?? 0) + 1 && (!previous || previous.state === "passed" ||
-      previous.state === "rejected"), "Invalid QA round");
+    requireThat(round === (previous?.round ?? 0) + 1, "Invalid QA round");
+    if (previous && (previous.state === "pending" || previous.state === "testing")) {
+      requireThat(prior && x.supersedeStale === true && !same && (x.qaRunId || prior.codeHead !== x.codeHead ||
+        prior.bundleDigest !== x.bundleDigest || prior.buildSource !== x.buildSource || !find(l, "SELECT 1 FROM roles WHERE id=? AND status='active'", previous.actorId)), "Invalid QA round");
+      emit(l, "mission", missionId, rev, "mission.qa_superseded", "旧验收轮已失效", missionId, { buildHash, round: previous.round, nextRound: round });
+    }
     change(l, `INSERT INTO qa_receipt VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
       missionId, rev, buildHash, round, departmentId, actorId, state, evidenceJson);
   } else {
     const from = state === "testing" ? "pending" : "testing";
-    requireThat(previous?.round === round && previous.state === from && recorded(l, root, previous), "Invalid QA transition");
+    requireThat(previous?.round === round && previous.state === from && same, "Invalid QA transition");
     change(l, `UPDATE qa_receipt SET state=?,evidence_json=? WHERE mission_id=? AND rev=? AND build_hash=?
       AND round=? AND department_id=? AND actor_id=? AND state=?`,
     state, evidenceJson, missionId, rev, buildHash, round, departmentId, actorId, from);
@@ -112,10 +135,22 @@ export function recordQaVerification(l: Ledger, x: QaVerificationInput) {
   const sameCauseStreak = streak(l, root, receipt);
   const redesignRequired = sameCauseStreak >= 2;
   emit(l, "mission", missionId, rev, "mission.qa_verification", "已更新验收状态", missionId,
-    { buildHash, round, departmentId, actorId, state });
+    { buildHash, round, departmentId, actorId, state, ...(x.codeHead ? { codeHead: x.codeHead } : {}), ...(x.buildSource ? { buildSource: x.buildSource } : {}), ...(x.bundleDigest ? { bundleDigest: x.bundleDigest } : {}),
+      ...(x.qaTaskId ? { qaTaskId: x.qaTaskId } : {}), ...(x.qaRunId ? { qaRunId: x.qaRunId } : {}), readonlySandboxVerified: x.readonlySandboxVerified === true,
+      ...(state === "rejected" ? { failureCauseKey: cause(x.failureCauseKey) } : {}) });
   if (redesignRequired) emit(l, "mission", missionId, rev, "mission.qa_redesign_required", "连续同因退回，须重新设计",
     missionId, { buildHash, round, sameCauseStreak });
   return { receipt, redesignRequired, sameCauseStreak };
+}
+
+export function recordQaVerificationForRun(l: Ledger, runId: RunId, x: QaTargetIdentity & Pick<QaVerificationInput,
+    "state" | "evidence" | "failureCauseKey" | "supersedeStale" | "expectedQaRoleIds" | "readonlySandboxVerified">) {
+  const { owner, task, root } = currentRun(l, runId);
+  denyUnless(root && task?.depth === 2 && task.spec.qaVerification && owner.kind === "specialist" && x.readonlySandboxVerified === true,
+    "Verified QA run required");
+  const round = (latest(l, root, x.buildHash)?.round ?? 0) + (x.state === "pending" ? 1 : 0);
+  return recordQaVerification(l, { ...x, missionId: root.id, rev: root.rev, departmentId: task.departmentId,
+    actorId: owner.id, qaTaskId: task.id, qaRunId: runId, round });
 }
 
 const blocked = (error: string) => ({ ok: false as const, reason: "mission_not_ready" as const, error });
@@ -128,7 +163,15 @@ export function verifyQaGate(l: Ledger, missionId: MissionId, options: QaGateOpt
     if (!hash(options.expectedBuildHash)) return blocked("Invalid QA build hash");
     const receipt = latest(l, root, options.expectedBuildHash);
     if (!receipt || receipt.state !== "passed") return blocked("Current build has not passed QA");
-    independent(l, missionId, receipt.departmentId, receipt.actorId);
+    const e = recorded(l, root, receipt);
+    independent(l, missionId, receipt.departmentId, receipt.actorId, e?.readonlySandboxVerified === true, options.expectedQaRoleIds);
+    if ((options.expectedCodeHead !== undefined && e?.codeHead !== options.expectedCodeHead) ||
+        (options.expectedBundleDigest !== undefined && e?.bundleDigest !== options.expectedBundleDigest) ||
+        (options.expectedBuildSource !== undefined && e?.buildSource !== options.expectedBuildSource)) return blocked("QA target changed");
+    if (options.expectedCodeHead !== undefined && (!e?.readonlySandboxVerified || !text(e.qaTaskId) ||
+        !find(l, `SELECT 1 FROM tasks t ${taskAssignmentJoin} WHERE t.id=? AND t.mission_id=? AND ${effectiveOwnerSql}=?
+          AND t.state!='cancelled' AND json_extract(t.spec_json,'$.qaVerification')=1`, e.qaTaskId, missionId, receipt.actorId)))
+      return blocked("QA task no longer valid");
     if (!validPass(parse(receipt.evidenceJson), receipt.round) || !recorded(l, root, receipt))
       return blocked("Unverified QA evidence");
     return { ok: true as const, receipt };
@@ -138,10 +181,10 @@ export function verifyQaGate(l: Ledger, missionId: MissionId, options: QaGateOpt
   }
 }
 
-export function inspectQaCompletion(l: Ledger, root: Mission, requiredQaBuildHash?: string) {
+export function inspectQaCompletion(l: Ledger, root: Mission, requiredQaBuildHash?: string | import("../../contracts/src/index.ts").QaCompletionRequirement) {
   const last = find(l, "SELECT build_hash FROM qa_receipt WHERE mission_id=? AND rev=? ORDER BY rowid DESC LIMIT 1", root.id, root.rev);
-  if (!last && requiredQaBuildHash === undefined) return;
+  if (!last && requiredQaBuildHash === undefined && !hasQaRequirement(l, root.id)) return;
   const expectedBuildHash = requiredQaBuildHash ?? (last ? str(last, "build_hash") : "");
-  const result = verifyQaGate(l, root.id, { expectedBuildHash });
+  const result = verifyQaGate(l, root.id, typeof expectedBuildHash === "string" ? { expectedBuildHash } : expectedBuildHash);
   if (!result.ok) return result;
 }

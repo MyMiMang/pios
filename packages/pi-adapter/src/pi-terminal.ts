@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { RuntimeError, type ToolDefinition } from "../../runtime/src/index.ts";
 import { safeBashEnv } from "./pi-tools.ts";
-import { guardBashCommand, guardTerminalInput, guardWorkspacePath, type WorkspaceOptions } from "./pi-tools-guard.ts";
+import { wrapReadOnlyShell, guardBashCommand, guardTerminalInput, guardWorkspacePath, type WorkspaceOptions } from "./pi-tools-guard.ts";
 
 export const PI_TERMINAL_TOOL_NAME = "pi.terminal";
 const actions = ["start", "list", "read", "write", "stop"];
@@ -157,7 +157,8 @@ function start(run: Run, command: string, name: string | undefined, cwd: string,
   }
   const shell = windows ? process.env.COMSPEC ?? "cmd.exe" : "/bin/sh";
   const argv = windows ? ["/d", "/s", "/c", command] : ["-c", command];
-  const child = spawn(shell, argv, {
+  const launched = wrapReadOnlyShell(shell, argv, options?.readOnlyRoots ?? [], temp);
+  const child = spawn(launched.file, [...launched.args], {
     cwd, env: safeBashEnv(cwd, temp, options?.fullAccess === true), detached: !windows,
     stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
   });

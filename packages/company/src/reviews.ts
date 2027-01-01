@@ -50,7 +50,7 @@ export function reviewTask(
 
 const completionBlocked = (error: string) => ({ ok: false as const, reason: "mission_not_ready" as const, error });
 
-function completionBlock(l: Ledger, root: Mission, runId: RunId, requiredQaBuildHash?: string) {
+function completionBlock(l: Ledger, root: Mission, runId: RunId, requiredQaBuildHash?: string | import("../../contracts/src/index.ts").QaCompletionRequirement) {
   if (find(l, `SELECT 1 FROM runs WHERE mission_id=? AND (pending_unknown_effects_json!='[]' OR
     (id!=? AND state IN ('queued','running','waiting_approval','draining')))`, root.id, runId))
     return completionBlocked("Unsettled attempts");
@@ -58,19 +58,19 @@ function completionBlock(l: Ledger, root: Mission, runId: RunId, requiredQaBuild
   return inspectQaCompletion(l, root, requiredQaBuildHash);
 }
 
-function inspectMissionCompletion(l: Ledger, root: Mission, gmId: RunId, requiredQaBuildHash?: string) {
+function inspectMissionCompletion(l: Ledger, root: Mission, gmId: RunId, requiredQaBuildHash?: string | import("../../contracts/src/index.ts").QaCompletionRequirement) {
   const children = inspectPassedChildren(l, root);
   if (!children.ok) return children;
   return completionBlock(l, root, gmId, requiredQaBuildHash) ?? { ok: true as const, scope: { missionId: root.id, runId: gmId,
     passedResults: children.passedResults, ownerAcceptanceRequired: !children.hasChildren } };
 }
 
-export function preflightMissionCompletion(l: Ledger, gmId: RunId, result: unknown, requiredQaBuildHash?: string) {
+export function preflightMissionCompletion(l: Ledger, gmId: RunId, result: unknown, requiredQaBuildHash?: string | import("../../contracts/src/index.ts").QaCompletionRequirement) {
   const ready = inspectMissionCompletion(l, executiveMission(l, gmId), gmId, requiredQaBuildHash);
   return ready.ok ? inspectDeliveryResult(l, ready.scope, result) : ready;
 }
 
-export function completeMission(l: Ledger, gmId: RunId, resultId: ArtifactId, requiredQaBuildHash?: string) {
+export function completeMission(l: Ledger, gmId: RunId, resultId: ArtifactId, requiredQaBuildHash?: string | import("../../contracts/src/index.ts").QaCompletionRequirement) {
   const root = executiveMission(l, gmId);
   const ready = inspectMissionCompletion(l, root, gmId, requiredQaBuildHash);
   if (!ready.ok) throw new CompanyError("conflict", ready.error);
@@ -84,7 +84,7 @@ export function completeMission(l: Ledger, gmId: RunId, resultId: ArtifactId, re
   return mission(l, root.id);
 }
 
-function inspectHeadDirectCompletion(l: Ledger, headRunId: RunId, requiredQaBuildHash?: string) {
+function inspectHeadDirectCompletion(l: Ledger, headRunId: RunId, requiredQaBuildHash?: string | import("../../contracts/src/index.ts").QaCompletionRequirement) {
   const { root, parent } = headTask(l, headRunId);
   const departments = all(l, "SELECT id FROM tasks WHERE mission_id=? AND depth=1 AND state!='cancelled'", root.id);
   if (departments.length !== 1 || departments[0]?.id !== parent.id ||
@@ -102,13 +102,13 @@ function inspectHeadDirectCompletion(l: Ledger, headRunId: RunId, requiredQaBuil
     scope: { missionId: root.id, runId: headRunId, passedResults: children.passedResults } };
 }
 
-export function preflightHeadDirectCompletion(l: Ledger, headRunId: RunId, result: unknown, requiredQaBuildHash?: string) {
+export function preflightHeadDirectCompletion(l: Ledger, headRunId: RunId, result: unknown, requiredQaBuildHash?: string | import("../../contracts/src/index.ts").QaCompletionRequirement) {
   const ready = inspectHeadDirectCompletion(l, headRunId, requiredQaBuildHash);
   return ready.ok ? inspectDeliveryResult(l, ready.scope, result) : ready;
 }
 
 /** Runs inside settleModelRun's transaction, so the disposition and user-visible output commit together. */
-export function completeMissionDirectlyByHead(l: Ledger, headRunId: RunId, resultId: ArtifactId, requiredQaBuildHash?: string) {
+export function completeMissionDirectlyByHead(l: Ledger, headRunId: RunId, resultId: ArtifactId, requiredQaBuildHash?: string | import("../../contracts/src/index.ts").QaCompletionRequirement) {
   const ready = inspectHeadDirectCompletion(l, headRunId, requiredQaBuildHash);
   if (!ready.ok) throw new CompanyError("conflict", ready.error);
   const { root, parent, scope } = ready;

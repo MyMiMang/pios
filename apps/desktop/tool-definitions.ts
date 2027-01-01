@@ -16,7 +16,7 @@ const profile = schema({
   modelRoute: schema({ provider: string, model: string, thinking: { type: ["string", "null"] }, fast: { type: "boolean" } }),
   skillRefs: list(string), toolCaps: list(string), workspaceTemplate: string, hireReason: string,
 });
-const task = schema({ title: string, instructions: string, criteriaIds: list(string) });
+const task = schema({ title: string, instructions: string, criteriaIds: list(string), qaVerification: { type: "boolean" } }, ["title", "instructions", "criteriaIds"]);
 const assignment = schema({
   department: { anyOf: [schema({ reuse: string }),
     schema({ name: string, charter: string, kind: choice("project", "standing"), head: profile })] }, task,
@@ -29,6 +29,11 @@ function add(name: RoleCommand["kind"] | "task.retry" | "task.reassign" | "task.
   description: string, properties: Fields = {}, required = Object.keys(properties)) {
   catalog.set(name, { name, description, inputSchema: schema(properties, required) });
 }
+add("qa.record", "专职验收依次登记 pending、testing、passed 或 rejected；重开旧轮用 supersedeStale。同因两次退回须上报。", {
+  state: choice("pending", "testing", "passed", "rejected"), buildHash: string, supersedeStale: { type: "boolean" }, failureCauseKey: string,
+  evidence: schema({ device: string, themes: list(string), steps: list(string), expectedActual: string, evidenceRefs: list(string),
+    counterexampleChecked: { type: "boolean" }, retestVerified: { type: "boolean" } }, []),
+}, ["state"]);
 add("department.view", "列出部门、负责人和在岗员工的简要资料。");
 add("mission.view", "查看本项目目标和部门任务进度。");
 add("task.view", "查看本部本次交办的员工工作和待审结果。");

@@ -1,3 +1,4 @@
+import { resolveQaRunPolicy } from "./qa-target.ts";
 import { evaluateFrontAutoEscalation } from "./front-lane-gate.ts";
 import { createReleaseBridge } from "./release-manager.ts";
 import type { HostOverlayCoordinator } from "./host-overlay-coordinator.ts";
@@ -48,7 +49,7 @@ import type { WorkerWorktreesService } from "./worker-worktree.ts";
 export type ChatSettledEvent = Readonly<{ messageId: MessageId; status: "ok" | "error"; text: string | null; error: string | null }>;
 export type AnyChatSettledEvent = PublicChatSettledEvent;
 export type PiOrchestratorServices = Readonly<{
-  prompts?: PiPromptsStore; sessions?: PiSessionStore; workspace?: PiWorkspaceConfig;
+  prompts?: PiPromptsStore; sessions?: PiSessionStore; workspace?: PiWorkspaceConfig; writerRoot?: string;
   chatTools?: ChatToolsService; approvals?: ChatApprovals; worktrees?: WorkerWorktreesService;
   missionWorkspaces?: MissionWorkspacesService; vault?: AssistantVaultService; nativeBackend?: NativeMacHostBackend; hostOverlay?: HostOverlayCoordinator;
   voice?: VoiceService; selfHeal?: SelfHealOptions; repoQueue?: RepoQueueService; patrol?: MissionPatrolOptions;
@@ -324,18 +325,17 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments, roleKind: role.kind, clientId,
           ...(chatLane !== undefined ? { chatLane } : {}), targetKind: r.target.kind }) : [];
       const restricted = r.missionId && isVoiceClient(store.getMessage(store.getMission(r.missionId).sourceMessageId).clientId);
-      const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name), ...(projectOperator ? ["task.handoff"] : [])])
+      const qa = resolveQaRunPolicy(store, r, role, piServices.missionWorkspaces, piServices.writerRoot), names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name), ...(projectOperator ? ["task.handoff"] : [])], qa)
         .filter(n => !(clientId?.startsWith("peer-inbound-") && ["pi.peer.ask", "pi.memory_remember", "pi.memory_forget"].includes(n)))
         .filter(n => (!restricted || voiceDescendantTool(n)) && (n !== "mission.open" || role.kind !== "executive" || !chat || chatLane !== "front"));
       if (names.includes("pi.attachment.read")) attachmentReaders.add(r.id);
       const specs = [...definitions(names.filter(n => !chatDefs.some(d => d.name === n)), tools), ...chatDefs.filter(d => names.includes(d.name))];
       let currentProxy: string | null = null;
-      if (projectOperator && role.kind === "specialist") piServices.worktrees?.prepareForRun(r, role, selfHeal.prerequisiteIdsFor(r));
-      const staffToolNames = [...new Set([...tools.keys(), ...roleTools.map(t => t.name)])];
-      const supplements = !chat && role.kind !== "specialist" ? store.missionSupplementsForRun(r.id) : null;
+      if (!qa.qaVerification && projectOperator && role.kind === "specialist") piServices.worktrees?.prepareForRun(r, role, selfHeal.prerequisiteIdsFor(r));
+      const staffToolNames = [...new Set([...tools.keys(), ...roleTools.map(t => t.name)])], supplements = !chat && role.kind !== "specialist" ? store.missionSupplementsForRun(r.id) : null;
       const continuation = resolveContinuationContext(store, r, piServices.worktrees), gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools,
         () => currentProxy, phase => supervisor.toolHeartbeat(r, phase), piServices.worktrees, piServices.missionWorkspaces, scheduleRoot, () => session?.budget(),
-        () => session?.settledToolConclusions() ?? [], piServices.approvals?.trustStore);
+        () => session?.settledToolConclusions() ?? [], piServices.approvals?.trustStore, qa.readonlySandboxVerified(names));
       const brief = briefing(store, r, role, names, runtime, staffToolNames, kit, learning, piSkills, {
         ...(piServices.prompts ? { piPrompts: piServices.prompts } : {}),
         ...(piServices.sessions ? { piSessions: piServices.sessions } : {}),
@@ -351,7 +351,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const cli = isCliKind(runtime.view().channels.find(c => c.id === r.modelSnapshot.provider)?.kind);
       const threadKey = ephemeral || followup ? null : chat ? chatHistoryKey(role, chat)
         : cli ? cliProjectThreadKey(r) : directProjectThreadKey(r);
-      const binding = {
+      const binding = { qaVerification: qa.qaVerification, qaShellSandboxAvailable: qa.qaShellSandboxAvailable, readOnlyRoots: qa.readOnlyRoots,
         run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral, threadKey, freshSession: brief.freshSession === true,
         handoffSupported: !chat && !oneShot && names.includes("task.handoff"), shouldInvalidateCliSession: gateway.isHandoffSettled,
         abortSignal: live.controller.signal, assertLive: () => checkAttempt(store, r),

@@ -198,7 +198,7 @@ export function createChatTools(
         : { kind: "tool" as const, action: summarizeArgs(PI_TERMINAL_TOOL_NAME, args) },
       async execute(ctx: RunContext, args: Obj) {
         try { return await terminals.execute(ctx.runId, resolveSpecialistRoot?.(ctx) ?? ctx.workspaceRoot, args,
-          ctx.abortSignal, join(writerRoot, "pi-tmp", ctx.execSessionId), workspaceOptions()); }
+          ctx.abortSignal, join(writerRoot, "pi-tmp", ctx.execSessionId), { ...workspaceOptions(), readOnlyRoots: ctx.readOnlyRoots ?? [] }); }
         catch (error) { ctx.abortSignal.throwIfAborted(); return formatCaughtToolError(error); }
       } },
     ...wsTools.map(spec => ({
@@ -209,7 +209,7 @@ export function createChatTools(
       async execute(ctx: RunContext, args: Readonly<Record<string, unknown>>) {
         const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
         try {
-          return await spec.execute(resolveSpecialistRoot?.(ctx) ?? ctx.workspaceRoot, args, ctx.abortSignal, tmp, workspaceOptions());
+          return await spec.execute(resolveSpecialistRoot?.(ctx) ?? ctx.workspaceRoot, args, ctx.abortSignal, tmp, { ...workspaceOptions(), readOnlyRoots: ctx.readOnlyRoots ?? [] });
         } catch (error) {
           if (ctx.abortSignal.aborted || (spec.name === "pi.patch" && error instanceof RuntimeError && error.reason === "patch_commit_unconfirmed")) throw error;
           return formatCaughtToolError(error);

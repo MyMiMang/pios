@@ -77,6 +77,7 @@ export type ReleaseManifestRecord = Readonly<{
 }>;
 
 export type ReleaseTrialLease = Readonly<{
+  expectedSchemaVersion?: number;
   version: 1;
   txId: string;
   challenge: string;
@@ -214,6 +215,7 @@ export function updateCandidateShellFileName(txId: string): string {
  * old instance never writes `journal.json` or `trial-lease.json`.
  */
 export type ReleaseSealedRecord = Readonly<{
+  schemaVersion?: number;
   bundleDigestFormat?: typeof BUNDLE_DIGEST_FORMAT;
   version: 1;
   txId: string;

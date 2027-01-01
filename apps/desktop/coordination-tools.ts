@@ -16,7 +16,7 @@ const criterion = { id: str(80), requirement: str(1000), check: str(1000) };
 const array = (items: Obj, minItems = 0) => ({ type: "array", minItems, maxItems: 30, items });
 const planFields = { title: str(120), goal: str(3000), hardConstraints: array(str(1000)), acceptance: array(schema(criterion), 1) };
 const subtask = { key: str(80), roleId: str(100), title: str(120), instructions: str(5000),
-  criteriaIds: array(str(80), 1), dependsOn: array(str(80)), toolCaps: array(str(100)) };
+  criteriaIds: array(str(80), 1), dependsOn: array(str(80)), qaVerification: { type: "boolean", const: true }, toolCaps: array(str(100)) };
 const teamDispatch = "pi.team.dispatch", teamStatus = "pi.team.status";
 const escalation = "pi.brain.escalate", brainSupplement = "pi.brain.supplement";
 const supplementModes = ["append", "redirect"] as const;
@@ -149,13 +149,14 @@ export function createCoordinationTools(store: CompanyStore, work: ReturnType<ty
         const workspaceDir = workspaces.validateRequested(bound, full);
         const subtasks: TeamDispatchInput["subtasks"] = items(args.subtasks, item => {
           const s = keys(item, Object.keys(subtask)), roleId = text(s.roleId, 100) as RoleId;
+          if (s.qaVerification !== undefined && s.qaVerification !== true) throw new CompanyError("bad_request", "qaVerification must be true");
           const worker = dept.specialists.find(p => p.id === roleId && p.status === "active");
           if (!worker) throw new CompanyError("denied", "只能派给本组在岗专员");
           controls.requireStaffModel?.(worker.profile.modelRoute);
           return { key: text(s.key, 80), roleId, title: text(s.title, 120), instructions: text(s.instructions, 5000, true),
             criteriaIds: items(s.criteriaIds, v => text(v, 80)),
             ...(s.dependsOn !== undefined ? { dependsOn: items(s.dependsOn, v => text(v, 80)) } : {}),
-            ...(s.toolCaps !== undefined ? { toolCaps: items(s.toolCaps, v => text(v, 100)) } : {}) };
+            ...(s.qaVerification === true ? { qaVerification: true as const } : {}), ...(s.toolCaps !== undefined ? { toolCaps: items(s.toolCaps, v => text(v, 100)) } : {}) };
         });
         const { root, parent, subtasks: assigned, created } = store.dispatchTeam(run.id, { ...projectPlan(args), subtasks }, root => {
           workspaces.bindForMission(root.id, root.title, workspaceDir, full);
