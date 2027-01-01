@@ -125,6 +125,17 @@ export type ReleaseTrialProbeReply = Readonly<{
   recoveryPlan: readonly ReleaseRecoveryPlanItem[];
 }>;
 
+export type ReleaseTrialPrepareReply = Readonly<{
+  ok: true;
+  txId: string;
+  bootId: string;
+  readyForCommit: true;
+  writerAcquired: true;
+  sideEffectsBlocked: true;
+  expectedCheckpointCount: number;
+  sealedManifestHash: string;
+}>;
+
 export type ReleaseTrialCommitReply = Readonly<{
   ok: true;
   txId: string;
@@ -148,12 +159,14 @@ export type UpdateQuarantineStore = Readonly<{
 }>;
 
 export const UPDATE_DIR_NAME = "update";
+export const UPDATE_WATCHDOG_LOCK_FILE = "watchdog.lock";
 export const UPDATE_JOURNAL_FILE = "journal.json";
 export const UPDATE_TRIAL_LEASE_FILE = "trial-lease.json";
 export const UPDATE_QUARANTINE_FILE = "quarantine.json";
 export const UPDATE_HISTORY_FILE = "history.json";
 export const UPDATE_LAST_RESULT_FILE = "last-result.json";
 export const RELEASE_MANIFEST_FILE = "release-manifest.json";
+export const UPDATE_SEALED_PREFIX = "sealed-";
 export const UPDATE_DECISION_PREFIX = "decision-";
 export const UPDATE_HANDBACK_PREFIX = "handback-";
 export const UPDATE_CANDIDATE_SHELL_PREFIX = "candidate-shell-";
@@ -162,6 +175,11 @@ export const UPDATE_TX_ID_RE = /^[a-zA-Z0-9_-]{8,80}$/;
 
 export function isValidUpdateTxId(txId: string): boolean {
   return UPDATE_TX_ID_RE.test(txId);
+}
+
+export function updateSealedFileName(txId: string): string {
+  if (!isValidUpdateTxId(txId)) throw new Error("Invalid update txId");
+  return `${UPDATE_SEALED_PREFIX}${txId}.json`;
 }
 
 export function updateDecisionFileName(txId: string): string {
@@ -179,20 +197,67 @@ export function updateCandidateShellFileName(txId: string): string {
   return `${UPDATE_CANDIDATE_SHELL_PREFIX}${txId}.json`;
 }
 
+/**
+ * Written once by the old live instance right after Draining -> Sealed completes
+ * (atomic 0600 temp+fsync+rename+dir-fsync), before spawning `pios_watchdog`.
+ * Sole authoritative input for transaction parameters and sealed checkpoint expectations;
+ * old instance never writes `journal.json` or `trial-lease.json`.
+ */
+export type ReleaseSealedRecord = Readonly<{
+  version: 1;
+  txId: string;
+  swapBundle: boolean;
+  targetApp: string;
+  stageApp: string | null;
+  rollbackSlot: string | null;
+  oldBuild: string;
+  newBuild: string;
+  oldFingerprint: string;
+  newFingerprint: string;
+  oldBundleDigest: string;
+  newBundleDigest: string | null;
+  previousBootId: string;
+  expectedInstanceId: string;
+  expectedCheckpointCount: number;
+  sealedManifestHash: string;
+  oldAppPid: number | null;
+  oldAppStartTimeMs?: number | null;
+  oldSidecarPid: number | null;
+  oldSidecarStartTimeMs?: number | null;
+  reason: string;
+  createdAt: number;
+}>;
+
+/**
+ * Metadata published at `<dataRoot>/ctl/ctl.json` (0600) by both normal and trial sidecars.
+ * Watchdog uses `socket`/`token` for UDS release commands and `pid`/`startedAt`/`execPath`/`txId`
+ * to identify and safely stop a trial sidecar during rollback or `--recover` without PID reuse hazards.
+ */
+export type OwnerSocketMetaRecord = Readonly<{
+  version: 1;
+  socket: string;
+  token: string;
+  instanceId: string;
+  bootId: string;
+  pid: number;
+  startedAt?: number;
+  execPath?: string;
+  trialMode?: boolean;
+  txId?: string;
+}>;
+
 export type ReleaseDecisionOutcome = "committed" | "rollback";
 
 /**
- * Single linearizable commit/rollback arbitration record.
- * MUST be published atomically via same-directory private temp file (0600, O_CREAT|O_EXCL):
- * write full JSON -> fsync(fd) -> close(fd) -> hard_link(tmp, decisionPath) -> unlink(tmp) -> fsync(dir).
- * Never create/open `decision-<txId>.json` directly before writing; EEXIST readers always observe
- * a complete, fsynced JSON payload and MUST honor the existing winner.
+ * Single-writer commit/rollback decision published exclusively by `pios_watchdog`
+ * (serialized via OS `flock` on `watchdog.lock`) using standard atomic
+ * 0600 temp -> fsync -> rename -> dir-fsync. Candidate shells and sidecars are strictly read-only.
  */
 export type ReleaseDecisionRecord = Readonly<{
   version: 1;
   txId: string;
   outcome: ReleaseDecisionOutcome;
-  decidedBy: "candidate" | "watchdog";
+  decidedBy: "watchdog";
   buildId: string;
   buildFingerprint: string;
   bootId: string | null;
@@ -218,9 +283,10 @@ export type ReleaseHandbackRecord = Readonly<{
 }>;
 
 /**
- * Written by candidate desktop shell during early startup gate (before spawning sidecar),
- * followed by a Dekker re-read of `decision-<txId>.json`, so watchdog can safely locate
- * and stop an unready candidate shell without race or PID-reuse hazards.
+ * Written by candidate desktop shell during trial-mode startup (before spawning sidecar),
+ * paired with a read-back of `decision-<txId>.json` (exit immediately if already `rollback`).
+ * Enables watchdog rollback/recovery to identify and terminate the trial shell safely with
+ * PID start-time / executable path verification against PID reuse.
  */
 export type ReleaseCandidateShellRecord = Readonly<{
   version: 1;
@@ -256,6 +322,7 @@ export type ReleaseJournalPhase =
   | "Exited"
   | "Swapped"
   | "Probing"
+  | "Prepared"
   | "Committed"
   | "Resumed"
   | "RollbackIntent"
@@ -277,6 +344,9 @@ export type ReleaseJournalRecord = Readonly<{
   oldBundleDigest: string;
   newBundleDigest: string | null;
   previousBootId: string;
+  expectedInstanceId: string;
+  expectedCheckpointCount: number;
+  sealedManifestHash: string;
   oldAppPid: number | null;
   oldSidecarPid: number | null;
   reason: string;
@@ -287,6 +357,7 @@ export type ReleaseJournalRecord = Readonly<{
 
 export const OWNER_SOCKET_RELEASE_COMMANDS = Object.freeze([
   "internal.release.probe",
+  "internal.release.prepare",
   "internal.release.commit",
   "internal.release.abort",
 ] as const);
@@ -294,17 +365,21 @@ export const OWNER_SOCKET_RELEASE_COMMANDS = Object.freeze([
 export type OwnerSocketReleaseCommandKind = (typeof OWNER_SOCKET_RELEASE_COMMANDS)[number];
 
 export function isOwnerSocketReleaseCommandKind(kind: string): kind is OwnerSocketReleaseCommandKind {
-  return kind === "internal.release.probe" || kind === "internal.release.commit" || kind === "internal.release.abort";
+  return kind === "internal.release.probe" ||
+    kind === "internal.release.prepare" ||
+    kind === "internal.release.commit" ||
+    kind === "internal.release.abort";
 }
 
 /**
  * Wire protocol over `<dataRoot>/ctl/ctl.sock` (newline-delimited UTF-8 JSON):
  * Request:  `{"token":"<hex64 from ctl.json>","command":<ReleaseOwnerSocketCommand>}\n`
- * Response: `IpcResult<ReleaseTrialProbeReply | ReleaseTrialCommitReply | ReleaseTrialAbortReply>\n`
+ * Response: `IpcResult<ReleaseTrialProbeReply | ReleaseTrialPrepareReply | ReleaseTrialCommitReply | ReleaseTrialAbortReply>\n`
  *           i.e. `{"ok":true,"value":{...}}\n` or `{"ok":false,"code":"..."}\n`.
  */
 export type ReleaseOwnerSocketCommand = Readonly<
   | { kind: "internal.release.probe"; txId: string; challenge: string }
+  | { kind: "internal.release.prepare"; txId: string; challenge: string }
   | { kind: "internal.release.commit"; txId: string; challenge: string }
   | { kind: "internal.release.abort"; txId: string; challenge: string; reason?: string }
 >;
