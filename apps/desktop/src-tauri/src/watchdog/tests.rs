@@ -84,7 +84,8 @@ impl Fixture {
     }
 
     fn check_final(&self, committed: bool) {
-        self.check_pair(committed);
+        assert!(!self.stage.exists());
+        assert_eq!(self.seal[if committed { "newBundleDigest" } else { "oldBundleDigest" }], digest(&self.app).unwrap());
         let journal = private::read(&self.update.join("journal.json")).unwrap();
         assert_eq!(journal["txId"], TX);
         assert_eq!(journal["phase"], if committed { "Resumed" } else { "RolledBack" });
@@ -122,7 +123,7 @@ fn response(kind: &str, lease: &Value) -> Value {
             "ok": true, "txId": TX, "challengeEcho": lease["challenge"], "trialMode": true,
             "sideEffectsBlocked": true, "productId": "pios", "instanceId": "d".repeat(64),
             "bootId": boot, "previousBootId": "c".repeat(64), "buildId": NEW,
-            "buildFingerprint": "b".repeat(64), "version": NEW, "schemaVersion": 16,
+            "buildFingerprint": "b".repeat(64), "version": NEW, "schemaVersion": lease["expectedSchemaVersion"],
             "ledgerCompatible": true, "ipcHealthy": true, "toolBridgeReady": true,
             "toolBridgeDetail": "offline", "sealedManifestHash": "e".repeat(64),
             "expectedCheckpointCount": 0, "recoveryPlan": []
@@ -223,11 +224,11 @@ impl Launcher for Fake<'_> {
             let journal = private::read(&f.update.join("journal.json"))?;
             if journal["phase"] == "Resumed" {
                 decision(&f.update, "committed");
-                f.check_pair(true);
+                f.check_final(true);
             } else {
                 assert_eq!(journal["phase"], "RolledBack");
                 decision(&f.update, "rollback");
-                f.check_pair(false);
+                f.check_final(false);
                 f.check_handback();
             }
             return Ok(None);
@@ -324,6 +325,8 @@ fn recover(phase: &str) {
     assert_eq!(super::run("--recover", &f.update, &mut fake, startup).unwrap(), super::BUSY);
     f.check_final(committed);
     assert_eq!(fake.launches, [None]);
+    execute("--recover", &f.update, &mut fake).unwrap();
+    f.check_final(committed);
     if committed {
         decision(&f.update, "committed");
         assert!(!f.update.join(format!("handback-{TX}.json")).exists());
@@ -390,4 +393,29 @@ fn exited_candidate_without_control_metadata_fails_fast() {
     let exited = super::ExitSignal::new(true.into());
     let error = super::uds::wait(&f.root.0, &seal, now() + 2_000, Some(&exited)).unwrap_err();
     assert_eq!(error.to_string(), "candidate_exited");
+}
+
+#[test]
+fn schema_and_slot_contract() {
+    let f = Fixture::new();
+    let mut s: super::Seal = serde_json::from_value(f.seal.clone()).unwrap();
+    s.validate(false).unwrap();
+    assert_eq!(s.schema_version, Some(16));
+    s.schema_version = Some(17);
+    assert!(s.validate(false).is_err());
+    for app in [&f.app, &f.stage] {
+        let file = app.join("Contents/Resources/runtime/release-manifest.json");
+        let mut m: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        m["schemaVersion"] = json!(17);
+        fs::write(file, m.to_string()).unwrap();
+        assert_eq!(s.validate(false).is_ok(), app == &f.stage);
+    }
+    fs::remove_dir_all(&f.stage).unwrap();
+    assert!(s.validate(false).is_err());
+    std::os::unix::fs::symlink(&f.app, &f.stage).unwrap();
+    assert!(s.validate(true).is_err());
+    s.stage_app = Some(f.app.clone());
+    s.rollback_slot = Some(f.app.clone());
+    assert!(s.validate(true).is_err());
+    assert!(f.app.is_dir());
 }

@@ -113,11 +113,15 @@ impl Security {
             unsafe {
                 if GetAce(self.acl, i, &mut raw) == 0 || raw.is_null() { return Err(3); }
                 let ace = raw.cast::<u8>();
+                let offset = (ace as usize).checked_sub(self.acl as usize).ok_or(3)?;
+                let available = (info[1] as usize).checked_sub(offset).ok_or(3)?;
+                if offset < 8 || available < 4 { return Err(3); }
+                let size = read_unaligned(ace.add(2).cast::<u16>()) as usize;
+                if !valid_extent(size, available) { return Err(3); }
                 let flags = *ace.add(1);
                 if *ace == 1 && !readback { continue; } // ACCESS_DENIED_ACE
                 if *ace != 0 { return Err(3); } // reject unknown and conditional grants
-                let size = read_unaligned(ace.add(2).cast::<u16>()) as usize;
-                if size < 16 || size < 16 + 4 * (*ace.add(9) as usize) { return Err(3); }
+                if size < 16 + 4 * (*ace.add(9) as usize) { return Err(3); }
                 let mask = read_unaligned(ace.add(4).cast::<u32>());
                 let sid = ace.add(8).cast();
                 if IsValidSid(sid) == 0 { return Err(3); }
@@ -181,7 +185,11 @@ fn check(path: &str, mode: &str) -> Check<()> {
     }
     Ok(())
 }
+fn valid_extent(size: usize, available: usize) -> bool {
+    size >= 16 && size <= available && size.is_multiple_of(4)
+}
 fn decode(encoded: &str) -> Check<String> {
+    if !encoded.len().is_multiple_of(4) || encoded.ends_with("===") { return Err(4); }
     let mut bytes = Vec::new();
     let (mut bits, mut value) = (0, 0u32);
     for c in encoded.trim_end_matches('=').bytes() {
@@ -206,6 +214,13 @@ pub fn cli() -> Check<i32> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    #[test]
+    fn bounds_and_encoding() {
+        assert!(valid_extent(20, 20));
+        for size in [12, 17, 24] { assert!(!valid_extent(size, 20)); }
+        assert_eq!(decode("YQ==").unwrap(), "a");
+        for input in ["YQ", "YQ======", "YR==", "/w=="] { assert_eq!(decode(input), Err(4)); }
+    }
     #[test]
     fn private_directory_child_file_and_untrusted_grant() {
         let dir = env::temp_dir().join(format!("pios-acl-{}", std::process::id()));

@@ -70,7 +70,7 @@ pub fn call(root: &Path, s: &Seal, m: &Value, challenge: &str, verb: &str) -> io
         reader.consume(len);
     }
     let mut reply: Value = serde_json::from_slice(&buf)?;
-    let v = reply["value"].take();
+    let v = take_reply(&mut reply)?;
     ensure(reply["ok"] == true
         && v["ok"] == true
         && v["txId"] == s.tx_id
@@ -86,7 +86,7 @@ pub fn call(root: &Path, s: &Seal, m: &Value, challenge: &str, verb: &str) -> io
             && v["instanceId"] == s.expected_instance_id
             && v["buildId"] == s.new_build
             && v["buildFingerprint"] == s.new_fingerprint
-            && v["schemaVersion"] == 16
+            && v["schemaVersion"].as_u64() == Some(u64::from(s.schema_version.ok_or(io::Error::other("schema_version"))?))
             && v["ledgerCompatible"] == true
             && v["ipcHealthy"] == true
             && v["toolBridgeReady"] == true, "bad_probe")?,
@@ -94,4 +94,15 @@ pub fn call(root: &Path, s: &Seal, m: &Value, challenge: &str, verb: &str) -> io
         _ => {}
     }
     Ok(v)
+}
+
+fn take_reply(reply: &mut Value) -> io::Result<Value> {
+    reply.get_mut("value").map(Value::take).ok_or(io::Error::other("bad_response"))
+}
+
+#[test]
+fn malformed_envelope_is_an_error_not_a_panic() {
+    for mut reply in [json!([]), json!(false), json!({})] {
+        assert!(take_reply(&mut reply).is_err());
+    }
 }
