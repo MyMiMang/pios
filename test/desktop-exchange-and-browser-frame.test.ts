@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, sign, X509Certificate } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer as createHttpServer } from "node:http";
+import { request, createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
-import { PRODUCT_MANIFEST as product, validPort } from "@pios/contracts";
+import { BUSINESS_PATH, PRODUCT_MANIFEST as product, validPort } from "@pios/contracts";
 import { commandClient, type DesktopCli, type DesktopLifecycleFixture } from "@pios/platform";
 import { createCdpBrowserEngine, type BrowserEngine, type BrowserFrame } from "@pios/tools";
 import { startHost } from "../apps/desktop/host.ts";
@@ -498,4 +498,30 @@ test("聊天审批结算实时广播：chat.approval.respond 批准与拒绝均�
   assert(afterDeny.frames.some(fr => fr.kind === "chat.approval" && fr.approvalId === card2.id && fr.text === "denied"),
     "respond(denied) must immediately broadcast settled chat.approval frame");
   await poll(async () => ok(await call({ kind: "message.result", messageId: m2.id })).outputs[0]);
+});
+
+test("业务半包接收超时明确返回 408 并关闭连接", async t => {
+  const host = await startHost(fixture(t));
+  t.after(() => host.close());
+  const { commandProof } = await import("../packages/platform/src/business.ts");
+  const boot = host.bootstrap, nonce = randomBytes(32).toString("hex"), stamp = String(Date.now());
+  const origin = product.desktopOrigin, body = Buffer.from("{}");
+  await new Promise<void>((resolve, reject) => {
+    const req = request({ host: product.host, port: boot.port, path: BUSINESS_PATH, method: "POST", agent: false,
+      signal: AbortSignal.timeout(22000), headers: { Origin: origin, "Content-Type": "application/json", "Content-Length": 2,
+        Authorization: "Pios-HMAC " + commandProof(boot, "command", origin, nonce, stamp, body),
+        "X-Pios-Challenge": nonce, "X-Pios-Time": stamp } }, res => {
+      let data = "";
+      res.on("data", chunk => { data += chunk; });
+      res.once("error", reject).once("end", () => {
+        try {
+          assert.equal(res.statusCode, 408);
+          assert.equal(res.headers.connection, "close");
+          assert.deepEqual(JSON.parse(data), { ok: false, code: "ipc_timeout" });
+          resolve();
+        } catch (error) { reject(error); }
+      });
+    });
+    req.once("error", reject).write("{");
+  });
 });

@@ -5,7 +5,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { TLSSocket } from "node:tls";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
-import { PRODUCT_MANIFEST, validPort, type RemoteGatewayConfig, type RemoteGatewayStatus, type RemoteDeviceView,
+import { ATTACHMENT_IMPORT_RPC_MAX_BYTES, ATTACHMENT_UPLOAD_CHUNK_RPC_MAX_BYTES, PRODUCT_MANIFEST, validPort, type RemoteGatewayConfig, type RemoteGatewayStatus, type RemoteDeviceView,
   type PeerNodeView, type PeerExchangeRecord, type RemoteAndPeerCommand, type IpcResult } from "../../packages/contracts/src/index.ts";
 import { createSecretBox, verifyChain, type Writer } from "../../packages/platform/src/index.ts";
 import { syncPointer } from "../../packages/platform/src/managed-install.ts";
@@ -90,6 +90,7 @@ export function createRemoteGateway(deps: {
   const tickets: Partial<Record<Lane, Ticket>> = {}, locks = { mobile: 0, peer: 0 };
   const active = new Map<string, { times: number[]; count: number }>();
   const shutdown = new AbortController(), verify = createPeerVerifier();
+  let largeReaders = 0;
   const jobs = new Set<Promise<void>>();
   let writes = Promise.resolve(), changes = Promise.resolve();
   function serialize<T>(queue: "config" | "keys", fn: () => Promise<T>) {
@@ -378,16 +379,40 @@ export function createRemoteGateway(deps: {
     if (req.method !== "POST" || !path.startsWith("/api/")) return fail(res, 404, "not_found");
     const chunks: Buffer[] = [];
     let length = 0;
-    if (Number(req.headers["content-length"]) > maxBody) return fail(res, 413, "too_large");
-    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-      const bytes = Buffer.from(chunk);
-      length += bytes.length;
-      if (length > maxBody) { res.setHeader("Connection", "close"); return fail(res, 413, "too_large"); }
-      chunks.push(bytes);
-    }
+    // Commands share one URL. Only paired devices may cross the control envelope;
+    // validate the actual command again after parsing (including wrapped commands).
+    const size = Number(req.headers["content-length"]);
+    const large = path === "/api/remote/command" && (size > maxBody || !Number.isFinite(size)) &&
+      req.headers["x-pios-remote"] === "1" && !!device(req);
+    const limit = large ? ATTACHMENT_IMPORT_RPC_MAX_BYTES : maxBody;
+    const refuse = (status = 413, code = "too_large") => {
+      res.setHeader("Connection", "close"); fail(res, status, code);
+    };
+    if (size > limit) return refuse();
+    if (large && largeReaders >= 2) return refuse(503, "busy");
+    if (large) largeReaders++;
+    const deadline = setTimeout(() => {
+      if (res.destroyed || res.headersSent) return;
+      res.once("finish", () => req.socket.destroySoon());
+      refuse(408, "timeout");
+    }, large ? 120_000 : 15_000).unref();
+    try {
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        const bytes = Buffer.from(chunk);
+        length += bytes.length;
+        if (length > limit) return refuse();
+        chunks.push(bytes);
+      }
+    } finally { clearTimeout(deadline); if (large) largeReaders--; }
+    if (res.headersSent) return;
     signal.throwIfAborted();
     const raw = Buffer.concat(chunks), data: unknown = raw.length ? JSON.parse(raw.toString("utf8")) : {};
     check(object(data));
+    if (length > maxBody) {
+      const cmd = object(data.command) ? data.command : data;
+      if (cmd.kind !== "import.put" && !(cmd.kind === "import.upload.chunk" && length <= ATTACHMENT_UPLOAD_CHUNK_RPC_MAX_BYTES))
+        return refuse();
+    }
     if (peer) return inbound(req, res, path, raw, data, signal);
     return mobile(req, res, path, data, signal);
   }
@@ -402,7 +427,7 @@ export function createRemoteGateway(deps: {
     if (stopped || !cfg.enabled || server) return;
     const { host, error } = bindAddress(cfg.bindMode);
     lastError = error;
-    const s = createServer({ requestTimeout: 15000, headersTimeout: 10000 }, (req, res) => {
+    const s = createServer({ requestTimeout: 125000, headersTimeout: 10000 }, (req, res) => {
       const drop = new AbortController();
       res.once("close", () => drop.abort());
       const job = route(req, res, AbortSignal.any([drop.signal, shutdown.signal])).catch(e => {

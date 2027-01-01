@@ -98,16 +98,26 @@ export function commandRouter(handler: CommandHandler) {
     }
     if (size > maxInput && !reserve()) return;
     const receiveMs = size > maxInput ? 120_000 : 15_000;
-    req.socket.setTimeout(receiveMs);
-    const deadline = setTimeout(() => req.destroy(), receiveMs).unref();
+    // The HTTP response, not an idle socket timeout, owns receive expiry.
+    req.socket.setTimeout(0);
+    const deadline = setTimeout(() => {
+      if (res.headersSent || res.destroyed) return;
+      res.once("finish", () => req.socket.destroySoon());
+      reject(408, "ipc_timeout");
+    }, receiveMs).unref();
     const chunks: Buffer[] = [];
     let length = 0;
     try {
       for await (const chunk of req) {
+        if (res.headersSent) return;
         if (!Buffer.isBuffer(chunk) || (length += chunk.length) > size) return reject(400, "bad_request");
         chunks.push(chunk);
       }
+    } catch (error) {
+      if (res.headersSent) return;
+      throw error;
     } finally { clearTimeout(deadline); }
+    if (res.headersSent) return;
     const body = Buffer.concat(chunks);
     if (length !== size || !req.complete ||
         !equalProof(authorization.slice(10), commandProof(boot, "command", origin, nonce, stamp, body)))

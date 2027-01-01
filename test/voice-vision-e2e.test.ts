@@ -277,6 +277,16 @@ test("2. 三入口统一汇流、全动作集、三级风控与全权下强确�
     undefined, undefined, undefined, undefined, undefined, { guard }, false, nativeBackend,
   );
 
+  const definitions = [...chatTools.specialistHostTools, ...(["front", "brain"] as const).flatMap(chatLane =>
+    chatTools.chatDefinitionsFor(h.s.toolsPolicy(), { roleKind: "executive", targetKind: "chat", chatLane }))];
+  for (const tool of definitions) assert.equal(obj(tool.inputSchema).type, "object", tool.name);
+  for (const name of ["host.input", "pi.host.input"]) {
+    const schema = obj(definitions.find(tool => tool.name === name)!.inputSchema);
+    assert.deepEqual(schema.required, ["kind"]);
+    for (const field of ["kind", "x", "y", "text", "keys", "display", "coordSpace", "direction", "amount", "toX", "toY"])
+      assert(Object.hasOwn(obj(schema.properties), field), name + ":" + field);
+  }
+
   // Entry A: Main chat (pi.host.*) under full access
   const chatMsg = h.s.acceptMessage({ content: "测试主台操控", clientId: "chat-e2e" });
   const chatRun = h.s.dispatchRun(chatMsg.queued!.id);

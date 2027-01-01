@@ -192,22 +192,19 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   function submitMessage(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
     const validated = validateMessageImports(data, kit?.imports);
-    if (!drainBarrier) {
-      const proactive = tryProactiveChat(validated);
-      if (proactive) return proactive;
-    }
+    const proactive = !drainBarrier && tryProactiveChat(validated);
+    if (proactive) return proactive;
     const snapshot = evaluateFrontAutoEscalation(store, validated, piServices.missionWorkspaces, worktrees);
-    if (snapshot) {
-      const { source, queued } = store.acceptBrainEscalation(validated, snapshot);
-      if (drainBarrier) drainBarrier(validated);
-      else if (queued) { queue.add(queued.id); wake(); }
-      return source!;
-    }
-    if (drainBarrier) { const accepted = store.acceptMessage(validated); drainBarrier(validated); return accepted.message; }
-    const { message, queued, supplement } = store.acceptMessage(validated);
+    const accepted = snapshot ? store.acceptBrainEscalation(validated, snapshot) : store.acceptMessage(validated);
+    const { queued } = accepted, supplement = "supplement" in accepted ? accepted.supplement : null;
+    // SQLite owns admission. Keep the run visible to idle tracking even while pump is fenced.
     if (queued) { queue.add(queued.id); wake(); }
     if (supplement) { scheduleRoot(supplement.missionId); progress(supplement.missionId); }
-    return message;
+    if (drainBarrier && (queued || supplement)) {
+      try { drainBarrier(validated); }
+      catch { process.emitWarning("发布队列副本写入失败，消息已入库，恢复时按持久队列调度。"); }
+    }
+    return "source" in accepted ? accepted.source! : accepted.message;
   }
   function submitBrainEscalation(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
@@ -572,7 +569,12 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   void whenIdle().then(() => deferMemory(() => closing, () => distillExperienceFromEvidence(store, invalidate))).catch(() => {});
   const bridge = createReleaseBridge(store, active, id => worktrees?.worktreePathForRun(id) ?? null, {
     setBarrier: fn => { drainBarrier = fn; }, publish: events.lifecycle,
-    resumeAfterRelease() { for (const id of store.schedulingWork().queued) queue.add(id); wake(); },
+    resumeAfterRelease() {
+      const work = store.schedulingWork();
+      for (const id of work.queued) queue.add(id);
+      for (const id of work.missions) scheduleRoot(id);
+      wake();
+    },
   });
   return Object.freeze({
     releaseBridge: () => bridge, runHeartbeat: supervisor.toolHeartbeat, submitMessage, submitBrainEscalation, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission,
