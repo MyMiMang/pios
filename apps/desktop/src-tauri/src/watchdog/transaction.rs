@@ -60,7 +60,7 @@ impl Transaction<'_> {
             "expectedBuild": s.new_build, "oldBuild": s.old_build, "expectedFingerprint": s.new_fingerprint,
             "oldFingerprint": s.old_fingerprint, "previousBootId": s.previous_boot_id, "expectedInstanceId": s.expected_instance_id,
             "expectedCheckpointCount": s.expected_checkpoint_count, "sealedManifestHash": s.sealed_manifest_hash,
-            "deadline": deadline, "createdAt": created
+            "expectedSchemaVersion": s.schema_version, "deadline": deadline, "createdAt": created
         }))?;
         let exited = self.launcher.launch(&s.target_app, Some(&s.tx_id))?;
         self.journal("Probing", None)?;
@@ -75,7 +75,7 @@ impl Transaction<'_> {
         self.journal("Committed", None)?;
         uds::call(self.root, s, &meta, &challenge, "commit")?;
         self.cleanup()?;
-        self.journal("Resumed", None)
+        self.journal("Resumed", None)?; self.reclaim_rollback_slot(true)
     }
     fn shell_record(&self) -> io::Result<Option<Value>> {
         let path = self.file("candidate-shell");
@@ -141,24 +141,27 @@ impl Transaction<'_> {
             }))?;
         }
         self.journal("RolledBack", Some(reason))?;
-        self.launcher.launch(&s.target_app, None).map(|_| ())
+        let reclaimed = self.reclaim_rollback_slot(false); self.launcher.launch(&s.target_app, None)?; reclaimed
     }
     pub(super) fn recover(&mut self, j: &Value) -> io::Result<()> {
         let path = self.file("decision");
         let s = &self.s;
         if !path.try_exists()? {
-            ensure(!matches!(j["phase"].as_str(), Some("Committed"|"Resumed")), "missing_commit")?;
+            ensure(!s.swap_bundle || s.slot_present(s.stage_app.as_deref().ok_or(io::Error::other("stage"))?)?, "missing_slot")?; ensure(!matches!(j["phase"].as_str(), Some("Committed"|"Resumed"|"RolledBack")), "missing_commit")?;
             return self.rollback("interrupted", false)
         }
         let d = read(&path)?;
         ensure(d["txId"] == s.tx_id && d["version"] == 1 && d["decidedBy"] == "watchdog", "invalid_decision")?;
         if d["outcome"] == "rollback" {
+            ensure(d["buildId"] == s.new_build && d["buildFingerprint"] == s.new_fingerprint && !matches!(j["phase"].as_str(), Some("Committed"|"Resumed")), "invalid_rollback")?;
+            if let Some(stage) = &s.stage_app { if !s.slot_present(stage)? { verify(&s.target_app, &s.old_bundle_digest)?; } }
             if j["phase"] == "RolledBack" {
                 verify(&s.target_app, &s.old_bundle_digest)?;
+                let reclaimed = self.reclaim_rollback_slot(false);
                 if process::writer_free(self.root)? {
                     self.launcher.launch(&s.target_app, None)?;
                 }
-                return Ok(())
+                return reclaimed
             }
             return self.rollback("interrupted", true)
         }
@@ -167,6 +170,8 @@ impl Transaction<'_> {
             && d["buildFingerprint"] == s.new_fingerprint
             && d["bootId"].as_str().is_some_and(hex64), "invalid_commit")?;
         verify(&s.target_app, s.new_digest())?;
+        ensure(j["phase"] != "RolledBack", "phase_mismatch")?;
+        if j["phase"] == "Resumed" { return self.reclaim_rollback_slot(true); }
         let shell = self.shell_record()?;
         let mut live = false;
         if let Some(m) = self.trial_meta()? {
@@ -185,8 +190,36 @@ impl Transaction<'_> {
         // A normal shell reads the journal before opening a window. Publish the
         // terminal phase durably before spawning it, as on the rollback path.
         self.journal("Resumed", None)?;
+        let reclaimed = self.reclaim_rollback_slot(true);
         if launch {
             self.launcher.launch(&s.target_app, None)?;
+        }
+        reclaimed
+    }
+}
+
+impl Transaction<'_> {
+    fn reclaim_rollback_slot(&self, committed: bool) -> io::Result<()> {
+        let s = &self.s;
+        if !s.swap_bundle { return Ok(()); }
+        let slot = s.stage_app.as_deref().ok_or(io::Error::other("stage"))?;
+        if !s.slot_present(slot)? { return Ok(()); }
+        let d = read(&self.file("decision"))?;
+        ensure(d["version"] == 1 && d["txId"] == s.tx_id && d["decidedBy"] == "watchdog"
+            && d["buildId"] == s.new_build && d["buildFingerprint"] == s.new_fingerprint
+            && d["outcome"] == if committed { "committed" } else { "rollback" }, "decision_mismatch")?;
+        if !committed {
+            let h = read(&self.file("handback"))?;
+            ensure(h["version"] == 1 && h["txId"] == s.tx_id && h["outcome"] == "rolled_back"
+                && h["authorizedBuild"] == s.old_build && h["authorizedFingerprint"] == s.old_fingerprint,
+                "invalid_handback")?;
+        }
+        // A sibling alone isn't proof of ownership. Only remove the sealed opposite bundle.
+        verify(&s.target_app, if committed { s.new_digest() } else { &s.old_bundle_digest })?;
+        verify(slot, if committed { &s.old_bundle_digest } else { s.new_digest() })?;
+        if s.slot_present(slot)? {
+            std::fs::remove_dir_all(slot)?;
+            let _ = std::fs::File::open(super::parent(slot)?).and_then(|f| f.sync_all());
         }
         Ok(())
     }

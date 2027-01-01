@@ -86,7 +86,7 @@ pub fn call(root: &Path, s: &Seal, m: &Value, challenge: &str, verb: &str) -> io
             && v["instanceId"] == s.expected_instance_id
             && v["buildId"] == s.new_build
             && v["buildFingerprint"] == s.new_fingerprint
-            && v["schemaVersion"] == 16
+            && v["schemaVersion"].as_u64() == Some(u64::from(s.schema_version.ok_or(io::Error::other("schema_version"))?))
             && v["ledgerCompatible"] == true
             && v["ipcHealthy"] == true
             && v["toolBridgeReady"] == true, "bad_probe")?,

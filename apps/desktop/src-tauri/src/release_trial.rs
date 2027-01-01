@@ -74,7 +74,7 @@ pub fn start() -> io::Result<()> {
     let info: Value = serde_json::from_slice(&fs::read(file)?)?;
     let lease = read(&dir.join("trial-lease.json"))?;
     ensure(info["version"] == 1
-        && info["schemaVersion"] == 16
+        && lease["expectedSchemaVersion"].as_u64().is_some_and(|n| n > 0 && info["schemaVersion"].as_u64() == Some(n))
         && lease["txId"] == tx
         && lease["deadline"].as_u64().is_some_and(|v|v>now())
         && info["fingerprint"].is_string()

@@ -14,6 +14,8 @@ use std::{io, fs::{self, File, OpenOptions}, os::{fd::AsRawFd, unix::fs::OpenOpt
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Seal {
+    #[serde(default)]
+    schema_version: Option<u32>,
     version: u32, tx_id: String, bundle_digest_format: String, swap_bundle: bool,
     target_app: PathBuf, stage_app: Option<PathBuf>, rollback_slot: Option<PathBuf>,
     old_build: String, new_build: String, old_fingerprint: String, new_fingerprint: String,
@@ -27,7 +29,32 @@ fn hex64(s: &str) -> bool {
 }
 
 impl Seal {
-    fn validate(&self) -> io::Result<()> {
+    fn schema(app: &Path) -> io::Result<u32> {
+        let path = app.join("Contents/Resources/runtime/release-manifest.json");
+        let st = path.symlink_metadata()?;
+        ensure(st.is_file() && st.len() <= 8192 && path.canonicalize()? == path, "manifest")?;
+        let info: Value = serde_json::from_slice(&fs::read(path)?)?;
+        ensure(info["version"] == 1, "manifest_version")?;
+        info["schemaVersion"].as_u64().and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0).ok_or(io::Error::other("schema_version"))
+    }
+    fn slot_present(&self, stage: &Path) -> io::Result<bool> {
+        use std::os::unix::fs::MetadataExt;
+        let app = &self.target_app;
+        ensure(stage.is_absolute() && stage != app && stage.parent() == app.parent()
+            && self.rollback_slot.as_deref() == Some(stage)
+            && self.new_bundle_digest.as_deref().is_some_and(hex64), "invalid_stage")?;
+        let st = match stage.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            other => other?,
+        };
+        let target = app.symlink_metadata()?;
+        ensure(st.is_dir() && target.is_dir() && stage.canonicalize()?.as_os_str() == stage.as_os_str()
+            && app.canonicalize()?.as_os_str() == app.as_os_str()
+            && st.dev() == target.dev() && st.ino() != target.ino(), "unsafe_slot")?;
+        Ok(true)
+    }
+    fn validate(&mut self, recover: bool) -> io::Result<()> {
         ensure(self.version == 1
             && self.bundle_digest_format == "pios-bundle-sha256-v1"
             && private::valid(&self.tx_id)
@@ -40,15 +67,17 @@ impl Seal {
             && app.canonicalize()? == *app
             && app.extension().is_some_and(|e|e == "app")
             && app.is_dir(), "invalid_target")?;
+        let schema = Self::schema(app)?;
+        ensure(self.schema_version.is_none_or(|v| v == schema), "schema_mismatch")?;
+        self.schema_version = Some(schema);
         if self.swap_bundle {
             let stage = self.stage_app.as_ref().ok_or(io::Error::other("stage"))?;
-            ensure(self.rollback_slot.as_ref() == Some(stage)
-                && stage != app
-                && stage.parent() == app.parent()
-                && stage.canonicalize()? == *stage
-                && stage.is_dir()
-                && std::os::unix::fs::MetadataExt::dev(&stage.metadata()?) == std::os::unix::fs::MetadataExt::dev(&app.metadata()?)
-                && self.new_bundle_digest.as_deref().is_some_and(hex64), "invalid_stage")
+            if self.slot_present(stage)? {
+                ensure(Self::schema(stage)? == schema, "stage_schema")
+            } else {
+                // recover must validate decision and target digest before any effect.
+                ensure(recover, "missing_slot")
+            }
         } else {
             ensure(self.stage_app.is_none()
                 && self.rollback_slot.is_none()
@@ -205,8 +234,8 @@ fn run(flag: &str, path: &Path, launcher: &mut dyn Launcher, startup: Option<(&s
     for key in ["stageApp", "rollbackSlot", "newBundleDigest", "oldAppPid", "oldSidecarPid"] {
         ensure(raw.get(key).is_some(), "incomplete_seal")?;
     }
-    let s: Seal = serde_json::from_value(raw)?;
-    s.validate()?;
+    let mut s: Seal = serde_json::from_value(raw)?;
+    s.validate(recover)?;
     let mut t = Transaction {
         dir, root, s, launcher
     };
