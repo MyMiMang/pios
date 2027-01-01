@@ -36,9 +36,17 @@ function businessCommand(command: Command): Command {
 }
 
 /** Explicit POSIX-only listener under the live writer. Neither TCP nor the Rust IPC bootstrap is involved. */
-export async function startOwnerSocket(writer: Writer, handler: Handler, releaseHandler?: Handler) {
+export async function startOwnerSocket(
+  writer: Writer,
+  handler: Handler,
+  releaseHandler?: Handler,
+  options?: Readonly<{ requireSocket?: boolean }>,
+) {
   const dir = join(writer.root, "ctl"), sockPath = join(dir, "ctl.sock"), metaPath = join(dir, "ctl.json");
-  if (process.platform === "win32" || Buffer.byteLength(sockPath) >= 100) return { async close() {} };
+  if (process.platform === "win32" || Buffer.byteLength(sockPath) >= 100) {
+    if (options?.requireSocket) throw new Error("Owner socket unavailable for release probe");
+    return { async close() {} };
+  }
   assertWriter(writer);
   const dirStamp = privateDirectory(dir);
   if ((dirStamp.mode & 0o7777) !== 0o700) throw new Error("Invalid owner socket directory mode");

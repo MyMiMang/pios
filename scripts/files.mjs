@@ -18,7 +18,7 @@ export function* files(relative = "") {
     if (!item.isFile()) throw Error("Special file in source: " + name);
     if (name.startsWith(runtime) && /^(node(?:\.exe)?|libnode\.\d+\.dylib)$/.test(name.slice(runtime.length))) continue;
     const source = name.startsWith(runtime) ? name.slice(runtime.length) : name;
-    if (source !== name && source !== "README.md" && source !== "package.json") {
+    if (source !== name && source !== "README.md" && source !== "package.json" && source !== "release-manifest.json") {
       if (!/^(packages\/(platform|contracts|company|runtime|tools|learning|pi-adapter)\/src\/|packages\/platform\/assets\/[\w.-]+$|apps\/desktop\/[\w-]+\.ts$)/.test(source) ||
           read(name) !== read(source)) throw Error("Unexpected or stale runtime source: " + name);
       continue;

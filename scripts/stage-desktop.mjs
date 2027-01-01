@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
@@ -187,6 +188,15 @@ export function stageRuntime(testRoot) {
   const version = execFileSync(bin, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 5000 }).trim();
   if (version !== process.version) throw Error("Wrong staged Node version");
   writeFileSync(destination("package.json"), JSON.stringify({ private: true, type: "module", version: product.buildId }));
+  const manifestHash = createHash("sha256").update(product.buildId + "\n");
+  for (const name of [...files].sort()) {
+    manifestHash.update(name).update("\0").update(readFileSync(join(base, name))).update("\0");
+  }
+  writeFileSync(destination("release-manifest.json"), JSON.stringify({
+    version: 1,
+    buildId: product.buildId,
+    fingerprint: manifestHash.digest("hex"),
+  }) + "\n");
   const copy = JSON.parse(readFileSync(join(base, "packages/contracts/src/product.json"), "utf8"));
   if (copy.productId !== product.productId) throw Error("Invalid staged product");
   createIcons(join(dirname(base), "icons"));

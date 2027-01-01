@@ -145,7 +145,7 @@ assert.equal(conf.bundle.createUpdaterArtifacts, false);
 assert(!conf.plugins?.updater && !conf.build.devUrl && !/tauri-plugin-updater/i.test(cargo));
 assert.equal(conf.build.frontendDist, "../../console/dist");
 assert(read("apps/console/index.html").includes("<title>" + product.productName + "</title>"));
-assert.deepEqual([...cargo.matchAll(/^name\s*=\s*"([^"]+)"/gm)].map(match => match[1]), [product.desktopBin, product.desktopBin]);
+assert.deepEqual([...cargo.matchAll(/^name\s*=\s*"([^"]+)"/gm)].map(match => match[1]), [product.desktopBin, product.desktopBin, "pios_watchdog"]);
 assert.equal(cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1], product.buildId);
 for (const key of ["packages/company", "packages/platform", "packages/runtime", "packages/tools", "packages/learning", "packages/pi-adapter", "packages/contracts", "apps/desktop", "apps/console"]) {
   const pkg = json(key + "/package.json");

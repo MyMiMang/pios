@@ -56,12 +56,25 @@ export type SystemLifecycleFrame = Readonly<{
   text: "";
 }>;
 
+/**
+ * Staged runtime release manifest (`<runtimeDir>/release-manifest.json`).
+ * Distinguishes builds sharing the same semver `buildId` across old/new bundles.
+ */
+export type ReleaseManifestRecord = Readonly<{
+  version: 1;
+  buildId: string;
+  fingerprint: string;
+}>;
+
 export type ReleaseTrialLease = Readonly<{
   version: 1;
   txId: string;
   challenge: string;
+  swapBundle: boolean;
   expectedBuild: string;
   oldBuild: string;
+  expectedFingerprint: string;
+  oldFingerprint: string;
   previousBootId: string;
   expectedInstanceId: string;
   expectedCheckpointCount: number;
@@ -100,6 +113,7 @@ export type ReleaseTrialProbeReply = Readonly<{
   bootId: string;
   previousBootId: string;
   buildId: string;
+  buildFingerprint: string;
   version: string;
   schemaVersion: number;
   ledgerCompatible: boolean;
@@ -138,6 +152,8 @@ export const UPDATE_JOURNAL_FILE = "journal.json";
 export const UPDATE_TRIAL_LEASE_FILE = "trial-lease.json";
 export const UPDATE_QUARANTINE_FILE = "quarantine.json";
 export const UPDATE_HISTORY_FILE = "history.json";
+export const UPDATE_LAST_RESULT_FILE = "last-result.json";
+export const RELEASE_MANIFEST_FILE = "release-manifest.json";
 export const UPDATE_DECISION_PREFIX = "decision-";
 export const UPDATE_HANDBACK_PREFIX = "handback-";
 export const UPDATE_CANDIDATE_SHELL_PREFIX = "candidate-shell-";
@@ -166,8 +182,11 @@ export function updateCandidateShellFileName(txId: string): string {
 export type ReleaseDecisionOutcome = "committed" | "rollback";
 
 /**
- * Single linearizable commit/rollback arbitration record created atomically via O_CREAT|O_EXCL.
- * Never overwritten once created; EEXIST readers must honor the existing winner.
+ * Single linearizable commit/rollback arbitration record.
+ * MUST be published atomically via same-directory private temp file (0600, O_CREAT|O_EXCL):
+ * write full JSON -> fsync(fd) -> close(fd) -> hard_link(tmp, decisionPath) -> unlink(tmp) -> fsync(dir).
+ * Never create/open `decision-<txId>.json` directly before writing; EEXIST readers always observe
+ * a complete, fsynced JSON payload and MUST honor the existing winner.
  */
 export type ReleaseDecisionRecord = Readonly<{
   version: 1;
@@ -175,13 +194,14 @@ export type ReleaseDecisionRecord = Readonly<{
   outcome: ReleaseDecisionOutcome;
   decidedBy: "candidate" | "watchdog";
   buildId: string;
+  buildFingerprint: string;
   bootId: string | null;
   reason: string;
   decidedAt: number;
 }>;
 
 /**
- * Written by watchdog only after candidate shell + sidecar exit, writer lock release,
+ * Written by watchdog only after candidate shell + sidecar exit, writer.lock release,
  * reverse atomic RENAME_SWAP, and old-bundle digest verification. Authorizes oldBuild to restore.
  */
 export type ReleaseHandbackRecord = Readonly<{
@@ -189,23 +209,80 @@ export type ReleaseHandbackRecord = Readonly<{
   txId: string;
   outcome: "rolled_back" | "aborted";
   authorizedBuild: string;
+  authorizedFingerprint: string;
   failedBuild: string;
+  failedFingerprint: string;
   quarantinedFingerprint: string | null;
   reason: string;
   createdAt: number;
 }>;
 
 /**
- * Written by candidate desktop shell during early startup gate (before spawning sidecar)
- * so watchdog can locate and stop an unready candidate shell even when launched via /usr/bin/open.
+ * Written by candidate desktop shell during early startup gate (before spawning sidecar),
+ * followed by a Dekker re-read of `decision-<txId>.json`, so watchdog can safely locate
+ * and stop an unready candidate shell without race or PID-reuse hazards.
  */
 export type ReleaseCandidateShellRecord = Readonly<{
   version: 1;
   txId: string;
   pid: number;
+  pidStartTimeMs?: number | null;
   startedAt: number;
   buildId: string;
+  buildFingerprint: string;
   bundlePath: string;
+}>;
+
+export type ReleaseLastResultRecord = Readonly<{
+  version: 1;
+  txId: string;
+  outcome: UpdateRecordOutcome;
+  oldBuild: string;
+  newBuild: string;
+  oldFingerprint: string;
+  newFingerprint: string;
+  reason: string;
+  failureReason: string | null;
+  quarantinedFingerprint: string | null;
+  resumedMissions: number;
+  startedAt: number;
+  finishedAt: number;
+}>;
+
+export type ReleaseJournalPhase =
+  | "Preflight"
+  | "Draining"
+  | "Sealed"
+  | "Exited"
+  | "Swapped"
+  | "Probing"
+  | "Committed"
+  | "Resumed"
+  | "RollbackIntent"
+  | "RolledBack"
+  | "Aborted";
+
+export type ReleaseJournalRecord = Readonly<{
+  version: 1;
+  txId: string;
+  phase: ReleaseJournalPhase;
+  swapBundle: boolean;
+  targetApp: string;
+  stageApp: string | null;
+  rollbackSlot: string | null;
+  oldBuild: string;
+  newBuild: string;
+  oldFingerprint: string;
+  newFingerprint: string;
+  oldBundleDigest: string;
+  newBundleDigest: string | null;
+  previousBootId: string;
+  oldAppPid: number | null;
+  oldSidecarPid: number | null;
+  reason: string;
+  failureReason: string | null;
+  createdAt: number;
+  updatedAt: number;
 }>;
 
 export const OWNER_SOCKET_RELEASE_COMMANDS = Object.freeze([
@@ -220,6 +297,12 @@ export function isOwnerSocketReleaseCommandKind(kind: string): kind is OwnerSock
   return kind === "internal.release.probe" || kind === "internal.release.commit" || kind === "internal.release.abort";
 }
 
+/**
+ * Wire protocol over `<dataRoot>/ctl/ctl.sock` (newline-delimited UTF-8 JSON):
+ * Request:  `{"token":"<hex64 from ctl.json>","command":<ReleaseOwnerSocketCommand>}\n`
+ * Response: `IpcResult<ReleaseTrialProbeReply | ReleaseTrialCommitReply | ReleaseTrialAbortReply>\n`
+ *           i.e. `{"ok":true,"value":{...}}\n` or `{"ok":false,"code":"..."}\n`.
+ */
 export type ReleaseOwnerSocketCommand = Readonly<
   | { kind: "internal.release.probe"; txId: string; challenge: string }
   | { kind: "internal.release.commit"; txId: string; challenge: string }
