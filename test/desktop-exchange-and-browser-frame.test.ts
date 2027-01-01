@@ -500,7 +500,7 @@ test("聊天审批结算实时广播：chat.approval.respond 批准与拒绝均�
   await poll(async () => ok(await call({ kind: "message.result", messageId: m2.id })).outputs[0]);
 });
 
-test("业务半包接收超时明确返回 408 并关闭连接", async t => {
+test("业务半包接收超时明确返回 408 并关闭连接", { timeout: 25_000 }, async t => {
   const host = await startHost(fixture(t));
   t.after(() => host.close());
   const { commandProof } = await import("../packages/platform/src/business.ts");

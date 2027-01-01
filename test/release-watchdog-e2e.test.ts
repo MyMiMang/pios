@@ -184,7 +184,7 @@ async function exercise(testBase: string, fail: boolean) {
     }
   }
   assert.equal(computeBundleDigest(target), fail ? oldBundleDigest : newBundleDigest);
-  assert.equal(computeBundleDigest(plan.stagePath), fail ? newBundleDigest : oldBundleDigest);
+  assert(!existsSync(plan.stagePath));
   const decision = readPrivateJson<ReleaseDecisionRecord>(join(dir, `decision-${txId}.json`));
   assert.equal(decision?.txId, txId);
   assert.equal(decision?.decidedBy, "watchdog");
@@ -214,7 +214,9 @@ async function exercise(testBase: string, fail: boolean) {
       assert.equal(manager.startupRecover().replayedInputs, 0);
       assert.equal(manager.getStatus().lastUpdate?.outcome, "rolled_back");
       assert.deepEqual(manager.getStatus().policy.quarantinedBuilds, [seal.newFingerprint]);
-      assert.throws(() => manager.preflight(plan), /build_quarantined/);
+      const retryStage = join(testBase, ".old.app.pios-stage-retry");
+      bundle(retryStage, seal.newFingerprint, "exit 0", "incompatible-build");
+      assert.throws(() => manager.preflight({ ...plan, stagePath: retryStage }), /build_quarantined/);
 
     assert.equal(store.getRun(data.runId).state, "queued");
     assert.equal(store.db.prepare("SELECT count(*) n FROM events WHERE kind='run.release_requeued' AND entity_id=?").get(data.runId)?.n, 1);
