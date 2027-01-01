@@ -5,7 +5,7 @@ import {
 } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join, sep } from "node:path";
-import { isHex32, type IpcResult } from "../../packages/contracts/src/index.ts";
+import { isHex32, isOwnerSocketReleaseCommandKind, type IpcResult } from "../../packages/contracts/src/index.ts";
 import { verifyChain } from "../../packages/platform/src/hard-guard/index.ts";
 import { checkOwner } from "../../packages/platform/src/ownership.ts";
 import { privateDirectory } from "../../packages/platform/src/root.ts";
@@ -36,7 +36,7 @@ function businessCommand(command: Command): Command {
 }
 
 /** Explicit POSIX-only listener under the live writer. Neither TCP nor the Rust IPC bootstrap is involved. */
-export async function startOwnerSocket(writer: Writer, handler: Handler) {
+export async function startOwnerSocket(writer: Writer, handler: Handler, releaseHandler?: Handler) {
   const dir = join(writer.root, "ctl"), sockPath = join(dir, "ctl.sock"), metaPath = join(dir, "ctl.json");
   if (process.platform === "win32" || Buffer.byteLength(sockPath) >= 100) return { async close() {} };
   assertWriter(writer);
@@ -117,11 +117,14 @@ export async function startOwnerSocket(writer: Writer, handler: Handler) {
       const command = message.command;
       if (!Object.hasOwn(message, "command") || !plain(command) || !Object.hasOwn(command, "kind") ||
           typeof command.kind !== "string") return reply(failure("unauthorized"));
-      if (command.kind.startsWith("internal.")) return reply(failure("denied"));
+      const isReleaseInternal = isOwnerSocketReleaseCommandKind(command.kind);
+      if (command.kind.startsWith("internal.") && (!isReleaseInternal || !releaseHandler)) return reply(failure("denied"));
       if (closing) return reply(failure("unavailable"));
+      const targetHandler = isReleaseInternal ? releaseHandler! : handler;
+      const dispatched = isReleaseInternal ? { ...command, kind: command.kind as string } : businessCommand({ ...command, kind: command.kind as string });
       void Promise.resolve().then(() => {
         signal.throwIfAborted();
-        return handler(businessCommand({ ...command, kind: command.kind as string }), signal);
+        return targetHandler(dispatched, signal);
       }).then(reply, () => reply(failure("unavailable")));
     });
   });
