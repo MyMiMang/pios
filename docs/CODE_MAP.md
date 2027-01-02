@@ -2,8 +2,8 @@
 
 | 校验字段 | 值 |
 | --- | --- |
-| `lastVerifiedCommit` | `main@9e06da2` + 本波 3C（独立验收、前台分流、本地写核实与挂载自愈） |
-| `lastVerifiedDate` | `2027-01-01` |
+| `lastVerifiedCommit` | `main@07533b7`（2027-01-01 更新四泳道全量复查、治本修复与两轮非作者独立终验 PASS） |
+| `lastVerifiedDate` | `2027-01-02` |
 | 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
 
 ## 1. 先读、派单与维护
@@ -130,7 +130,7 @@
 | --- | --- | --- |
 | Sidecar 入口、宿主组装、原生见证桥与私有控台 | `apps/desktop/sidecar.ts`、`apps/desktop/host.ts`、`apps/desktop/owner-socket.ts`、`apps/desktop/host-witness-bridge.ts`、`apps/desktop/chat-tools.ts`、`apps/desktop/host-app-tools.ts`、`apps/desktop/stream.ts` | 显式打开资源、退出对称清理；`owner-socket.ts` 监听 `<dataDir>/ctl/ctl.sock`（`0700`/`0600` + 启动令牌），`close()` 先停听断连再安全按 inode 清理不阻断收尾；一次性绑定的 Rust→Node 原生见证桥注入 `pi.host.*` 护栏，真正分派后投影 `host.action`；未绑定/断桥一律 fail-closed，测试不用真实运行数据。 |
 | 业务命令与订阅 | `apps/desktop/commands.ts`、`apps/desktop/dispatch.ts`、`apps/desktop/subscription.ts` | 交互投影由状态和订阅产生，不能仅在 UI 客户端补写状态。 |
-| 独立验收、前台分流、本地写入核查 | `packages/company/src/{qa-gate,effect-tier}.ts`、`apps/desktop/{front-lane-gate,local-write-reconcile}.ts` | 非作者签收、前台限制和 Git 只读核验。 |
+| 独立验收、前台分流、本地写入核查 | `packages/company/src/{qa-gate,effect-tier}.ts`、`apps/desktop/{front-lane-gate,local-write-reconcile,qa-target}.ts` | 非作者同组专职角色隔离签收与生产结项接线（`qa-target.ts`）、前台工具剥离/分流与 Git 只读核验；回归见 `test/qa-release-gate.test.ts`、`test/qa-gate-production-wiring.test.ts`、`test/front-lane-hard-gate.test.ts`。 |
 | 工具调用守门 | `apps/desktop/gateway.ts`、`apps/desktop/tool-definitions.ts` | 检查尝试、路由与可用工具；有说明不代表获得审批。 |
 | 任务派单与合入 | `apps/desktop/head-tools.ts`、`apps/desktop/worker-worktree.ts` | 白名单、任务身份、验收和合入分离；同岗兄弟任务不共享工作树，按 `taskId` 定位。 |
 | 同仓队列与工作区绑定 | `apps/desktop/repo-queue.ts`、`apps/desktop/mission-workspaces.ts` | 仓根负责波次串行且 `repo-queue.ts` 已异步化消除同步 Git 阻塞；任务仍可在独立 worktree 并行，不能把仓根当作子任务工作目录。 |
@@ -154,7 +154,7 @@
 | --- | --- | --- |
 | 分级信任条、原生通知/角标、`⌘K` 命令面板、改写重发与 `@` 引用 | `apps/console/src/api/command-palette.ts`、`apps/console/src/components/{ApprovalTrustStrip,CommandPalette,ChatMentionMenu}.tsx`、`apps/console/src/state/{useDesktopAlerts,useGlobalShortcuts,useComposerMentions,useWorkbenchPaletteAndAlerts}.ts`、`apps/console/src/styles/command-palette.css` | 安全白名单分级放行与一键收回、失焦桌面通知与未读角标同步、6 组全局快捷键与 `⌘K` 秒搜、消息改写重发/换个说法重试与 `@` 引用（含原生选目录）；回归见 `test/console-collab-wave1.test.ts`。 |
 | 角色独立头像、视觉降噪组件与宽屏任务看板 | `apps/console/src/api/{role-avatars,mission-board-format}.ts`、`apps/console/src/components/{RoleAvatarContext,RoleAvatarGlyphs,RoleAvatar,MemberAvatarStrip,LiveActivityPill,MissionKanbanView}.tsx`、`apps/console/src/styles/{role-avatars,mission-board}.css` | 13 套双主题几何矢量头像（同组零碰撞 + 持久化覆写）、顶部成员头像角标条、1 行悬停动态胶囊与懒加载四栏/列表跨小组任务看板（`view:board`）；回归见 `test/console-avatars-and-mission-board.test.ts`。 |
-| 应用组合与右栏开合 | `apps/console/src/App.tsx`、`apps/console/src/state/useOrcaWorkbenchLayout.ts` | 组装顶栏、主区、右栏，管理工作台布局。 |
+| 应用组合、严格 CSP 主题启动与右栏开合 | `apps/console/{index.html,public/theme-init.js}`、`apps/console/src/App.tsx`、`apps/console/src/state/useOrcaWorkbenchLayout.ts` | 零内联脚本同源主题初始化（适配 `default-src 'self'`）、顶栏/主区/右栏组合与宽窄缩放后自动折叠侧栏恢复；回归见 `test/console-orca-workbench-and-settings.test.ts`、`test/console-send-upload-audit.test.ts`。 |
 | 宿主对话投影和消息合流 | `apps/console/src/api/host-projection-chat.ts`、`apps/console/src/api/agent-chat-merge.ts` | 正式消息、运行回显和结项回执去重；不要把回执认作用户消息。 |
 | 主对话容器、单行摘要与输入 | `apps/console/src/components/ChatView.tsx`、`apps/console/src/components/ActiveWorkSummaryBar.tsx`、`apps/console/src/components/DepartmentMissionBanner.tsx`、`apps/console/src/components/ChatComposer.tsx` | 展示区/摘要条/输入区职责分开；无活跃项自动退场零占位，动作与历史归右栏现场。 |
 | 实时消息与紧凑回执卡片 | `apps/console/src/components/ChatMessageList.tsx`、`apps/console/src/components/ChatCards.tsx`、`apps/console/src/api/completion-receipt-format.ts` | 结项回执以单层四要素紧凑卡留时间线并默认折叠原文，移除重复项目状态卡，保留审批/未核实卡。 |
@@ -176,7 +176,7 @@
 | 环节 | 落点 | 核对点 |
 | --- | --- | --- |
 | App 壳命令和启动 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/src/business.rs` | 本机窗口、命令验证、业务结果返回；不要用公开发现或任意代理。 |
-| Sidecar 监管、共享 IPC 传输/准入、协议与原生见证桥 | `apps/desktop/src-tauri/src/{session,sidecar,protocol,ipc_policy,ipc_transport,witness_bridge}.rs`、`packages/platform/src/{ipc,client}.ts` | 验证后连接；双层准入与共享 IPC 传输、分阶段超时（大附件与长轮询不触发 3s 误杀）；首次启动 18.5s 阶梯退避与 `Slot::Failed` 后保留旧身份真重启、8s 优雅退出收口；回环一次性绑定原生见证 HTTP 桥；回归见 `test/ipc-reconnect.test.ts` 与 Rust 离线门禁。 |
+| Sidecar 监管、共享 IPC 传输/准入、协议与原生见证桥 | `apps/desktop/src-tauri/src/{session,sidecar,protocol,ipc_policy,ipc_transport,witness_bridge}.rs`、`packages/platform/src/{ipc,client}.ts` | 验证后连接；双层准入、附件 `Transfer`/`MediaRead` 通道分流与 30s 聊天写入超时、隔离 400/408/413/503 错误码不误报 `identity_mismatch`；首次启动 18.5s 阶梯退避与 `Slot::Failed` 后保留旧身份真重启、8s 优雅退出收口；回环一次性绑定原生见证 HTTP 桥；回归见 `test/ipc-reconnect.test.ts` 与 Rust 离线门禁。 |
 | 本地流式语音、离线唤醒/全局快捷键与双平台原生视觉操控桥 | `apps/desktop/src-tauri/src/{sherpa_ffi,sherpa_assets,sherpa_voice,voice_hotkey,voice_hotkey_parse,voice_local,voice_local_native,voice_local_tests,host_native,host_native_policy,host_native_tests,host_overlay,host_overlay_tests,native_ui,win32_ffi,win32_witness,win32_capture,win32_input,win32_overlay,win32_ui,session,main}.rs`、`apps/desktop/src-tauri/native/{voice_local.m,host_native.m,host_native_input.m,host_native_private.h,host_overlay.m}`、`apps/desktop/src-tauri/{build.rs,Info.plist}` | 零 Cargo/NPM 新依赖、保持 `"capabilities": []`：`sherpa_{ffi,assets,voice}.rs` 零端口动态加载 `libsherpa-onnx-c-api` 提供常驻流式 ASR 与离线 KWS 唤醒；`voice_hotkey.rs`/`voice_hotkey_parse.rs` 提供双平台自定义全局热键解析、禁区拦截与原子切换（`voice_hotkey_set`/`voice_hotkey_wait`）及 5s 单次非聚焦触发令牌；macOS Obj-C（0 警告）与 Windows 纯 Rust Win32 FFI 提供前景多屏定向截屏与悬浮胶囊跟屏/虚拟光标。 |
 | App 身份与打包输入 | `apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`apps/desktop/src-tauri/Info.plist` | 身份对照契约；运行资源从本波源码暂存，禁止提交生成的运行目录。 |
 | 运行资源暂存 | `scripts/stage-desktop.mjs`、`apps/desktop/src-tauri/runtime/README.md` | `npm run stage:desktop` 后重查静态门禁；没有暂存证据不能宣称桌面资源通过。 |
